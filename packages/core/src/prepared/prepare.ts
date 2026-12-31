@@ -61,7 +61,7 @@ const MAX_CALLS = 2
 
 export interface PrepareDeps {
   db: DatabaseSync
-  /** The queue that answers on this Mac whatever routes are signed. */
+  /** The queue of the models on this Mac. */
   queue: InferenceQueue
   modelId: string
   contextTokens: number

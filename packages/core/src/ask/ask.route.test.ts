@@ -1,14 +1,8 @@
 import type { DatabaseSync } from "node:sqlite"
-import type { GateInferenceRemoteRequest } from "@eido/schemas"
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-import { createModelClient } from "../inference/client"
+import { beforeEach, describe, expect, test, vi } from "vitest"
 import { ESTIMATE_BOUNDARY, plainContent } from "../inference/fence"
 import { PromptTooLargeError } from "../inference/errors"
 import { createInferenceQueue } from "../inference/queue"
-import { createRemoteClient } from "../inference/remote"
-import { createRoutedClient } from "../inference/router"
-import { startStubModelServer } from "../inference/stub-server"
-import type { StubModelServer } from "../inference/stub-server"
 import type {
   InferenceRequest,
   InferenceResult,
@@ -16,7 +10,7 @@ import type {
 } from "../inference/types"
 import { openIndex } from "../index/schema"
 import { ask } from "./ask"
-import { FULL_PROMPT, answerReply, ingestMatching } from "./ask.test-support"
+import { FULL_PROMPT, ingestMatching } from "./ask.test-support"
 import { runChat } from "./chat"
 import type { AskChatHandler, AskDeps, AskResult } from "./types"
 
@@ -24,15 +18,9 @@ import type { AskChatHandler, AskDeps, AskResult } from "./types"
 // chat handler, the override and every fallback.
 
 let db: DatabaseSync
-let server: StubModelServer | undefined
 
 beforeEach(() => {
   db = openIndex(":memory:")
-})
-
-afterEach(async () => {
-  await server?.close()
-  server = undefined
 })
 
 type Scripted = string | Error
@@ -185,7 +173,7 @@ describe("a routed Ask turn", () => {
     )
   })
 
-  test("the plan step that follows an unparsed route still sees the question alone", async () => {
+  test("the plan and answer steps that follow an unparsed route see the question and no prior turn", async () => {
     ingestMatching(db, 2, "invoice")
     const { client, requests } = fakeClient(["not json", PLAN, "Paid [M1]."])
     await ask(
@@ -213,18 +201,38 @@ describe("a routed Ask turn", () => {
       "ask.answer",
     ])
     expect(JSON.stringify(requests[0]?.messages)).toContain("PRIORTEXT")
+    expect(JSON.stringify(requests[1])).toContain("Was the invoice paid?")
     expect(JSON.stringify(requests[1])).not.toContain("PRIOR")
+    expect(JSON.stringify(requests[2])).not.toContain("PRIOR")
   })
 
   test("a chat route goes to the chat handler, in the same job, and comes back as chat", async () => {
-    const { client, requests } = fakeClient([GREETING])
-    const chat = vi.fn<AskChatHandler>(() => Promise.resolve(CHAT_REPLY))
-    const result = await ask(
-      "hi, how are you?",
-      deps(client, { routing: { chat } })
-    )
-    expect(chat).toHaveBeenCalledWith("hi, how are you?", "greeting", client)
-    expect(requests.map((r) => r.kind)).toEqual(["ask.route"])
+    const { client, requests } = fakeClient([GREETING, "Hello.", "Later."])
+    const queue = createInferenceQueue(client)
+    const call = (kind: InferenceRequest["kind"]): InferenceRequest => ({
+      kind,
+      system: "S",
+      messages: [],
+    })
+    let next: Promise<unknown> = Promise.resolve()
+    const chat = vi.fn<AskChatHandler>(async (_question, _topic, own) => {
+      next = queue.run("foreground", (c) => c.complete(call("ask.plan")))
+      await own.complete(call("ask.chat"))
+      return CHAT_REPLY
+    })
+    const result = await ask("hi, how are you?", {
+      ...deps(client, { routing: { chat } }),
+      queue,
+    })
+    await next
+    expect(
+      chat.mock.calls.map(([question, topic]) => [question, topic])
+    ).toEqual([["hi, how are you?", "greeting"]])
+    expect(requests.map((r) => r.kind)).toEqual([
+      "ask.route",
+      "ask.chat",
+      "ask.plan",
+    ])
     expect(result).toEqual({ ...CHAT_REPLY, route: "chat" })
   })
 
@@ -370,56 +378,5 @@ describe("a routed Ask turn", () => {
       "No local notes source is configured or indexed."
     )
     expect(result.route).toBeUndefined()
-  })
-})
-
-describe("a routed Ask through the routed client", () => {
-  test("the route call stays local even when a bucket sends ask.plan to the gate", async () => {
-    ingestMatching(db, 2, "invoice")
-    server = await startStubModelServer({
-      replies: [SEARCH_ROUTE, "Paid [M1]."].map((text) =>
-        answerReply(text, FULL_PROMPT)
-      ),
-    })
-    const local = createModelClient({
-      baseUrl: server.url,
-      contextTokens: 100_000,
-      maxReplyTokens: 256,
-      tripwireMinPromptTokens: 10,
-    })
-    const sent: GateInferenceRemoteRequest[] = []
-    const remote = createRemoteClient({
-      remote: (request) => {
-        sent.push(request)
-        return Promise.reject(new Error("the gate was called"))
-      },
-    })
-    const queue = createInferenceQueue(
-      createRoutedClient({
-        local,
-        remote,
-        routes: () =>
-          Promise.resolve({
-            buckets: [
-              {
-                name: "plans",
-                kinds: ["ask.plan"],
-                provider: { vendor: "anthropic", model: "model-a" },
-              },
-            ],
-          }),
-      })
-    )
-    const result = await ask("Was the invoice paid?", {
-      timezone: "Etc/UTC",
-      db,
-      queue,
-      budgetTokens: 3000,
-      now: () => new Date("2030-06-01T00:00:00Z"),
-      routing: {},
-    })
-    expect(result.answer).toBe("Paid [M1].")
-    expect(sent).toEqual([])
-    expect(server.completions()).toHaveLength(2)
   })
 })

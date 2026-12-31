@@ -2,14 +2,9 @@ import { validateGateOutsideReaders } from "@eido/schemas"
 import type {
   GateAccessRules,
   GateOutsideReaders,
-  InferenceBucket,
 } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import type { Reply } from "../http"
-import {
-  prepareInferenceRoutes,
-  setInferenceRoutes,
-} from "../inference/assignments"
 import { vendorKeyEntry } from "../inference/vendor-key"
 import { phoneHandler } from "../phone-routes"
 import type { PhoneState } from "../phone-routes"
@@ -70,15 +65,6 @@ async function readers(): Promise<GateOutsideReaders["readers"]> {
   return checked.value.readers
 }
 
-function signRoutes(buckets: InferenceBucket[]): void {
-  const prepared = prepareInferenceRoutes(gate.db, { buckets })
-  setInferenceRoutes(
-    gate.db,
-    { buckets },
-    { config: WEBAUTHN, request: gate.sign(prepared) }
-  )
-}
-
 function signRules(rules: GateAccessRules): void {
   const value = { rules, replaces: accessHash(accessState(gate.db).layers) }
   const prepared = accessTable.prepare(gate.db, value)
@@ -88,18 +74,27 @@ function signRules(rules: GateAccessRules): void {
   })
 }
 
-const PLANS: InferenceBucket = {
-  name: "plans",
-  kinds: ["ask.plan"],
-  provider: { vendor: "anthropic", model: "model-a" },
-  escalateTo: [{ vendor: "openai", model: "model-b" }],
+function chooseModel(vendor: string, model: string): void {
+  gate.db
+    .prepare("INSERT INTO outside_models (vendor, model) VALUES (?, ?)")
+    .run(vendor, model)
 }
-const PROTON_MAIL: InferenceBucket = {
-  name: "proton mail",
-  kinds: ["digest.summarize"],
-  sources: ["proton-mail"],
-  provider: { vendor: "lumo", model: "model-c" },
-}
+
+/** Rules that open these to each of these, and close the rest. */
+const open = (
+  ...lines: { party: string; area: string; see: number }[]
+): GateAccessRules => ({
+  edition: 1,
+  dial: 0,
+  groups: [],
+  lines: lines.map(({ party, area, see }) => ({
+    party,
+    thing: `area:${area}`,
+    see,
+    hide: [],
+    act: 0,
+  })),
+})
 
 describe("GET /access/outside", () => {
   it("needs a session", async () => {
@@ -111,17 +106,53 @@ describe("GET /access/outside", () => {
     expect(await readers()).toEqual([])
   })
 
-  it("names the vendors of the signed list that have a key, and what each gets", async () => {
-    signRoutes([PLANS, PROTON_MAIL])
+  it("names each model the rules open something to that has a key and a model", async () => {
+    signRules(
+      open(
+        { party: "openai", area: "email", see: 45 },
+        { party: "lumo", area: "todos", see: 100 },
+        { party: "gemini", area: "email", see: 100 },
+        { party: "anthropic", area: "email", see: 100 }
+      )
+    )
     await vault.set(vendorKeyEntry("openai"), "key")
     await vault.set(vendorKeyEntry("lumo"), "key")
+    await vault.set(vendorKeyEntry("gemini"), "key")
+    chooseModel("openai", "model-a")
+    chooseModel("lumo", "model-b")
+    chooseModel("anthropic", "model-c")
+    // Gemini has no model chosen, and Anthropic no key.
     expect(await readers()).toEqual([
-      { party: "openai", name: "OpenAI", asked: true, reads: [] },
       {
         party: "lumo",
         name: "Proton Lumo",
-        asked: false,
-        reads: [{ area: "email", see: 100 }],
+        asked: true,
+        reads: [{ area: "todos", see: 100 }],
+      },
+      {
+        party: "openai",
+        name: "OpenAI",
+        asked: true,
+        reads: [{ area: "email", see: 45 }],
+      },
+    ])
+  })
+
+  it("names no model that only a count is open to, since none is asked with one", async () => {
+    signRules(open({ party: "openai", area: "email", see: 10 }))
+    await vault.set(vendorKeyEntry("openai"), "key")
+    chooseModel("openai", "model-a")
+    expect(await readers()).toEqual([])
+  })
+
+  it("names Apple's model without a key, where the rules open something to it", async () => {
+    signRules(open({ party: "apple", area: "calendar", see: 65 }))
+    expect(await readers()).toEqual([
+      {
+        party: "apple",
+        name: "Apple’s model",
+        asked: true,
+        reads: [{ area: "calendar", see: 65 }],
       },
     ])
   })
@@ -182,7 +213,7 @@ describe("GET /access/outside", () => {
   })
 
   it("is 503, and not nobody, when the keys cannot be read", async () => {
-    signRoutes([PLANS])
+    signRules(open({ party: "anthropic", area: "email", see: 100 }))
     extra = {
       vault: {
         get: () => Promise.reject(new KeychainLockedError()),

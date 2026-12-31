@@ -23,8 +23,9 @@ struct EntryView: View {
                     SettingsProposalsView(proposals: answer.proposals ?? [], session: session)
                     FollowUpsView(entry: entry, answer: answer, session: session)
                 }
-            case .restored(let text):
+            case .restored(let text, let readers):
                 AnswerText(text, session: session).textSelection(.enabled)
+                if let readers { ReadersLine(text: readers) }
             case .stopped:
                 Text(AskPresentation.stopped).foregroundStyle(Palette.muted)
             case .failed(.unclear):
@@ -84,6 +85,7 @@ private struct AnswerView: View {
                     .foregroundStyle(Palette.waiting)
             }
             if AskPresentation.showsSearchDetails(of: answer) { sources }
+            if let readers = AskPresentation.readers(of: answer) { ReadersLine(text: readers) }
         }
         .foregroundStyle(Palette.ink)
     }
@@ -150,6 +152,15 @@ private struct AnswerView: View {
             text.append(piece)
         }
         return text
+    }
+}
+
+/// Who read the owner's items for an answer: an AI outside eido, or the Mac alone.
+struct ReadersLine: View {
+    let text: String
+
+    var body: some View {
+        Text(text).font(.footnote).foregroundStyle(Palette.muted)
     }
 }
 

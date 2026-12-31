@@ -10,6 +10,7 @@ import { readsAsWritten } from "../mail-read-back"
 import type { WrittenMail } from "../mail-read-back"
 import { NothingSentError, sentFromApproved, threadHeaders } from "../mail-send"
 import { withAsciiDomain } from "../recipients"
+import { NOT_AS_WRITTEN_REASON } from "../settled-reasons"
 import type {
   UpstreamResult,
   UpstreamWriter,
@@ -192,7 +193,7 @@ function copies(args: {
 /** Refuses, before anything is sent, a message that would not arrive as it was approved. */
 async function checkWritten(mail: WrittenMail): Promise<void> {
   if (!(await readsAsWritten(mail)))
-    throw new WriteRefusedError("not_as_written")
+    throw new WriteRefusedError(NOT_AS_WRITTEN_REASON)
 }
 
 async function draft(

@@ -5,6 +5,9 @@ import Foundation
 enum DemoOutside {
     static func answer(_ request: DemoRequest, _ world: inout DemoWorld) -> DemoReply? {
         guard request.matches("GET", "/api/gate/access/outside") else { return nil }
-        return .ok(["readers": [["party": "anthropic", "name": "Anthropic", "asked": true, "reads": []]]])
+        return .ok(["readers": [[
+            "party": "anthropic", "name": "Anthropic", "asked": true,
+            "reads": [["area": "calendar", "see": 65], ["area": "docs", "see": 65]],
+        ]]])
     }
 }

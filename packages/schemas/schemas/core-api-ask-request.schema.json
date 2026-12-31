@@ -26,7 +26,7 @@
     },
     "spoken": {
       "type": "boolean",
-      "description": "True when the question was said aloud and not typed. A change proposed from it then always waits for the owner, whatever their permissions let run by itself."
+      "description": "The owner spoke the question and hears the answer. A spoken answer has no place to say who read an item, so no AI outside eido is asked (ADR 0012), and a change proposed from it always waits for the owner, whatever their permissions let run by itself."
     },
     "outside": {
       "type": "array",

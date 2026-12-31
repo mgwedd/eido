@@ -9,6 +9,7 @@ import type {
   AccessTryRequest,
   CoreApiAccountList,
   CoreApiAssignmentList,
+  CoreApiAskReaders,
   CoreApiAskRequest,
   CoreApiAskResponse,
   CoreApiConnectorSyncStatus,
@@ -235,7 +236,10 @@ export interface ApiDeps {
       signal: AbortSignal
       /** The thread this question continues: `"ask"` (the default thread) or one from `POST /conversations`. */
       conversationId: string
-      /** The question was said aloud, so a change proposed from it waits for the owner. */
+      /**
+       * The owner spoke the question and hears the answer, so no AI outside eido is asked, and a change
+       * proposed from it waits for the owner.
+       */
       spoken: boolean
       /**
        * The AIs outside eido that may be asked about it, of those the owner's rules allow. Unset, the
@@ -246,6 +250,8 @@ export interface ApiDeps {
       askId?: string
     }
   ) => Promise<AskResult>
+  /** What core alone knows of the AIs outside eido it can ask. Absent, `/ask/readers` is not served. */
+  askReaders?: CoreApiAskReaders
   /**
    * Drafts one reply for an owed-reply obligation or an open text conversation
    * (`createReplyDrafter`). When absent (no model configured), `/replies/draft` and
@@ -301,8 +307,8 @@ export interface ApiDeps {
   /** Whether the gate is older than core and cannot be asked about sessions, for the health check. */
   gateOutdated?: () => Promise<boolean>
   /**
-   * One voice turn (ADR 0016): a transcribed question answered by the Ask pipeline on a local-only
-   * task kind. When absent (no model configured), `/voice/turn` is not served.
+   * One voice turn (ADR 0016): a transcribed question answered on the Mac by the Ask
+   * pipeline. When absent (no model configured), `/voice/turn` is not served.
    */
   voiceTurn?: VoiceTurner
   /** Looks for the names in a text the owner is cleaning. Absent: `/clean/names` is not served. */
@@ -568,6 +574,9 @@ async function readJson(
     throw new HttpError("bad_request", "body is not valid JSON")
   }
 }
+
+/** Which AIs outside eido core can ask (ADR 0012). */
+const ASK_READERS_PATH = "/ask/readers"
 
 /** The thread an ask continues when the request names none. */
 const DEFAULT_THREAD = "ask"
@@ -875,6 +884,11 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       return failure(result.code, "invalid input", {
         fields: toFieldErrors(result.issues),
       })
+    }
+
+    if (path === ASK_READERS_PATH && deps.askReaders !== undefined) {
+      if (method !== "GET") return notAllowed("GET")
+      return json(deps.askReaders)
     }
 
     if (

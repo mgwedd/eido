@@ -185,6 +185,7 @@ export type DraftWords = {
   /** "Balanced → Open". */
   dial?: string
   opens: readonly ChangeRow[]
+  /** What it closes. */
   closes: readonly ChangeRow[]
   /** People, senders and topics that are not as they were last signed. */
   groups: readonly GroupChange[]

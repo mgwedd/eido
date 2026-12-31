@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateInferenceModels",
+  "description": "The models a provider lists for the owner's key, as it names them, less those that search the web and those a request cannot name.",
+  "type": "object",
+  "properties": {
+    "vendor": {
+      "$ref": "inference-vendor.schema.json"
+    },
+    "models": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+      }
+    }
+  },
+  "required": ["vendor", "models"],
+  "additionalProperties": false
+}

@@ -50,8 +50,18 @@ test("returns the stored thread once the question has its answer", async () => {
   ).toEqual({
     status: "answered",
     turns: [
-      { id: "user-Find invoice", role: "user", text: "Find invoice" },
-      { id: "assistant-It was paid.", role: "assistant", text: "It was paid." },
+      {
+        id: "user-Find invoice",
+        role: "user",
+        text: "Find invoice",
+        cites: false,
+      },
+      {
+        id: "assistant-It was paid.",
+        role: "assistant",
+        text: "It was paid.",
+        cites: false,
+      },
     ],
   })
 })

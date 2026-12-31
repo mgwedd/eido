@@ -10,6 +10,8 @@ export interface MessagesChoice {
   synced: (choice: string | undefined) => void
   /** Whether the two are one. Before both are known they are not. */
   current: () => boolean
+  /** Whether the texts are of this choice, whatever was heard since. */
+  isOf: (choice: string) => boolean
 }
 
 /** `sync` runs when the choice in force becomes another one than the texts are of. */
@@ -26,5 +28,6 @@ export function createMessagesChoice(sync: () => void): MessagesChoice {
       read = choice
     },
     current: () => inForce !== undefined && inForce === read,
+    isOf: (choice) => choice === read,
   }
 }

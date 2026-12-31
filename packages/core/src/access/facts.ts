@@ -1,8 +1,11 @@
 import type { DatabaseSync } from "node:sqlite"
+import { isApart } from "@eido/schemas"
 import type {
   AccessArea,
   AccessTopicMatches,
+  GateAssistantApart,
   GateAssistantLookFact,
+  GateAssistantPerson,
   SensitiveWords,
 } from "@eido/schemas"
 import { writeQueueFor } from "../db/write-queue"
@@ -60,7 +63,10 @@ export const isOpen = (
 export interface Asker {
   party: string
   layers: AccessLayers
+  /** The mails of threads that the party began by stand-in (ADR 0025). */
+  apart?: Apart
 }
+type Apart = GateAssistantApart | undefined
 
 /** Where a version of an item is that was reported. */
 export interface Reported {
@@ -83,7 +89,8 @@ export interface Facts {
   /** What the gate is told of an item, by what is known of its topics. */
   factOf: (
     unit: AccessUnit,
-    known: { matches: AccessTopicMatches; sensitive: boolean }
+    known: { matches: AccessTopicMatches; sensitive: boolean },
+    apart: Apart
   ) => GateAssistantLookFact
   /** The same, judged for this party as far as `signal` lets it; `followed` as in `Reported`. */
   judge: (
@@ -96,7 +103,11 @@ export interface Facts {
   /** The same, judged by these topics whoever asks: `needed` by the model, `topics` as reported. */
   judgeBy: (
     unit: AccessUnit,
-    by: { needed: readonly AccessTopic[]; topics: readonly AccessTopic[] },
+    by: {
+      needed: readonly AccessTopic[]
+      topics: readonly AccessTopic[]
+      apart?: Apart
+    },
     followed: boolean,
     model: AccessModel | undefined,
     signal: AbortSignal
@@ -115,23 +126,50 @@ export interface Facts {
   ) => Promise<void>
 }
 
-/** Who an item is from and what it is part of, as the gate is told: facts and no content. */
+/**
+ * Who an item is from and what it is part of, as the gate is told: facts and no content but the
+ * title, which the gate keeps to itself.
+ */
 export const factsOf = ({
   id,
   addresses,
   others,
   senderKinds,
   within,
+  titled,
 }: AccessUnit): Pick<
   GateAssistantLookFact,
-  "id" | "addresses" | "others" | "senderKinds" | "partOf"
+  "id" | "addresses" | "others" | "senderKinds" | "partOf" | "titled"
 > => ({
   id,
   addresses: [...addresses],
   ...(others.length === 0 ? {} : { others: [...others] }),
   ...(senderKinds === undefined ? {} : { senderKinds: [...senderKinds] }),
   ...(within === undefined ? {} : { partOf: within.id }),
+  ...(titled === undefined ? {} : { titled }),
 })
+
+/** The most people of one item the gate is told of, and the room they may take of its answer. */
+const MOST_PEOPLE = 30
+const PEOPLE_BYTES = 1_500
+
+/**
+ * The people of an item, for the gate alone: it says who a stand-in stands for (ADR 0025). `only`
+ * those that its first line names, where a reader gets no more than that.
+ */
+export function peopleOf(
+  { people }: Pick<AccessUnit, "people">,
+  only?: "who"
+): GateAssistantPerson[] {
+  let room = PEOPLE_BYTES
+  return people
+    .filter(({ who }) => who === true || only === undefined)
+    .slice(0, MOST_PEOPLE)
+    .filter((person) => {
+      room -= Buffer.byteLength(JSON.stringify(person))
+      return room >= 0
+    })
+}
 
 export const bytes = (value: unknown): number =>
   Buffer.byteLength(JSON.stringify(value))
@@ -200,23 +238,27 @@ export function createFacts(
     deps.wanted(unit, topics, summary)
   }
 
-  const factOf: Facts["factOf"] = (unit, { matches, sensitive }) => ({
+  const factOf: Facts["factOf"] = (unit, { matches, sensitive }, apart) => ({
     ...factsOf(unit),
     version: unit.version,
     matches,
-    sensitive: sensitive || unitNamesSensitive(unit, deps.words()),
+    sensitive:
+      sensitive ||
+      // A word in the title of one of these may be of the name that a stand-in stands for. The gate
+      // goes by what the party wrote there.
+      (!isApart(apart, unit) && unitNamesSensitive(unit, deps.words())),
     length: unit.length,
   })
 
   const judgeBy: Facts["judgeBy"] = async (
     unit,
-    { needed, topics },
+    { needed, topics, apart },
     followed,
     model,
     signal
   ) => {
     const told = (known: ReadonlyMap<string, Sure>) =>
-      factOf(unit, matchesOf(topics, known))
+      factOf(unit, matchesOf(topics, known), apart)
     // Nothing the model says could give them anything of it.
     if (needed.length === 0) return told(new Map())
     if (model !== undefined) {
@@ -236,12 +278,13 @@ export function createFacts(
     factOf,
     want,
     judgeBy,
-    judge(unit, { party, layers }, followed, model, signal) {
+    judge(unit, { party, layers, apart }, followed, model, signal) {
       return judgeBy(
         unit,
         {
           needed: judgementsFor(layers, unit, party, 1) ?? [],
           topics: topicsIn(layers, unit.area),
+          ...(apart === undefined ? {} : { apart }),
         },
         followed,
         model,

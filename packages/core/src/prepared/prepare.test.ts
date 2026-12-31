@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
-import type { GateInferenceRoutes } from "@eido/schemas"
-import { afterEach, beforeEach, describe, expect, test } from "vitest"
+import { Socket } from "node:net"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { markSentComplete } from "../connectors/mail/sent"
 import { mail, sha } from "../context/context.test-support"
 import { writeDigest } from "../digest/cache"
@@ -8,8 +8,6 @@ import { ingestBatch } from "../index/ingest"
 import { purgeSourceRef } from "../index/purge"
 import { InferenceError, PromptTooLargeError } from "../inference/errors"
 import { createInferenceQueue } from "../inference/queue"
-import { createRemoteClient } from "../inference/remote"
-import { createRoutedClient } from "../inference/router"
 import { addDocs, ledgerFixture, testDoc } from "../ledger/ledger.test-support"
 import { insertObligation } from "../ledger/store"
 import {
@@ -504,41 +502,29 @@ describe("what the model is shown", () => {
     expect(stored?.preparation.injectionSuspected).toBe(true)
   })
 
-  test("never goes to a vendor, even under a bucket that names the kind", async () => {
+  test("asks only the model on the queue it is given, in the background, and opens no connection", async () => {
     await oweThread()
     const model = plain()
-    let remoteCalls = 0
-    const routes: GateInferenceRoutes = {
-      buckets: [
-        {
-          name: "replies",
-          kinds: ["reply.prepare"],
-          provider: { vendor: "anthropic", model: "model-a" },
-        },
-      ],
+    const lanes: string[] = []
+    const queue: PrepareDeps["queue"] = {
+      ...model.queue,
+      run: (lane, job, opts) => {
+        lanes.push(lane)
+        return model.queue.run(lane, job, opts)
+      },
     }
-    const queue = createInferenceQueue(
-      createRoutedClient({
-        local: {
-          complete: (request) =>
-            model.queue.run("background", (client) => client.complete(request)),
-        },
-        remote: createRemoteClient({
-          remote: () => {
-            remoteCalls += 1
-            return Promise.reject(new Error("reached the vendor"))
-          },
-        }),
-        routes: () => Promise.resolve(routes),
-        log: () => undefined,
+    const connected = vi.spyOn(Socket.prototype, "connect")
+    try {
+      expect(await run(depsFor(db, model, { queue }))).toEqual({
+        prepared: 1,
+        failed: 0,
       })
-    )
-    expect(await run(depsFor(db, model, { queue }))).toEqual({
-      prepared: 1,
-      failed: 0,
-    })
-    expect(remoteCalls).toBe(0)
-    expect(model.requests).toHaveLength(1)
+      expect(connected).not.toHaveBeenCalled()
+    } finally {
+      connected.mockRestore()
+    }
+    expect(lanes).toEqual(["background"])
+    expect(model.requests.map(({ kind }) => kind)).toEqual(["reply.prepare"])
   })
 })
 

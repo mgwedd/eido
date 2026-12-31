@@ -20,7 +20,7 @@ var SENSITIVE_SEGMENTS = [
   "executions",
   "connector-settings",
   "file-roots",
-  // The bucket list reaches the phone the same way (#1055).
+  // Which AI models outside eido may be asked, and whether each has a key (ADR 0012).
   "inference",
   // Messages conversation metadata reaches the phone the same way (#1147).
   "messages",
@@ -33,6 +33,8 @@ var SENSITIVE_SEGMENTS = [
   // Whose replies a remote assistant hears, and in which conversation (ADR 0026).
   "listening",
   "control",
+  // Who is hidden behind each stand-in (ADR 0025).
+  "stand-ins",
   // The password manager settings and item titles (ADR 0021).
   "pass",
   // The Proton Drive folders and file names (ADR 0022).

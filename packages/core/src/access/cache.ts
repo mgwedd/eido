@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { writeQueueFor } from "../db/write-queue"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
-import { TOPIC_LINE, hideKey, summaryMaker } from "./summary"
+import { TOPIC_LINE, keptAs, summaryMaker } from "./summary"
 import type { HiddenFrom, SummaryReader } from "./summary"
 import { topicKey } from "./topics"
 import type { AccessTopic, Sure } from "./topics"
@@ -69,7 +69,7 @@ export function readSummary(
     .get(
       unitKey(unit),
       unit.version,
-      hideKey(hidden.hide),
+      keptAs(hidden),
       summaryMaker(modelId, hidden),
       length,
       length
@@ -161,7 +161,7 @@ export function writeSummary(
   return keep(db, unit, (item) => {
     db.prepare(
       "INSERT OR REPLACE INTO access_summaries (item, cap, hide, maker, text) VALUES (?, ?, ?, ?, ?)"
-    ).run(item, cap, hideKey(hidden.hide), summaryMaker(modelId, hidden), text)
+    ).run(item, cap, keptAs(hidden), summaryMaker(modelId, hidden), text)
   })
 }
 
@@ -215,14 +215,15 @@ export async function dropSummaries(
     .prepare("SELECT cap, hide FROM access_summaries WHERE item = ?")
     .all(item)
     .map((row) => ({ cap: Number(row["cap"]), hide: String(row["hide"]) }))
-    .filter(
-      ({ cap, hide }) =>
-        !readers.some(
-          (reader) =>
-            (!reader.line || cap === TOPIC_LINE) &&
-            reader.hide.every((kind) => hide.split(" ").includes(kind))
-        )
-    )
+    .filter(({ cap, hide }) => {
+      const kept = hide.split(" ")
+      return !readers.some(
+        (reader) =>
+          (!reader.line || cap === TOPIC_LINE) &&
+          (reader.bare === true) === kept.includes("bare") &&
+          reader.hide.every((kind) => kept.includes(kind))
+      )
+    })
   if (closed.length === 0) return
   await writeQueueFor(db).run(() => {
     const drop = db.prepare(

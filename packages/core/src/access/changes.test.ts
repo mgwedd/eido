@@ -214,7 +214,16 @@ function setUp(
     seen.see(answer.areas.flatMap((area) => area.items.map(({ fact }) => fact)))
     return answer
   }
-  return { run, sources, clock, deps, ...asGate(createLook(deps, facts), seen) }
+  return {
+    run,
+    sources,
+    clock,
+    deps,
+    ...asGate(
+      createLook({ ...deps, listed: () => ({ shown: [] }) }, facts),
+      seen
+    ),
+  }
 }
 
 const page = (answer: GateAssistantChanges, index = 0) => {
@@ -576,6 +585,28 @@ describe("changes", () => {
     const sensitive = (answer: GateAssistantChanges) =>
       page(answer).items.map(({ fact }) => fact?.sensitive)
     expect(sensitive(first)).toEqual([true, false, true])
+  })
+
+  it("invariant: does not judge by its title a mail the party may have begun by stand-in", async () => {
+    letters({ id: "a", subject: "Fence panel, Divorce Desk" })
+    const apart = {
+      items: [],
+      titled: [
+        {
+          area: "email" as const,
+          between: ["Fence panel, ", ""],
+          since: "2030-01-04T08:00:00.000Z",
+        },
+      ],
+    }
+    const layers = [layer([line("area:email", 45, ["sensitive"])])]
+    const { run } = setUp()
+    const sensitive = async (job: Partial<ChangesJob>) =>
+      page(await run({ layers, ...job })).items.map(
+        ({ fact }) => fact?.sensitive
+      )
+    expect(await sensitive({})).toEqual([true])
+    expect(await sensitive({ apart })).toEqual([false])
   })
 
   it("dates a to-do by its day, down to the time for the rest", async () => {

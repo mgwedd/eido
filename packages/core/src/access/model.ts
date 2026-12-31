@@ -10,7 +10,7 @@ import type { AccessUnit } from "./units"
 
 // Judgements and summaries of one item, read from the cache and made only when they are missing.
 
-/** The model on the Mac. `queue` hands every job the local client, whatever routes are signed. */
+/** The model on the Mac. `queue` hands every job the main model. */
 export interface AccessModel {
   queue: InferenceQueue
   modelId: string
@@ -23,7 +23,7 @@ interface Judged extends Pick<AccessUnit, "area" | "id" | "version"> {
 }
 
 /** How a caller reaches the model: the client of the job it is in. */
-interface Asking {
+export interface Asking {
   db: DatabaseSync
   client: ModelClient
   model: Pick<AccessModel, "modelId" | "contextTokens">

@@ -463,7 +463,6 @@ describe("a question over the data plane", () => {
 
   it("the local model reads what every question begins with when the app opens, once", async () => {
     await serve([".", ".", ".", ".", "."])
-    const routed = vi.spyOn(plane, "getInferenceQueue")
     expect((await open()).status).toBe(200)
     await vi.waitFor(() => expect(model.completions()).toHaveLength(5), {
       timeout: 10_000,
@@ -472,8 +471,6 @@ describe("a question over the data plane", () => {
     await open()
     await new Promise((resolve) => setTimeout(resolve, 200))
     expect(model.completions()).toHaveLength(5)
-    // Never through the owner's routes, which can lead off the Mac.
-    expect(routed).not.toHaveBeenCalled()
   }, 30_000)
 
   it("a list that was asked for wrongly has the model read nothing", async () => {

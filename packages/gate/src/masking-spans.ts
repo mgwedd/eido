@@ -2,22 +2,22 @@ import { createHash } from "node:crypto"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { LABEL, maskTexts } from "./internal/inference/masking"
-import type { HideOptions } from "./internal/inference/masking"
+import { findPrivate } from "@eido/schemas"
+import type { MaskOptions, PrivateLabel } from "@eido/schemas"
 import {
   SENSITIVITY_DEFAULT_PATH,
   parseSensitivityConfig,
 } from "./internal/sensitivity"
 import type { SensitivityPatterns } from "./internal/sensitivity"
 
-// What the masking code finds in the content eval's made-up items, with no model (docs/eval.md,
-// "Content eval"). The code is the gate's own and stays internal, and the scoring is core's, which
+// What eido's finder takes whole in the content eval's made-up items, with no model (docs/eval.md,
+// "Content eval"): what an AI outside eido would get a stand-in for. The scoring is core's, which
 // the gate cannot import, so the two meet in a file: this writes where each item is masked, and
 // `pnpm --filter @eido/core eval-content` scores it.
 //
 //   pnpm --filter @eido/gate masking-spans -- [--cases <file>] [--out <dir>] [--hide amounts,dates]
 //
-// `--hide` turns on the kinds a live request leaves readable. It reads made-up items and the
+// `--hide` adds amounts and dates, which a rule may leave readable. It reads made-up items and the
 // shipped sensitivity patterns only: no vault, no owner data.
 
 const repoFile = (path: string) =>
@@ -30,27 +30,58 @@ export const CODE_SPANS_FILE = "content-code-spans.json"
 /** A masked piece of one text, by offsets into it. */
 export type MaskedSpan = { start: number; end: number; label: string }
 
-/** Masks each text with the shared table a request gets, and says where the labels went. */
+const SPAN_LABELS: Readonly<Record<PrivateLabel, string>> = {
+  link: "LINK",
+  email: "EMAIL",
+  phone: "PHONE",
+  address: "ADDRESS",
+  number: "NUMBER",
+  code: "CODE",
+  name: "PERSON",
+  amount: "AMOUNT",
+  date: "DATE",
+  other: "OTHER",
+}
+
+/** What to count besides what every line hides. */
+export type HideOptions = { amounts?: boolean; dates?: boolean }
+
+/** Where each text holds something the finder has whole. Its guesses are left out. */
 export function maskedSpans(
   texts: readonly string[],
   names: readonly string[],
   patterns: SensitivityPatterns,
   hide: HideOptions = {}
 ): MaskedSpan[][] {
-  const masked = maskTexts(texts, names, patterns, { hide })
-  return masked.texts.map((text) => {
+  const options: MaskOptions = {
+    // The digits of an amount count as a number unless amounts are looked for too.
+    hide: [
+      "numbers",
+      "amounts",
+      "contact",
+      "people",
+      "sensitive",
+      ...(hide.dates === true ? (["when"] as const) : []),
+    ],
+    label: [
+      ...(hide.amounts === true ? (["amount"] as const) : []),
+      ...(hide.dates === true ? (["date"] as const) : []),
+    ],
+    names,
+    terms: {},
+    patterns,
+  }
+  return texts.map((text) => {
     const spans: MaskedSpan[] = []
     let read = 0
-    let at = 0
-    for (const found of text.matchAll(LABEL)) {
-      const original = masked.restore(found[0])
-      // The item itself can hold a text that only looks like a label.
-      if (original === found[0]) continue
-      const start = at + found.index - read
-      const end = start + original.length
-      spans.push({ start, end, label: found[1] ?? "OTHER" })
-      read = found.index + found[0].length
-      at = end
+    for (const stretch of findPrivate(text, options).stretches) {
+      if (stretch.label === undefined) continue
+      const { at, value } = stretch.given ?? stretch
+      const start = Math.max(at, read)
+      const end = at + value.length
+      if (start >= end) continue
+      spans.push({ start, end, label: SPAN_LABELS[stretch.label] })
+      read = end
     }
     return spans
   })
@@ -160,7 +191,7 @@ export function writeMaskingSpans(argv: readonly string[], env: Env): string {
 if (import.meta.main) {
   try {
     const file = writeMaskingSpans(process.argv.slice(2), process.env)
-    process.stdout.write(`Wrote what the masking code masks to ${file}\n`)
+    process.stdout.write(`Wrote what the finder takes to ${file}\n`)
   } catch (error) {
     process.stderr.write(
       `${error instanceof Error ? error.message : String(error)}\n`

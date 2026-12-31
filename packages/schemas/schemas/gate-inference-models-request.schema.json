@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateInferenceModelsRequest",
+  "description": "Body of POST /inference/models on the phone listener: asks one provider which models the owner's key may use. It sends nothing but the key.",
+  "type": "object",
+  "properties": {
+    "vendor": {
+      "$ref": "inference-vendor.schema.json"
+    }
+  },
+  "required": ["vendor"],
+  "additionalProperties": false
+}

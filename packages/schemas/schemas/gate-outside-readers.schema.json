@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "GateOutsideReaders",
-  "description": "Response of GET /access/outside on the phone listener: every AI outside eido that gets something as the owner's settings are now, so the app can name it before a question reaches it. Empty when everything stays on the Mac.",
+  "description": "Response of GET /access/outside on the phone listener: every AI outside eido that gets something as the owner's settings are now, so the app can name it before a question reaches it: each model the access rules open something to and the gate can call, and Claude where it comes in by itself. Apple's model is listed by the rules alone; core's GET /ask/readers says whether it can be reached. Empty when everything stays on the Mac.",
   "type": "object",
   "properties": {
     "readers": {
@@ -24,7 +24,7 @@
           },
           "asked": {
             "type": "boolean",
-            "description": "eido may ask it about a question the owner types, and sends it that question. `outside` of POST /ask says no to it for one question. False: it gets what `reads` says in another way, such as Claude, which comes to eido by itself."
+            "description": "eido may ask it about a question the owner types, and sends it that question with what the rules open to it. It is named to POST /ask in `outside`, which alone lets it have that question. False: it gets what `reads` says in another way, such as Claude, which comes to eido by itself."
           },
           "reads": {
             "type": "array",

@@ -13,7 +13,7 @@ The owner wants to say yes once, where they say yes to the email anyway, and onl
 
 ### 1. The choice is part of the email the owner signs
 
-`propose_email` takes `replies`: `count`, `summary` or `every_word`. The gate turns it into a choice on the scale of the access rules (`see` 5, 45 or 100), hides account numbers, sensitive subjects, contact details and amounts, and sets 30 days. The choice stands in the email's payload (`replies` in `intent-email-send`), so the card shows it, the owner's passkey signs it with the email, and there is no second question.
+`propose_email` takes `replies`: `count`, `summary` or `every_word`. The gate turns it into a choice on the scale of the access rules (`see` 5, 45 or 100), hides account numbers, sensitive subjects, contact details and amounts, and people too where the owner's rules hide them in mail, and sets 30 days. The choice stands in the email's payload (`replies` in `intent-email-send`), so the card shows it, the owner's passkey signs it with the email, and there is no second question.
 
 On the card the owner sets how much is heard, on the same scale and with the same kinds to hide as in "Who gets what", down to nothing. What they set is saved into the email first and is then what they sign. An edit cannot add hearing to an email that did not ask for it, or change how long it lasts.
 
@@ -82,6 +82,10 @@ The gate decides again right before it answers, after the last wait for core, so
 ### 7. The log
 
 Each answer that gave something leaves one row (`assistant.replies.read`), naming the email and holding a hash of the counts, never who wrote or what. A reply that looked written to steer leaves one of its own (`assistant.replies.steers`). A stop leaves the row that every closing leaves.
+
+### 8. People the reader knows by a stand-in
+
+An email can name people by stand-ins (ADR 0025). Its replies are heard and answered as any others are, and say nothing of who that is, whatever the owner lets be seen of them. ADR 0025, section 5, says how they read.
 
 ## Limits
 

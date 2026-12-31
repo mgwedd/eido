@@ -26,9 +26,10 @@ final class AskModel {
         /// The text written so far, not yet checked. Replaced by the answer, or dropped by a failure.
         case streaming(String)
         case answered(AskAnswer)
-        /// An answer read back from a stored thread: its text only. Core keeps no citations or
-        /// counts with a stored turn, so none are shown.
-        case restored(String)
+        /// An answer read back from a stored thread: its text, and the line that says who read the
+        /// owner's items for it. Core keeps no citations or counts with a stored turn, so none are
+        /// shown.
+        case restored(String, readers: String? = nil)
         case failed(Failure)
         /// The owner stopped it. The Mac may have made a change it asked for before that.
         case stopped
@@ -83,7 +84,7 @@ final class AskModel {
         var request: Request?
         /// What the search found, shown while the answer is on its way.
         var found: [AskFoundItem] = []
-        /// The owner said it and did not type it.
+        /// The owner said it and did not type it. It stays so when it is asked again.
         var isSpoken = false
     }
 
@@ -176,7 +177,9 @@ final class AskModel {
                 question = turn.text
             case .assistant:
                 guard let asked = question else { continue }
-                restored.append(Entry(question: asked, state: .restored(turn.text)))
+                restored.append(Entry(
+                    question: asked,
+                    state: .restored(turn.text, readers: AskPresentation.readers(of: turn))))
                 question = nil
             case .summary:
                 continue

@@ -170,16 +170,17 @@ export function listenings(db: DatabaseSync, now: number): Listening[] {
 }
 
 /**
- * Each email that went out in a conversation, newest first: what the mail service called it, and its
- * text. One that was altered since belongs to none.
+ * Each email that went out in a conversation, newest first: what the mail service called it, its
+ * text, and whether the party named someone in it by a stand-in. One that was altered since belongs
+ * to none.
  */
 export function sentIn(
   db: DatabaseSync,
   { id, party }: Listening
-): { ref: string; text: string }[] {
+): { ref: string; text: string; byStandIn: boolean }[] {
   return db
     .prepare(
-      `SELECT i.id, i.payload_json, i.payload_hash, e.upstream_ref
+      `SELECT i.id, i.payload_json, i.payload_hash, i.wording, e.upstream_ref
        FROM intents i JOIN executions e ON e.intent_id = i.id
        WHERE i.kind = 'email.send' AND i.state = 'executed' AND e.upstream_ref IS NOT NULL
          AND (i.id = ?1 OR instr(i.payload_json, ?1) > 0)
@@ -195,6 +196,7 @@ export function sentIn(
             {
               ref: String(row["upstream_ref"]),
               text: `${email.args.subject}\n${email.args.body}`,
+              byStandIn: row["wording"] !== null,
             },
           ]
         : []

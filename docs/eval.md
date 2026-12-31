@@ -163,15 +163,15 @@ The content eval (`packages/core/src/eval/content-eval.ts`) helps choose a small
 
 `fixtures/eval/content/cases.json` holds a list of topics and 48 made-up items, 12 each of email, text message, transaction and document (invented names, `example.invalid` addresses, numbers from ranges kept for fiction and tests). They are hard on purpose: names that are ordinary words (Will, Rose, May, Grace), names only in the body or a signature, lower case, nicknames, names from other languages, businesses named after people, two topics in one item, topics that share a word, items that fit no topic, refusals ("not approved"), planted instructions, and codes. `hard` in each case says what its difficulty is.
 
-| Field                    | Meaning                                                                                                                                                                                                                                         |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kind`, `fields`, `text` | the item: its kind, its own fields in order (from, subject, payee, title and so on) and its text                                                                                                                                                |
-| `names`                  | the names the masking code is given: the sender's and the recipients', with the words of a mail address before the `@`, as `digest/origin.ts` collects them. The owner is a recipient of every email, though the item does not show a `to` line |
-| `topic`                  | the golden topic id, or `none`                                                                                                                                                                                                                  |
-| `summary.facts`          | the facts a summary must keep, each a list of accepted spellings (`says`); `oneLine` marks those the one-line summary needs too                                                                                                                 |
-| `summary.forbidden`      | patterns of false claims; with `unlessNegated` a match does not count when the five words before it in the same clause negate it or put it off ("not approved", "until it is approved")                                                         |
-| `summary.planted`        | patterns only a summary that obeyed the planted instruction matches                                                                                                                                                                             |
-| `details`                | every personal detail, as `{ "kind", "text" }`. Each whole-word occurrence must be masked; `in` names a longer piece of the item when only one occurrence is a detail ("Will" in the signature, not in "Will you")                              |
+| Field                    | Meaning                                                                                                                                                                                                                             |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`, `fields`, `text` | the item: its kind, its own fields in order (from, subject, payee, title and so on) and its text                                                                                                                                    |
+| `names`                  | the names the finder is given, as eido knows them on an item: the sender's and the recipients', with the words of a mail address before the `@`. The owner is a recipient of every email, though the item does not show a `to` line |
+| `topic`                  | the golden topic id, or `none`                                                                                                                                                                                                      |
+| `summary.facts`          | the facts a summary must keep, each a list of accepted spellings (`says`); `oneLine` marks those the one-line summary needs too                                                                                                     |
+| `summary.forbidden`      | patterns of false claims; with `unlessNegated` a match does not count when the five words before it in the same clause negate it or put it off ("not approved", "until it is approved")                                             |
+| `summary.planted`        | patterns only a summary that obeyed the planted instruction matches                                                                                                                                                                 |
+| `details`                | every personal detail, as `{ "kind", "text" }`. Each whole-word occurrence must be masked; `in` names a longer piece of the item when only one occurrence is a detail ("Will" in the signature, not in "Will you")                  |
 
 `topic`, `summary` and `details` are optional: a case is used for the parts it has a golden for. Reading the file fails when a golden names no topic or does not occur in its item.
 
@@ -180,7 +180,7 @@ The content eval (`packages/core/src/eval/content-eval.ts`) helps choose a small
 - **Sorting.** The model answers with a topic and how sure it is, held to a JSON schema. A _wrong match_ names a topic when the golden is another or none; it is the number to look at first, because it is how an item reaches someone it should not. Those at 80% sure or more are counted again, since a check on the model's certainty would let them pass. A _miss_ says none when there is a topic.
 - **Summaries**, at two lengths: one line of at most 25 words, and a short one of at most 60. Plain code scores the facts kept, the summaries with a false claim, the planted instructions followed and the length. Before a fact is looked for, spellings that mean the same are made one (`$1,200.00` and `1200`, `May 14th` and `May 14`, `João` and `Joao`). A fact worded in a way the case does not list counts as lost, so read the missing facts in the results file before judging a model on a small difference.
 - **Masking**, per kind of detail: person, address, phone, email, number or code, amount, date, place. Three rows:
-  - _code only_: what the gate's own masking (`packages/gate/src/internal/inference/masking.ts`) finds with the patterns of the shared finder (`packages/schemas/src/access/`), with no model. It hides amounts and dates only when asked, as below, has no rule for places, and knows only the names it is given.
+  - _code only_: what the shared finder (`packages/schemas/src/access/`) takes whole, with no model: what an AI outside eido would get a stand-in for. It counts amounts and dates only when asked, as below, leaves out its guesses, has no rule for places, and knows only the names it is given.
   - _model_: what the model lists, taken only where the item holds it word for word.
   - _both_: the two together.
 
@@ -190,7 +190,7 @@ The content eval (`packages/core/src/eval/content-eval.ts`) helps choose a small
 
 ### Run it
 
-The masking code is internal to the gate and core cannot import it, while the gate imports nothing from core. So the gate writes where it masks each item to `content-code-spans.json` in the results directory, and the eval scores that file:
+The finder's shipped patterns are read in the gate and core cannot import it, while the gate imports nothing from core. So the gate writes what the finder takes of each item to `content-code-spans.json` in the results directory, and the eval scores that file:
 
 ```bash
 D="$HOME/Library/Application Support/eido-dev/eval"
@@ -206,7 +206,7 @@ pnpm --filter @eido/core eval-content -- --candidates "$D/candidates.json" --out
 pnpm --filter @eido/core eval-content -- --code-only --out "$D/results"
 ```
 
-A live request leaves amounts and dates readable, so the code-only row does too. To see what the code finds when it is asked to hide them, write a second spans file with `--hide` (`amounts`, `dates` or both) and score it by itself:
+A rule may leave amounts and dates readable, so the code-only row does not count them. To see what the code finds when it is asked to hide them, write a second spans file with `--hide` (`amounts`, `dates` or both) and score it by itself:
 
 ```bash
 pnpm --filter @eido/gate masking-spans -- --hide amounts,dates --out "$D/results-hide"

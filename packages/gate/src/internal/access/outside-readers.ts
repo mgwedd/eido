@@ -1,40 +1,22 @@
 import {
   ACCESS_AREAS,
   ACCESS_PARTIES,
-  validateInferenceVendor,
+  LEAST_TO_ASK,
+  MODEL_PARTIES,
+  validateGateInferenceCapabilities,
   widest,
 } from "@eido/schemas"
-import type {
-  GateOutsideReaders,
-  InferenceBucket,
-  InferenceVendor,
-} from "@eido/schemas"
+import type { GateOutsideReaders } from "@eido/schemas"
 import { givenOf, listenings } from "../assistant/listening"
 import { REMOTE_ASSISTANT } from "../decisions/places"
 import { stepRules } from "../decisions/step-rules"
 import { apiError } from "../http"
 import type { Reply } from "../http"
-import {
-  approvedInferenceRoutes,
-  isProtonMailBucket,
-} from "../inference/assignments"
-import { vendorsWithKey } from "../inference/routes"
+import { getInferenceCapabilities } from "../inference/models"
 import type { PhoneState } from "../phone/types"
 import { accessState } from "./layers"
 
 type Reader = GateOutsideReaders["readers"][number]
-
-const VENDOR_NAMES: Readonly<Record<InferenceVendor, string>> = {
-  anthropic: "Anthropic",
-  openai: "OpenAI",
-  gemini: "Google Gemini",
-  lumo: "Proton Lumo",
-}
-
-const vendorsOf = (bucket: InferenceBucket): InferenceVendor[] =>
-  [bucket.provider, ...(bucket.escalateTo ?? [])].flatMap((step) =>
-    typeof step === "string" ? [] : [step.vendor]
-  )
 
 /**
  * The assistant that comes to eido by itself, where its link is set up and the rules, or an email
@@ -61,33 +43,38 @@ function assistant(state: PhoneState, now: number): Reader[] {
 }
 
 /**
- * The model vendors of the owner's signed list (ADR 0012), of those that have a key. One gets the
- * question alone, which is what `asked` says; the one for Proton mail gets whole passages of it,
- * with the private details replaced.
+ * The vendors that can be called: each has a key and a chosen model. A vault that cannot be read
+ * throws, since that is not the same as holding no key.
  */
-async function vendors(state: PhoneState): Promise<Reader[]> {
-  const { buckets } = approvedInferenceRoutes(state.db)
-  const mail = new Set(buckets.filter(isProtonMailBucket).flatMap(vendorsOf))
-  const asked = new Set(
-    buckets.filter((bucket) => !isProtonMailBucket(bucket)).flatMap(vendorsOf)
+async function callable(state: PhoneState): Promise<ReadonlySet<string>> {
+  const reply = await getInferenceCapabilities(state)
+  const body = validateGateInferenceCapabilities(reply.body)
+  if (reply.status !== 200 || !body.ok) throw new Error("keys not readable")
+  return new Set(
+    body.value.providers.flatMap(({ vendor, key, model }) =>
+      key && model !== undefined ? [vendor] : []
+    )
   )
-  if (mail.size + asked.size === 0) return []
-  const keyed = await vendorsWithKey(state)
-  return Object.entries(VENDOR_NAMES).flatMap(([id, name]) => {
-    const vendor = validateInferenceVendor(id)
-    if (!vendor.ok || !keyed.has(vendor.value)) return []
-    const summarizes = mail.has(vendor.value)
-    return summarizes || asked.has(vendor.value)
-      ? [
-          {
-            party: id,
-            name,
-            asked: asked.has(vendor.value),
-            reads: summarizes ? [{ area: "email" as const, see: 100 }] : [],
-          },
-        ]
-      : []
+}
+
+/**
+ * The AI models eido can ask (`MODEL_PARTIES`, the one list), where the owner's rules open
+ * something to them. A model is sent the question typed with what they open, so `asked` is true of
+ * each. Apple's needs no key: whether Eido Helper is set up to reach it is core's to say
+ * (`GET /ask/readers`).
+ */
+async function models(state: PhoneState): Promise<Reader[]> {
+  const { layers } = accessState(state.db)
+  const open = MODEL_PARTIES.flatMap(({ id, name }) => {
+    const reads = ACCESS_AREAS.flatMap((area) => {
+      const { see } = widest(layers, area, id)
+      return see < LEAST_TO_ASK ? [] : [{ area, see }]
+    })
+    return reads.length === 0 ? [] : [{ party: id, name, asked: true, reads }]
   })
+  if (open.every(({ party }) => party === "apple")) return open
+  const ready = await callable(state)
+  return open.filter(({ party }) => party === "apple" || ready.has(party))
 }
 
 /**
@@ -100,7 +87,7 @@ export async function getOutsideReaders(
 ): Promise<Reply> {
   try {
     const body: GateOutsideReaders = {
-      readers: [...(await vendors(state)), ...assistant(state, now.getTime())],
+      readers: [...(await models(state)), ...assistant(state, now.getTime())],
     }
     return { status: 200, body }
   } catch {

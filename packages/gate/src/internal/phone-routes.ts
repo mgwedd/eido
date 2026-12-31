@@ -29,11 +29,11 @@ import {
 } from "./file-root-routes"
 import { approvedFileRoots } from "./files/file-roots"
 import {
-  completeInferenceRoutesRoute,
+  dismissInferenceEnded,
   getInferenceCapabilities,
-  getInferenceRoutes,
-  prepareInferenceRoutesRoute,
-} from "./inference/routes"
+  listInferenceModels,
+  setInferenceModel,
+} from "./inference/models"
 import {
   prepareVendorKey,
   removeVendorKey,
@@ -154,6 +154,7 @@ import {
   lookDriveRoute,
   prepareDriveRoute,
 } from "./proton-drive/routes"
+import { findStandInsRoute, resetStandInsRoute } from "./stand-ins/routes"
 import {
   cleanDeleteRoute,
   cleanFindRoute,
@@ -281,9 +282,9 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/file-roots/prepare", tier: "session" },
   { method: "POST", path: "/file-roots/complete", tier: "signed" },
   { method: "GET", path: "/inference/capabilities", tier: "session" },
-  { method: "GET", path: "/inference/routes", tier: "session" },
-  { method: "POST", path: "/inference/routes/prepare", tier: "session" },
-  { method: "POST", path: "/inference/routes/complete", tier: "signed" },
+  { method: "POST", path: "/inference/models", tier: "session" },
+  { method: "POST", path: "/inference/model", tier: "session" },
+  { method: "POST", path: "/inference/ended/dismiss", tier: "session" },
   { method: "POST", path: "/inference/keys/prepare", tier: "session" },
   { method: "POST", path: "/inference/keys/set", tier: "signed" },
   { method: "POST", path: "/inference/keys/remove", tier: "session" },
@@ -308,6 +309,8 @@ export const PHONE_ROUTES = [
   // Ending what an assistant hears only takes access away.
   { method: "POST", path: "/assistant/listening/stop", tier: "session" },
   { method: "POST", path: "/control/narrow", tier: "session" },
+  { method: "POST", path: "/stand-ins/find", tier: "session" },
+  { method: "POST", path: "/stand-ins/reset", tier: "session" },
   { method: "GET", path: "/pass", tier: "session" },
   { method: "POST", path: "/pass/prepare", tier: "session" },
   { method: "POST", path: "/pass/complete", tier: "signed" },
@@ -592,16 +595,15 @@ function route(
       return prepareFileRootsRoute(request, state)
     case "/file-roots/complete":
       return completeFileRootsRoute(request, state)
-    // The inference bucket list (#1055, ADR 0012): the same signed policy.set ceremony, with
-    // the whole list as the payload; the data plane serves core the approved list.
+    // Which model of each provider answers (ADR 0012). What it may read is in the access rules.
     case "/inference/capabilities":
       return getInferenceCapabilities(state)
-    case "/inference/routes":
-      return getInferenceRoutes(state.db)
-    case "/inference/routes/prepare":
-      return prepareInferenceRoutesRoute(request, state)
-    case "/inference/routes/complete":
-      return completeInferenceRoutesRoute(request, state)
+    case "/inference/models":
+      return listInferenceModels(request, state)
+    case "/inference/model":
+      return setInferenceModel(request, state)
+    case "/inference/ended/dismiss":
+      return dismissInferenceEnded(state)
     // The settings toolkit's limits (#1163, ADR 0015): the same signed policy.set ceremony, with
     // the whole table as the payload; the data plane serves core the approved table.
     case "/permissions/tools":
@@ -635,6 +637,11 @@ function route(
       return stopListeningRoute(request, state, now)
     case "/control/narrow":
       return narrowRoute(request, state)
+    // Who is hidden behind each stand-in (ADR 0025), and starting over.
+    case "/stand-ins/find":
+      return findStandInsRoute(request, state)
+    case "/stand-ins/reset":
+      return resetStandInsRoute(state)
     // The owner's password manager (ADR 0021): the signed list of vendor keys read from it and its access token.
     // Listing titles and testing a read reach Proton, so both ask for a fresh passkey step-up.
     case "/pass":

@@ -5,6 +5,7 @@ import { join } from "node:path"
 import {
   ACCESS_DIAL,
   ACCESS_PARTIES,
+  isModelParty,
   validateGateAuditPage,
   validateGateBatchDecisionResult,
   validateGateDecisionResult,
@@ -353,12 +354,16 @@ describe("proposing a batch", () => {
     signedAccess(w.db, {
       dial: ACCESS_DIAL.length - 1,
       groups: [SENDER],
-      lines: ACCESS_PARTIES.flatMap(({ id: party }) =>
-        ["area:email", "group:sender3", "group:email/sender3"].map((thing) => ({
-          party,
-          thing,
-          act: 2,
-        }))
+      // A model can only read.
+      lines: ACCESS_PARTIES.filter(({ id }) => !isModelParty(id)).flatMap(
+        ({ id: party }) =>
+          ["area:email", "group:sender3", "group:email/sender3"].map(
+            (thing) => ({
+              party,
+              thing,
+              act: 2,
+            })
+          )
       ),
     })
     // What eido may do with other mail at this setting, so the rules above say something.

@@ -21,19 +21,27 @@ import {
   toMaterial,
 } from "../inference/fence"
 import type { PromptPart } from "../inference/fence"
+import { withJob } from "../inference/held-job"
+import type { HeldJob } from "../inference/held-job"
 import type { ModelClient } from "../inference/types"
 import type { AskFigure } from "@eido/schemas"
 import { indexedFollowUps } from "./follow-ups"
-import { foundItems } from "./found"
+import { foundItems, suspicion } from "./found"
 import {
   absenceReplacement,
   checkTags,
   claimsAbsence,
   coverageLabel,
   noMatchAnswer,
+  isGoodAnswer,
+  onlyReason,
+  readerOf,
+  saysWhere,
   substitutePlaceholders,
+  withAlsoAsked,
 } from "./answer"
-import { buildAskPack } from "./pack"
+import { outsideFor } from "./outside-turn"
+import { buildAskPack, focusDoc } from "./pack"
 import { ZOOM_FACTS_RESERVE, buildZoomedAsk } from "./zoom-pack"
 import { routeQuestion } from "../digest/route"
 import {
@@ -57,6 +65,8 @@ import type {
   AskProposer,
   AskResult,
   AskRoutingDeps,
+  OutsideAnswer,
+  OutsideSource,
   SearchPlan,
 } from "./types"
 import { askSettings, isSettingsQuestion, secretTurn } from "./settings"
@@ -159,10 +169,18 @@ export function countSearched(
   )
 }
 
+const isLive = (db: DatabaseSync, sha256: string): boolean =>
+  db
+    .prepare(
+      `SELECT 1 FROM documents d WHERE ${LIVE_DOCUMENT_PREDICATE} AND d.sha256 = ?`
+    )
+    .get(sha256) !== undefined
+
 function citationFor(
   db: DatabaseSync,
   tag: string,
-  member: PackMember
+  member: PackMember,
+  excerpt: PackMember["excerpt"]
 ): AskCitation {
   const documentId = member.sha256
   const row = db
@@ -187,11 +205,28 @@ function citationFor(
     ...(typeof occurredAt === "string" && isDateTime(occurredAt)
       ? { occurredAt }
       : {}),
-    ...(member.excerpt === undefined ? {} : { excerpt: member.excerpt }),
+    ...(excerpt === undefined ? {} : { excerpt }),
     injectionSuspected: member.injectionSuspected,
     injectionReasons: member.injectionReasons,
   }
 }
+
+/** The pack's members for a reader outside, each with the passages the pack holds of it. */
+const sourcesOf = (
+  db: DatabaseSync,
+  members: readonly PackMember[]
+): OutsideSource[] =>
+  members.map(({ tag, sha256, excerpt }) => {
+    const source = { tag: tag.slice(1, -1), documentId: sha256 }
+    if (excerpt === undefined) return source
+    const { body } = focusDoc(db, sha256)
+    return {
+      ...source,
+      passages: excerpt.passages.map(({ start, end }) =>
+        body.slice(start, end)
+      ),
+    }
+  })
 
 function factsText(
   plan: SearchPlan,
@@ -319,10 +354,11 @@ function whenFresh(deps: AskDeps): Promise<void> {
 async function run(
   question: string,
   deps: AskDeps,
-  client: ModelClient,
+  job: HeldJob,
   routed?: RoutedPlan
 ): Promise<AskResult> {
   const { db } = deps
+  const { client } = job
   const planned = routed ?? (await planStep(question, deps, client))
   if ("refused" in planned) return planned.refused
   const { plan, truncated: truncatedPlan } = planned
@@ -404,16 +440,161 @@ async function run(
     ) +
     reserveTokens
   const packBudgetTokens = cap - fixedTokens
-  if (packBudgetTokens <= 0) {
-    return refused(
-      `the prompt, conversation, question and follow-up reserve need ${String(fixedTokens)} tokens, over the ${String(cap)} ask budget`,
-      matchCount,
+  const terms = opened?.spelled ?? prepared?.terms ?? new Set<string>()
+  const openOutside = outsideFor(question, deps, job)
+  const counts = { matches: matchCount, searched }
+  const refuse = (reason: string): AskResult =>
+    refused(reason, matchCount, searched, matchCount, truncatedPlan)
+  /**
+   * The result for one answer's text: counts filled in, tags checked against what its writer read,
+   * and a claim of absence replaced. `read` is how much of the matches it had.
+   */
+  const finish = async (
+    text: string,
+    members: readonly PackMember[],
+    read: { inFull: number; partially: number },
+    truncated: boolean,
+    outside?: OutsideAnswer
+  ): Promise<AskResult> => {
+    const coverage = {
       searched,
-      matchCount,
-      truncatedPlan
+      matched: matchCount,
+      readInFull: read.inFull,
+      readPartially: read.partially,
+      notRead: Math.max(0, matchCount - read.inFull - read.partially),
+      label: coverageLabel(read.inFull, matchCount, read.partially),
+    }
+    const byTag = new Map(members.map((m) => [m.tag.slice(1, -1), m]))
+    const checked = checkTags(
+      substitutePlaceholders(text, {
+        ...counts,
+        read: read.inFull + read.partially,
+      }),
+      new Set(byTag.keys())
+    )
+    const shared = {
+      status: "answered" as const,
+      coverage,
+      facts: { matchCount },
+      figures: figures(searched, matchCount, read.inFull),
+      droppedTags: checked.dropped,
+      possiblyTruncated: truncatedPlan || truncated,
+      ...(outside === undefined ? {} : { readBy: readerOf(outside) }),
+    }
+    if (claimsAbsence(checked.text))
+      return {
+        ...shared,
+        answer: absenceReplacement(read.inFull, read.partially),
+        citations: [],
+        followUps: [],
+      }
+    // `checkTags` keeps only tags of the members, so every cited tag has one.
+    const citations: AskCitation[] = []
+    const stable = new Map<string, string>()
+    for (const tag of checked.cited) {
+      const member = byTag.get(tag)
+      if (member === undefined) continue
+      const citation = citationFor(
+        db,
+        tag,
+        member,
+        // What the Mac's prompt held of it, which is not what a reader outside had.
+        outside === undefined ? member.excerpt : undefined
+      )
+      if (deps.allocateSourceTag === undefined) {
+        citations.push(citation)
+        continue
+      }
+      const known = await deps.allocateSourceTag(citation.sourceRef)
+      stable.set(tag, known)
+      citations.push({ ...citation, tag: known })
+    }
+    // In one pass: a tag just written may be the name of another one in this answer.
+    const answer = checked.text.replace(
+      /\[(M\d+)\]/g,
+      (whole, tag: string) => `[${stable.get(tag) ?? tag}]`
+    )
+    return {
+      ...shared,
+      // Last, so that nothing in a detail is taken for a tag or a count.
+      answer: outside === undefined ? answer : outside.putBack(answer),
+      citations,
+      followUps: indexedFollowUps(
+        db,
+        hits.map((hit) => hit.sha256),
+        new Set(members.map((member) => member.sha256))
+      ),
+    }
+  }
+
+  /** What the reader was given and can still be cited: a sync may take an item away meanwhile. */
+  const given = (
+    { tags }: OutsideAnswer,
+    members: readonly PackMember[]
+  ): PackMember[] =>
+    members.filter(
+      ({ tag, sha256 }) => tags.includes(tag.slice(1, -1)) && isLive(db, sha256)
+    )
+
+  /** Whether nothing that an answer names is left to cite. */
+  const lost = (
+    outside: OutsideAnswer,
+    members: readonly PackMember[]
+  ): boolean =>
+    isGoodAnswer(outside) &&
+    !isGoodAnswer({
+      ...outside,
+      tags: given(outside, members).map(({ tag }) => tag.slice(1, -1)),
+    })
+
+  const fromOutside = (
+    outside: OutsideAnswer,
+    members: readonly PackMember[]
+  ): Promise<AskResult> =>
+    finish(
+      outside.text,
+      given(outside, members),
+      outside.read,
+      outside.cutShort,
+      outside
+    )
+
+  /** Why the Mac's model cannot read the matches. One outside may still read the best of them. */
+  const tooLongForMac = async (reason: string): Promise<AskResult> => {
+    if (openOutside === undefined) return refuse(reason)
+    const members = hits.map(({ sha256 }, index): PackMember => ({
+      tag: `[M${String(index + 1)}]`,
+      sha256,
+      edge: "seed",
+      tokens: 0,
+      ...suspicion(db, sha256),
+    }))
+    const turn = await openOutside(
+      members.map(({ tag, sha256 }) => ({
+        tag: tag.slice(1, -1),
+        documentId: sha256,
+        passages: [],
+      })),
+      terms
+    )
+    const first = await turn?.before?.()
+    if (first !== undefined && "unavailable" in first)
+      return withAlsoAsked(
+        refuse(onlyReason(first.unavailable, first.why)),
+        turn
+      )
+    const answer = first?.answer ?? (await turn?.after())
+    return withAlsoAsked(
+      answer === undefined || lost(answer, members)
+        ? refuse(reason)
+        : await fromOutside(answer, members),
+      turn
     )
   }
-  const terms = opened?.spelled ?? prepared?.terms ?? new Set<string>()
+  if (packBudgetTokens <= 0)
+    return tooLongForMac(
+      `the prompt, conversation, question and follow-up reserve need ${String(fixedTokens)} tokens, over the ${String(cap)} ask budget`
+    )
   const zoomed =
     zoomable && deps.digest !== undefined && hits[0] !== undefined
       ? await buildZoomedAsk(db, {
@@ -455,15 +636,10 @@ async function run(
     zoomed === undefined || "refused" in zoomed ? [] : zoomed.facts
   const summaryParts =
     zoomed === undefined || "refused" in zoomed ? [] : zoomed.summaryParts
-  if ("refused" in pack) {
-    return refused(
-      `the top matching message needs ${String(pack.seedTokens)} tokens; the prompt, conversation, question and follow-up reserve leave ${String(pack.budgetTokens)} of ${String(cap)} ask tokens for messages`,
-      matchCount,
-      searched,
-      matchCount,
-      truncatedPlan
+  if ("refused" in pack)
+    return tooLongForMac(
+      `the top matching message needs ${String(pack.seedTokens)} tokens; the prompt, conversation, question and follow-up reserve leave ${String(pack.budgetTokens)} of ${String(cap)} ask tokens for messages`
     )
-  }
 
   const readPartially = pack.members.filter(
     (m) => m.excerpt !== undefined
@@ -478,25 +654,43 @@ async function run(
     zoomFacts
   )
 
+  const outside = await openOutside?.(sourcesOf(db, pack.members), terms)
+  // The lines of a digest are in the Mac's prompt and in no item, so with them nobody goes first.
+  const before =
+    summaryParts.length === 0 ? await outside?.before?.() : undefined
+  if (before !== undefined && "unavailable" in before)
+    return withAlsoAsked(
+      refuse(onlyReason(before.unavailable, before.why)),
+      outside
+    )
+  if (before !== undefined) {
+    if (!lost(before.answer, pack.members))
+      return withAlsoAsked(
+        await fromOutside(before.answer, pack.members),
+        outside
+      )
+    if (before.alone)
+      return withAlsoAsked(
+        refuse(onlyReason(before.answer.party, "no_use")),
+        outside
+      )
+  }
+
   deps.onMaterial?.(
     plainContent([...summaryParts, ...packParts(pack)], ESTIMATE_BOUNDARY),
     pack.members.map((member) => member.sha256)
   )
 
   // Step 2: the model answers from the pack.
-  let answered
   const onText = deps.onText
   const stream =
     onText === undefined
       ? undefined
       : createProvisionalStream(
-          {
-            matches: matchCount,
-            read: readInFull + readPartially,
-            searched,
-          },
+          { ...counts, read: readInFull + readPartially },
           onText
         )
+  let answered
   try {
     answered = await client.complete(
       {
@@ -520,87 +714,32 @@ async function run(
       stream === undefined ? undefined : { onText: stream.push }
     )
   } catch (error) {
-    if (error instanceof PromptTooLargeError)
-      return refused(
-        "the messages and the question do not fit the model's context",
-        matchCount,
-        searched,
-        matchCount,
-        truncatedPlan
-      )
-    throw error
+    if (!(error instanceof PromptTooLargeError)) throw error
   }
-  const possiblyTruncated = truncatedPlan || answered.truncationSuspected
-  const coverage = {
-    searched,
-    matched: matchCount,
-    readInFull,
-    readPartially,
-    notRead: Math.max(0, matchCount - readInFull - readPartially),
-    label: coverageLabel(readInFull, matchCount, readPartially),
-  }
-
-  const withCounts = substitutePlaceholders(answered.text, {
-    matches: matchCount,
-    read: readInFull + readPartially,
-    searched,
-  })
-  const byTag = new Map(pack.members.map((m) => [m.tag.slice(1, -1), m]))
-  const checked = checkTags(withCounts, new Set(byTag.keys()))
-  if (claimsAbsence(checked.text)) {
-    return {
-      status: "answered",
-      answer: absenceReplacement(readInFull, readPartially),
-      citations: [],
-      coverage,
-      facts: { matchCount },
-      figures: figures(searched, matchCount, readInFull),
-      followUps: [],
-      droppedTags: checked.dropped,
-      possiblyTruncated,
-    }
-  }
-  const citations = []
-  for (const tag of checked.cited) {
-    const member = byTag.get(tag)
-    if (member === undefined) continue
-    const citation = citationFor(db, tag, member)
-    citations.push(
-      deps.allocateSourceTag === undefined
-        ? citation
-        : { ...citation, tag: await deps.allocateSourceTag(citation.sourceRef) }
+  // A Mac model that is down throws above, so it never sends a question outside. One that read the
+  // messages and has no answer does, where the owner's rules say so.
+  if (
+    answered === undefined ||
+    !saysWhere(
+      answered.text,
+      pack.members.map(({ tag }) => tag.slice(1, -1))
     )
+  ) {
+    const after = await outside?.after()
+    if (after !== undefined && !lost(after, pack.members))
+      return withAlsoAsked(await fromOutside(after, pack.members), outside)
   }
-  let answer = checked.text
-  if (deps.allocateSourceTag !== undefined) {
-    for (const citation of citations) {
-      const original = checked.cited.find((tag) => {
-        const member = byTag.get(tag)
-        return (
-          member !== undefined &&
-          citationFor(db, tag, member).sourceRef === citation.sourceRef
-        )
-      })
-      if (original !== undefined)
-        answer = answer.replaceAll(`[${original}]`, `[${citation.tag}]`)
-    }
-  }
-  return {
-    status: "answered",
-    answer,
-    // `checkTags` keeps only tags in the pack, so every cited tag has a member.
-    citations,
-    coverage,
-    facts: { matchCount },
-    figures: figures(searched, matchCount, readInFull),
-    followUps: indexedFollowUps(
-      db,
-      hits.map((hit) => hit.sha256),
-      new Set(pack.members.map((member) => member.sha256))
-    ),
-    droppedTags: checked.dropped,
-    possiblyTruncated,
-  }
+  return withAlsoAsked(
+    answered === undefined
+      ? refuse("the messages and the question do not fit the model's context")
+      : await finish(
+          answered.text,
+          pack.members,
+          { inFull: readInFull, partially: readPartially },
+          answered.truncationSuspected
+        ),
+    outside
+  )
 }
 
 /**
@@ -611,6 +750,7 @@ async function run(
  * anything; an owner's propose route only queues intents for the owner's approval through
  * `routing.propose`. The whole ask is one foreground job: background work waits behind it, and a
  * background job already running is stopped if the ask has waited the queue's grace period for it.
+ * It gives the job back while an AI outside eido is asked, and takes another one for what is left.
  * `deps.signal` stops it at any point, until the gate has accepted a proposal of it.
  */
 export async function ask(question: string, deps: AskDeps): Promise<AskResult> {
@@ -631,7 +771,7 @@ function askTurn(question: string, deps: AskDeps): Promise<AskResult> {
   // A remote assistant's question is always a search: no notes lookup, settings or routing. It
   // waits behind the owner's foreground work, not beside it.
   if (deps.fenceQuestion === true)
-    return deps.queue.run("assistant", (client) => run(question, deps, client))
+    return withJob(deps.queue, "assistant", (job) => run(question, deps, job))
   // The notes lookup reads every note, so a thread bound to a collection searches instead.
   if (deps.collectionId === undefined && isDirectNoteLookup(question)) {
     return directNoteLookup(question, deps)
@@ -647,7 +787,7 @@ function askTurn(question: string, deps: AskDeps): Promise<AskResult> {
   }
   const routing = deps.routing
   if (routing === undefined)
-    return deps.queue.run("foreground", (client) => run(question, deps, client))
+    return withJob(deps.queue, "foreground", (job) => run(question, deps, job))
   return routedAsk(question, deps, routing)
 }
 
@@ -668,23 +808,13 @@ async function routedAsk(
       ...(await chat(question, topic, client)),
       route: "chat",
     }))
-  const routed = await deps.queue.run("foreground", (client) =>
-    routedTurn(question, deps, routing, client)
+  const routed = await withJob(deps.queue, "foreground", (job) =>
+    routedTurn(question, deps, routing, job)
   )
   if (!("propose" in routed)) return routed
   // The proposal's to-do ids come from the last read of Things.
   await whenFresh(deps)
   return proposeTurn(question, (text) => routed.propose(text, deps.signal))
-}
-
-/** Whether a signed assignment sends `ask.plan` to a vendor; a check that fails counts as not. */
-async function planAssigned(routing: AskRoutingDeps): Promise<boolean> {
-  if (routing.planAssigned === undefined) return false
-  try {
-    return await routing.planAssigned()
-  } catch {
-    return false
-  }
 }
 
 const searchRoute = (result: AskResult): AskResult => ({
@@ -699,17 +829,16 @@ const searchRoute = (result: AskResult): AskResult => ({
  * for to-dos or the calendar answers from those items (`readTurn`), and an owner's propose route
  * returns `routing.propose` for `ask` to run once this job ends. A reply that does not parse, an
  * overridden chat, a read route for mail or files, a propose route from the assistant role or with
- * no proposer, and a chat route with no handler run the search with its own plan step, and so does
- * a search route while `ask.plan` is assigned to a vendor: the assigned model still writes the
- * plan, and the router only picked the route. A model that is unavailable throws, as the plan step
- * does.
+ * no proposer, and a chat route with no handler run the search with its own plan step. A model that
+ * is unavailable throws, as the plan step does.
  */
 async function routedTurn(
   question: string,
   deps: AskDeps,
   routing: AskRoutingDeps,
-  client: ModelClient
+  job: HeldJob
 ): Promise<AskResult | { propose: AskProposer }> {
+  const { client } = job
   const now = (deps.now ?? (() => new Date()))()
   const charsPerToken = deps.charsPerToken ?? DEFAULT_CHARS_PER_TOKEN
   const content = routeRequestContent(
@@ -720,7 +849,7 @@ async function routedTurn(
     charsPerToken,
     deps.timezone
   )
-  if (content === null) return searchRoute(await run(question, deps, client))
+  if (content === null) return searchRoute(await run(question, deps, job))
   let reply
   try {
     reply = await client.complete({
@@ -732,7 +861,7 @@ async function routedTurn(
     })
   } catch (error) {
     if (error instanceof PromptTooLargeError)
-      return searchRoute(await run(question, deps, client))
+      return searchRoute(await run(question, deps, job))
     throw error
   }
   const parsed = parseRoute(reply.text)
@@ -746,7 +875,8 @@ async function routedTurn(
     // Calendar events come from neither Things nor Drive, so only a to-do read waits.
     if (decision.area === "things") await whenFresh(deps)
     const read = readArea(deps.db, decision.area, question, now, deps.timezone)
-    if (read !== null)
+    if (read !== null) {
+      const outside = outsideFor(question, deps, job)
       return readTurn(
         question,
         read,
@@ -757,9 +887,11 @@ async function routedTurn(
             ? {}
             : { charsPerToken: deps.charsPerToken }),
           ...(deps.onText === undefined ? {} : { onText: deps.onText }),
+          ...(outside === undefined ? {} : { outside }),
         },
         client
       )
+    }
   }
   // Only the owner proposes: the assistant role gets no proposal (ADR 0010).
   if (
@@ -768,16 +900,12 @@ async function routedTurn(
     deps.settings?.role === "owner"
   )
     return { propose: routing.propose }
-  if (
-    decision?.route === "search" &&
-    decision.plan !== null &&
-    !(await planAssigned(routing))
-  )
+  if (decision?.route === "search" && decision.plan !== null)
     return searchRoute(
-      await run(question, deps, client, {
+      await run(question, deps, job, {
         plan: decision.plan,
         truncated: reply.truncationSuspected,
       })
     )
-  return searchRoute(await run(question, deps, client))
+  return searchRoute(await run(question, deps, job))
 }

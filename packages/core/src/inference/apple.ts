@@ -10,41 +10,39 @@ import type {
   ModelClient,
 } from "./types"
 
-// The `apple-on-device` provider (#1064, ADR 0012): Apple's on-device language model, reached
-// through Eido Helper's inference socket (`apps/helper/README.md`, "On-device model"). It is a
-// local provider: the prompt goes to a Unix socket on this machine and nowhere else. It never goes
-// to the gate and never to a network host, and the helper uses the on-device model only, never
-// Private Cloud Compute.
+// Apple's on-device language model (#1064, ADR 0012), reached through Eido Helper's inference
+// socket (`apps/helper/README.md`, "On-device model"). It is a reader of the access rules like any
+// other AI outside eido, so it gets only a prompt the gate cleared. The prompt goes to a Unix
+// socket on this Mac, and the helper uses the on-device model only, never Private Cloud Compute.
 //
 // It is a `ModelClient` that serves the cases the on-device model suits and declines every other
-// one with `AppleDeclinedError`, on which the routed client (router.ts) runs the request on the
-// local llama.cpp client:
+// one with `AppleDeclinedError`, on which its caller goes on without it:
 // - a request with a fenced block (#281), a tool, token probabilities or a seed, which the helper's
 //   plain-prompt protocol cannot carry or honour;
 // - a request that does not fit the model's 8,192-token context (macOS 27.2; macOS 26 has 4,096 and
-//   answers a prompt past that with `context_exceeded`, which also falls back);
+//   answers a prompt past that with `context_exceeded`, which is declined too);
 // - a model that is unavailable here, or a helper that is down, slow, or answers anything but a reply.
 // The first three are decided before the helper sees any prompt text. The model's availability is
-// asked with a request that carries none. A caller's abort is never a reason to fall back.
+// asked with a request that carries none. A caller's abort is passed on as it is.
 //
 // Nothing here logs or throws a prompt or a reply: `onFallback` gets one fixed word.
 
 /**
  * The model's context window in tokens (Apple's `SystemLanguageModel.contextSize`): 8,192 on macOS
  * 27.2, the Mac Eido runs on (checked by hand, #1070). macOS 26 has 4,096; there a prompt between
- * the two passes core's estimate, the helper answers `context_exceeded` and the request falls back
- * to llama.cpp, so the larger budget costs one wasted helper call and never a wrong answer.
+ * the two passes core's estimate, the helper answers `context_exceeded`, so the larger budget
+ * costs one wasted helper call and never a wrong answer.
  */
 export const APPLE_CONTEXT_TOKENS = 8192
 
 /** Tokens reserved for the reply when a request sets no `maxTokens`. */
 export const APPLE_DEFAULT_REPLY_TOKENS = 1024
 
-/** Why one request went to the local model instead. A fixed word, never request text. */
+/** Why Apple's model did not take a request. A fixed word, never request text. */
 export type AppleFallbackReason =
   /** A tool, token probabilities or a seed: the on-device model cannot serve them. */
   | "unsupported_request"
-  /** A fenced block: material stays on the local llama.cpp path, which renders it as tokens. */
+  /** A fenced block, which only llama-server can render as tokens. */
   | "fenced_input"
   | "over_context"
   /** The model is off, not ready or not supported on this Mac. */
@@ -81,15 +79,17 @@ const DEFAULT_PROBE_TIMEOUT_MS = 5_000
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 
 /**
- * The on-device model did not take the request, which has to run on the local model. The routed
- * client runs it there, outside this provider's time limit.
+ * The on-device model did not take the request.
  */
 export class AppleDeclinedError extends Error {
   readonly code: AppleFallbackReason
-  constructor(reason: AppleFallbackReason) {
+  /** Whether the helper was handed the prompt before it failed. */
+  readonly handed: boolean
+  constructor(reason: AppleFallbackReason, handed: boolean) {
     super(`the on-device model did not take the request: ${reason}`)
     this.name = "AppleDeclinedError"
     this.code = reason
+    this.handed = handed
   }
 }
 
@@ -246,9 +246,12 @@ export function createAppleOnDeviceClient(
   const respondTimeoutMs = config.respondTimeoutMs ?? DEFAULT_RESPOND_TIMEOUT_MS
   const probeTimeoutMs = config.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS
 
-  const decline = (reason: AppleFallbackReason): AppleDeclinedError => {
+  const decline = (
+    reason: AppleFallbackReason,
+    handed = false
+  ): AppleDeclinedError => {
     config.onFallback?.(reason)
-    return new AppleDeclinedError(reason)
+    return new AppleDeclinedError(reason, handed)
   }
 
   /** The on-device answer, or the reason the model could not give one. Throws on a bad helper. */
@@ -259,7 +262,8 @@ export function createAppleOnDeviceClient(
       estimatedPromptTokens: number
     },
     req: InferenceRequest,
-    opts: CompleteOptions | undefined
+    opts: CompleteOptions | undefined,
+    onHanded: () => void
   ): Promise<InferenceResult | AppleFallbackReason> => {
     const availability = readResult(
       await exchange(
@@ -270,6 +274,7 @@ export function createAppleOnDeviceClient(
       )
     )
     if (availability["available"] !== true) return "unavailable"
+    onHanded()
     const result = readResult(
       await exchange(
         config.socketPath,
@@ -332,12 +337,14 @@ export function createAppleOnDeviceClient(
         throw decline("over_context")
       }
 
+      let handed = false
       let answered: InferenceResult | AppleFallbackReason
       try {
         answered = await askDevice(
           { instructions, prompt, estimatedPromptTokens },
           req,
-          opts
+          opts,
+          () => (handed = true)
         )
       } catch (error) {
         if (error instanceof InferenceError) throw error
@@ -347,7 +354,7 @@ export function createAppleOnDeviceClient(
         answered =
           error instanceof HelperCode ? "model_failed" : "helper_failed"
       }
-      if (typeof answered === "string") throw decline(answered)
+      if (typeof answered === "string") throw decline(answered, handed)
       return answered
     },
   }

@@ -8,7 +8,7 @@
 
 export const HEADROOM_URL_ENV = "EIDO_HEADROOM_URL"
 export const HEADROOM_SOCKET_ENV = "EIDO_HEADROOM_SOCKET"
-/** `headroom proxy`'s own port, used when neither setting is set. */
+/** `headroom proxy`'s own port, used when the URL names none. */
 export const HEADROOM_DEFAULT_PORT = 8787
 
 const LOOPBACK_HOSTS = ["127.0.0.1", "::1"] as const
@@ -51,13 +51,13 @@ function tcpSetting(value: string): HeadroomSetting {
 
 /**
  * Where Headroom answers: `EIDO_HEADROOM_SOCKET` (an absolute Unix socket path), or
- * `EIDO_HEADROOM_URL` (loopback only), or `http://127.0.0.1:8787`, `headroom proxy`'s default.
+ * `EIDO_HEADROOM_URL` (loopback only). With neither set, Headroom is not used.
  * Any other address throws, so the gate refuses to start (and the pf plan refuses to build)
  * rather than send a vendor key off the host.
  */
 export function parseHeadroomSetting(
   env: Readonly<Record<string, string | undefined>>
-): HeadroomSetting {
+): HeadroomSetting | undefined {
   const url = env[HEADROOM_URL_ENV] ?? ""
   const socketPath = env[HEADROOM_SOCKET_ENV] ?? ""
   if (url !== "" && socketPath !== "")
@@ -69,7 +69,5 @@ export function parseHeadroomSetting(
       throw new Error(`${HEADROOM_SOCKET_ENV} must be an absolute path`)
     return { kind: "unix", socketPath }
   }
-  return tcpSetting(
-    url === "" ? `http://127.0.0.1:${String(HEADROOM_DEFAULT_PORT)}` : url
-  )
+  return url === "" ? undefined : tcpSetting(url)
 }

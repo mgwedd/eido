@@ -4,9 +4,12 @@ import type {
   AccessHide,
   GateAccessLine,
   GateAccessRules,
+  GateAssistantChanges,
   GateAssistantLookFacts,
   GateAssistantLookTexts,
+  GateAssistantReplyTracking,
   GateMessagesAllowlist,
+  GateThingsTodoItem,
   SensitiveWords,
 } from "@eido/schemas"
 import {
@@ -16,6 +19,7 @@ import {
   searchWords,
   viewHolds,
   viewItem,
+  wordsWritten,
 } from "@eido/schemas"
 import { decideItem, REMOTE_ASSISTANT } from "../decisions/places"
 import { accessState } from "../access/layers"
@@ -156,7 +160,13 @@ export function lookAnswer(
   if (job.kind === "look") {
     const words = searchWords(job.about)
     const held = ({ fact, text }: CoreItem): number => {
-      const { id, partOf, matches } = fact
+      const { id, partOf, matches, titled } = fact
+      const own = wordsWritten(
+        job.apart,
+        { area: job.area, id, titled, changed: text.when, within: partOf },
+        words
+      )
+      if (own !== undefined) return own
       const level = decideItem(job.layers, job.party, {
         area: job.area,
         id,
@@ -187,6 +197,51 @@ export function lookAnswer(
       .map(({ fact, text }) => ({ id: fact.id, ...text })),
   }
 }
+
+/** Core's list of changes: each mail and to-do as it is, in the order they came. */
+export const changesAnswer = (
+  mails: readonly CoreItem[],
+  todos: readonly GateThingsTodoItem[],
+  { areas }: Extract<WorkJob, { kind: "changes" }>
+): GateAssistantChanges => ({
+  feed: "11111111-1111-4111-8111-111111111111",
+  sources: [],
+  areas: areas.map(({ area, after = 0 }) => {
+    const items =
+      area === "email"
+        ? mails.map((mail) => ({ id: mail.fact.id, fact: reported(mail) }))
+        : area === "todos"
+          ? todos.map((item) => ({ id: item.id, todo: item }))
+          : []
+    return {
+      area,
+      upTo: items.length,
+      more: false,
+      items: items
+        .map((item, i) => ({ seq: i + 1, ...item }))
+        .filter(({ seq }) => seq > after),
+    }
+  }),
+})
+
+type Thread = GateAssistantReplyTracking["threads"][number]
+
+/** A thread that waits for a reply, as core sends it where every word of its one mail is open. */
+export const threadOf = (extra: Partial<Thread> = {}): Thread => ({
+  direction: "owed",
+  counterparty: null,
+  subject: null,
+  days: 1,
+  sensitive: false,
+  see: 100,
+  hide: [],
+  mail: {
+    id: "m1",
+    addresses: extra.person === undefined ? [] : [extra.person.address],
+    matches: { topics: [], unjudged: [] },
+  },
+  ...extra,
+})
 
 /** The same numbers every run, so a failure can be found again. */
 export function dice(seed: number) {

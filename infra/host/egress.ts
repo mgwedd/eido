@@ -67,26 +67,25 @@ export const BASE_HOSTS: ReadonlyArray<{ host: string; reason: string }> = [
     reason:
       "Proton Drive, through the folder reader (packages/proton-drive/src/http.ts)",
   },
-  // One host per vendor, from the list the gate refuses a bucket against (ADR 0012, decision 9).
+  // One host per AI provider, from the one list the gate calls (ADR 0012).
   ...Object.values(INFERENCE_VENDOR_HOSTS).map((host) => ({
     host,
     reason:
-      "Remote inference through an owner-signed bucket (packages/gate/src/internal/inference/proxy.ts)",
+      "An AI outside eido, as the access rules say (packages/gate/src/internal/inference/outside.ts)",
   })),
 ]
 
 /**
- * The loopback endpoint the gate dials for Headroom when a bucket sets `headroomProxy` (ADR 0012,
- * decision 7), from the same `EIDO_HEADROOM_URL` / `EIDO_HEADROOM_SOCKET` settings and the same
+ * The loopback endpoint the gate dials for the owner's own Headroom (ADR 0012), from the same `EIDO_HEADROOM_URL` / `EIDO_HEADROOM_SOCKET` settings and the same
  * reader (`parseHeadroomSetting`, `@eido/schemas`) the gate starts with (#1076), so the pf rule
- * and the gate cannot name different ports. A Unix socket is not TCP and needs no rule, so it
- * yields none. A setting the gate would refuse stops the plan.
+ * and the gate cannot name different ports. Unset, the gate uses none and there is no rule. A Unix
+ * socket is not TCP and needs no rule either. A setting the gate would refuse stops the plan.
  */
 export function headroomLocal(
   settings: Readonly<Record<string, string | undefined>>
 ): LocalEndpoint[] {
   const address = parseHeadroomSetting(settings)
-  return address.kind === "tcp"
+  return address?.kind === "tcp"
     ? [{ host: address.host, port: address.port }]
     : []
 }

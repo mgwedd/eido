@@ -11,7 +11,7 @@ import type {
 import { openIndex } from "../index/schema"
 import { ask } from "./ask"
 import { FULL_PROMPT, ingestMatching } from "./ask.test-support"
-import type { AskDeps, AskRoutingDeps } from "./types"
+import type { AskDeps } from "./types"
 
 // A conversation bound to a collection (#1303): search, counts and citations cover its members only.
 
@@ -138,51 +138,5 @@ describe("an Ask in a conversation bound to a collection", () => {
     )
     expect(requests.map((r) => r.kind)).toEqual(["ask.route", "ask.answer"])
     expect(result.citations.map((c) => c.sourceRef)).toEqual(["m-0"])
-  })
-})
-
-describe("a routed search turn when ask.plan is assigned", () => {
-  const routing = (planAssigned: AskRoutingDeps["planAssigned"]) => ({
-    routing: { planAssigned },
-    collectionId: undefined,
-  })
-
-  test("calls ask.plan, and searches the plan's terms rather than the router's", async () => {
-    ingestMatching(db, 2, "invoice")
-    const { client, requests } = fakeClient([
-      route(["zebra"]),
-      JSON.stringify({ terms: ["invoice"], wants: "find" }),
-      "Paid [M1].",
-    ])
-    const result = await ask(
-      "Was the invoice paid?",
-      deps(
-        client,
-        routing(() => Promise.resolve(true))
-      )
-    )
-    expect(requests.map((r) => r.kind)).toEqual([
-      "ask.route",
-      "ask.plan",
-      "ask.answer",
-    ])
-    expect(result.coverage.matched).toBe(2)
-  })
-
-  test.each([
-    ["not assigned", () => Promise.resolve(false)],
-    [
-      "unknown, because the routes cannot be read",
-      () => Promise.reject(new Error("gate unreachable")),
-    ],
-  ])("uses the router's plan when ask.plan is %s", async (_name, assigned) => {
-    ingestMatching(db, 2, "invoice")
-    const { client, requests } = fakeClient([route(["invoice"]), "Paid [M1]."])
-    const result = await ask(
-      "Was the invoice paid?",
-      deps(client, routing(assigned))
-    )
-    expect(requests.map((r) => r.kind)).toEqual(["ask.route", "ask.answer"])
-    expect(result.coverage.matched).toBe(2)
   })
 })

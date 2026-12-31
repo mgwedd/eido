@@ -37,7 +37,7 @@ import type {
 // a model can be good at one and bad at another:
 //   - sorting: the owner's topic an item belongs to, or none;
 //   - summary: one line, and a short one;
-//   - masking: the personal details the model finds, beside those the gate's own masking code
+//   - masking: the personal details the model finds, beside those the shared finder
 //     finds without a model (packages/gate/src/masking-spans.ts), and the two together.
 // The item is always fenced material. The prompts are the eval's own: no product call has them.
 
@@ -321,7 +321,7 @@ export interface ContentReport {
   }
 }
 
-/** What the gate's masking code masks, per case id. */
+/** What the finder takes, per case id. */
 export type CodeSpans = Readonly<Record<string, readonly Span[]>>
 
 function maskReport(cases: MaskCaseScore[]): MaskReport {

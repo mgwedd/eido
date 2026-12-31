@@ -1,7 +1,6 @@
-# 0012: Inference is local by default; a remote provider only for owner-assigned buckets
+# 0012: Inference is local by default; an AI outside eido answers only where the access rules let it read
 
-Status: accepted (#1053). Not built: epic #1054. Every decision below is owner-reversible by amending this ADR; none is a claim about shipped code.
-Amended last by ADR 0023 (the end of this page).
+Status: accepted (#1053), and changed at its core on 2026-12-24 (#1482). **What holds today is the last amendment, "The access rules decide who may answer".** Decisions 2 to 5, the escalation chains and the Lumo route for mail summaries ended with it. They stay on this page as the record of what was decided and why.
 Related: ADR 0001, 0003, 0005; #281 (fence), #304 (sensitivity), #471 (outbound allowlist), #306 and #303 (Apple).
 
 ## Context
@@ -44,6 +43,8 @@ Triage and the brief call no model. The eval runners (`eval/`) use fixtures and 
 
 ## Amendment: Headroom in front of the vendors (#1056)
 
+_Still built, with one change in the last amendment: it is a setting of the Mac and no longer one of a bucket._
+
 A bucket's provider may be `{ vendor, model, headroomProxy? }`. When `headroomProxy` is true, the gate sends the vendor request to Headroom (a local compression proxy, default `127.0.0.1:8787` or a Unix socket) instead of to the vendor, and Headroom forwards it. This amends decisions 6 and 7.
 
 - **New trust edge (6).** The vendor key header and the prompt text pass through a local process outside the gate. The gate does not own it, start it or hold its code to the gate's dependency allowlist. It is reached over loopback or a Unix socket only; the gate refuses to start with any other address. The edge is opt-in per bucket, in the owner-signed list, and off by default.
@@ -56,6 +57,8 @@ A bucket's provider may be `{ vendor, model, headroomProxy? }`. When `headroomPr
 - **Not changed.** The gate never starts, stops or configures Headroom. With `headroomProxy` unset, nothing changes.
 
 ## Amendment: escalation chains (#1129, #1130)
+
+_Ended by the last amendment. `when` on a line of the access rules took its place._
 
 A bucket may set `escalateTo`, an array of 0 to 2 providers, each shaped like `provider` (`"local"`, `"apple-on-device"` or `{ vendor, model, headroomProxy? }`). The bucket's `provider` is the first step and `escalateTo` the steps after it. This amends decisions 3 and 8; decision 8's fallback to local becomes the last step of the chain.
 
@@ -71,6 +74,8 @@ A bucket may set `escalateTo`, an array of 0 to 2 providers, each shaped like `p
 
 ## Amendment: message content (ADR 0017, #1147)
 
+_Ended by the last amendment. Texts are an area of the access rules, closed until the owner opens it._
+
 Message content (iMessage, SMS and RCS text read from chat.db) joins mail, calendar, file and finance content as a class that never leaves the Mac. This amends decisions 1 and 5.
 
 - **Invariant (1).** `AGENTS.md` now reads "mail, calendar, file, finance and message content and any fenced material never leave the Mac (ADR 0012, ADR 0017; ...)".
@@ -79,6 +84,8 @@ Message content (iMessage, SMS and RCS text read from chat.db) joins mail, calen
 - **Not changed.** The remote-eligible list stays `["ask.plan"]`.
 
 ## Amendment: Lumo and Proton mail
+
+_The route for mail summaries ended with the last amendment, and so did the masking that came with it. Lumo stays, as one of the AIs the owner's rules can name. What this section says of Proton's service still holds._
 
 Lumo, Proton's own model, becomes a fourth vendor, and the only one that may summarize mail, if the mail came from Proton Mail. This amends decisions 1, 2, 3, 5, 6 and 9. It loosens a boundary: until now no mail could leave the Mac under any signature.
 
@@ -110,27 +117,50 @@ A second llama.cpp server can run a smaller model beside the main one, for work 
 - Private Cloud Compute is not a remote vendor (#306): it needs a managed entitlement and an App Store or ad-hoc provisioned app, takes strings only, can run on Google Cloud with no way to pin, leaves through macOS system daemons the gate cannot proxy, audit or allowlist, and has no API to confirm "Improve Siri & Apple Intelligence" is off.
 - Eido exposes no App Intents or Spotlight entities to Siri (#303): their results cannot be pinned on-device.
 - Either reopens only if Apple documents a path the gate can pin and audit.
-- Built as a local provider (owner decision 2026-12-06): Apple's on-device model (`SystemLanguageModel`, macOS 26+, about 3B parameters, 8,192-token context on macOS 27.2 and 4,096 on macOS 26; the budget in code is 8,192, which on macOS 26 costs one wasted helper call and then falls back, per #306 and #1070), called from the Swift helper (`apps/helper`). It is local, so the invariant is untouched. Its small context and string-only prompt mean it serves only buckets with no fenced material, and a bucket's provider can name it (`"apple-on-device"`). It is unavailable when the OS or hardware lacks it, and then the request runs on the llama.cpp provider.
+- Built (owner decision 2026-12-06): Apple's on-device model (`SystemLanguageModel`, macOS 26 and later, about 3 billion parameters), called from the Swift helper (`apps/helper`). Its context is 8,192 tokens on macOS 27.2 and 4,096 on macOS 26. It takes strings only. How it is used is in the last amendment.
 
-## Not decided, not built
+## Amendment: the access rules decide who may answer (ADR 0023, #1482)
 
-- Which further task kinds become remote-eligible. With (5), only `ask.plan` qualifies today, so the first build mostly proves the path (#1059).
-- Sending redacted or summarised material beyond the Lumo amendment, streaming, tool use by a remote model, token probabilities, cost budgets, more than two local models, running two local jobs at once.
+Until now this page kept a second set of access rules beside the owner's own. A bucket said which kind of work went to which vendor, code said which kinds could ever go, and in practice almost nothing could. An owner who wanted an outside AI to read their mail had no way to say so, and one who opened mail to Claude had to learn a second screen to see that a bucket was something else.
 
-## Consequences
+An AI outside eido is now a **party** of the access rules, like the remote assistant. There is one place that says who reads what. This replaces decisions 2 to 5 and 8, and changes 1, 6 and 7.
 
-- A bucket can never widen what leaves; only a code change to the list in (2) can, and that is a reviewed boundary change.
-- With no assignment, or with the gate or vendor down, Eido behaves as today.
-- The gate gains its first outbound call that carries prompt text. Its dependency allowlist does not change (`fetch` only).
+**Who.** Five parties are models that eido can ask: Apple's on-device model, Lumo, Anthropic, OpenAI and Gemini (`MODEL_PARTIES`, in the order they are asked). They read and never act. Apple's model stands just outside the fence, because Apple says it runs on the Mac and makes no promise that nothing is ever sent. The dial opens it at the widest setting alone. It opens none of the other four at any setting: only a line the owner drew and signed does.
 
-## Amendment: the access rules (ADR 0023)
+**When.** A line for one of them says when it is asked: only when the Mac's own answer is not good enough (`fails`, the default), before the Mac (`first`), or in the Mac's place (`only`).
 
-The access rules say what a **party** gets, such as the remote assistant connector. This ADR says which **model** may answer for eido itself. They are apart, and neither opens the other: no access rule adds a task kind, a vendor or a source here, and no bucket lets a party see anything.
+- **The Mac's answer is good enough** when it cites what it read and does not say that nothing was found. That is a check in code, not a guess by a model.
+- **Before the Mac or in its place** counts only when the rules let that AI have some of every item the Mac would read, none of those lines says `fails`, and it can be handed as much of each as the Mac's own prompt would hold and its rule lets through. It answers in the Mac's place only where all of them say `only`. In every other case the Mac answers first, so an answer is never quietly written from half of what was found.
+- **In a conversation** no earlier turn is sent. Once there are some, an AI that goes first is asked after the Mac, since it knows nothing of them. One in the Mac's place is still asked, with the question as it was typed. So `only` sends more than `first`, and going from one to the other opens access and takes the passkey.
+- **When it cannot be asked**, the Mac answers, except under `only`, where eido says that the owner's rules let nobody else answer, and why: it could not be asked, not everything could be got ready, it did not answer, it refused the key, or its answer was of no use. More than one AI may be asked, one after the other, until one gives a good answer. All of them together have 90 seconds. The Mac's model is free for other work meanwhile, and stopping the question ends the call.
+- **A Mac model that is down sends nothing out.** The question fails, as before. An outage is no reason to open anything.
 
-- **What still stands.** All of the decisions: the lists in code, the signed buckets, local as the last step, the checks in core and in the gate, the audit row. `ask.plan` and the Proton mail summary are still the only two kinds that may leave.
-- **The invariant (1)** no longer reads as if nothing but a remote model could take content off the Mac. `AGENTS.md` names both ways.
-- **The work the rules need is local.** Judging topics, summing up an item for a reader outside the Mac and answering a remote assistant's question run on a queue that never routes to a vendor, whatever buckets are signed.
-- **Masking (Lumo amendment)** goes through the one finder of private details (`findPrivate` in `@eido/schemas`), which the access rules use too. It still swaps each stretch for a random label and puts the originals back in the reply. Passwords and codes are among what it finds. The messages of one request are read as parts of one item, so a password that one of them gives away goes from all of them. A label that a reply puts inside a web or mail address stays a label, so opening the link tells nobody what it stood for.
-- **No password or code goes to a vendor (5).** Before the sensitivity rules, the gate looks for passwords and sign-in codes in every text of a request, with the same finder: the system text, each message, and the messages read together. It refuses a request that holds one with the reason `sensitive`, and core answers it on the Mac. That covers a Proton mail summary after its masking. The finder cannot tell a password from other words where nothing says which word it is ("is velvetorchard still our wifi password?"). So two things that only speak of one stay on the Mac as well: the owner's own question in `ask.plan`, which nothing masks, when it names a password, a PIN, a code, a sign-in or a key; and every section of a mail thread in which any title or text names a password, a PIN, a code or a sign-in.
-- **A mail is never cut inside a detail (Lumo amendment).** Masking finds whole numbers and names. A mail longer than a section is cut at a paragraph, a line, a sentence or a space, and not between two words that may be one number or name. A section with no such place is summarized on the Mac.
-- **Taking away takes a tap (4, 6).** Dropping a whole bucket, or the last steps of a chain, needs no passkey when no request then goes to a model it did not go to before. Neither does removing a vendor's key. Every other change to the list, and setting a key, is signed as before.
+**For what.** One thing: a question the owner typed in eido. Everything eido does by itself stays on the Mac, and so do the judging of topics, summaries for a reader outside, reply drafts, proposals, the test bench, a question about settings, a question from a remote assistant and a spoken question. A spoken answer has no place to say who read the item (ADR 0016), and Talk on the iPhone counts as spoken.
+
+**How.** Core finds the items and works out what the rules give each AI of them. A long text goes as its parts that hold a word of the question, and only as much of them as there is room for. What says that a number is an account's can be in a part left out, so core looks for details in the whole text first, and takes out each one that would not be found again in what is left. A number that one part calls an account's is taken out wherever the item repeats it, and an event with a place too long to look for gives no title where places are hidden. It sends the gate the question, the owner's own date and those items, each with the facts it knows and its times on the owner's clock. It has no other way out. Then the gate (`inference/outside.ts`):
+
+1. decides again on every item, from the rules in force. One item that is not open refuses the whole question, because then core was wrong about the rules. An attachment gets no more than its mail, and someone who is only copied in can close an item and never open it. A text goes only while the choice of Messages conversations that core last read them under is the one in force, as for a remote assistant (ADR 0018);
+2. takes out what the rules hide, passwords and codes always. A hidden name or number becomes a stand-in made anew for each question, which means nothing outside it, and core puts the original back in the answer on the Mac. One that an answer puts inside a web or mail address stays as it is, so opening the link tells nobody what it stood for. A part that names a sensitive subject reads `[hidden]`, and so does an event's place where dates and places are hidden. If a detail of six characters or more that was hidden in an item is still in what would be sent of it, nothing is sent; a shorter one can stand in another word by chance;
+3. writes the prompt itself. The items are fenced as material and no tool is offered. The question goes through the same hiding, and one that speaks of a password, a PIN, a code, a sign-in or a key at all is refused and stays on the Mac: the finder cannot tell a password from other words where nothing says which word it is ("is velvetorchard still our wifi password?");
+4. checks the size (64 KB, or 16 KB for Apple's model) and the rate (60 questions an hour for each AI, and 300 for all of them, refused ones included);
+5. reads the key, looks at the rules once more, and makes the call: 60 seconds for one try and 90 for the whole. What the owner closed while the key was read is closed for this question too, and the rules are looked at again before anything is sent a second time. For Apple's model, which the gate does not talk to, it hands core the finished prompt, and core passes it to the helper;
+6. writes it down. `inference.remote` is in the audit log before anything leaves, and when it cannot be written nothing is sent. `inference.remote.ended` says how the call ended, and `inference.remote.refused` stands alone for a question that was not sent. A row holds which AI, which rules opened the items (an item's own rule by its area alone), how many items, in how many places something was taken out, the model, token counts, the outcome, and hashes of the request and the reply. No word of the question, an item or the answer, and no item's id.
+
+The answer comes back as a claim, like the Mac's own. It has to cite items it was given, about to-dos and events too, and the screen names the AI that read them, also when the conversation is opened again later. It names any other AI that was sent items and gave no answer that counts. An answer that stopped at its longest says that its end may be missing.
+
+**Which model.** The owner picks one of the models that the provider lists for their key; none can be typed, and one that searches the web is not offered, since a search would carry the question further. The choice opens nothing, since the rules name the provider, so it takes no passkey. Nothing is preselected, and no model is named in the code.
+
+**Headroom** is used when `EIDO_HEADROOM_URL` or `EIDO_HEADROOM_SOCKET` is set, for every provider but Lumo, and never otherwise. What it is handed has already been through the steps above. The gate goes direct only when Headroom could not be reached at all or gave back a text it cannot restore: once Headroom may have passed a request on, sending it again could be billed twice.
+
+**What was signed before.** No old route carries over. A route named a kind of work, and a rule names what may be read and by whom, so none means exactly the same. The gate still reads the old list to tell the owner which routes ended, until they press "Got it" (`POST /inference/ended/dismiss`), and nothing is sent for one. Masked Proton mail for Lumo ended with the rest. An owner who wants Lumo to read mail draws a line for it.
+
+**The invariant (1)** in `AGENTS.md` now names one way out, the access rules, for an assistant and for a model alike.
+
+**Known gaps.**
+
+- What an AI has read cannot be taken back. Its provider keeps what it keeps, under the terms in decision 9.
+- Hiding is a best effort (ADR 0023, section 10). A person can be known from a turn of phrase, and a summary can say in other words what the rules hide.
+- The gate decides on facts that core reports, such as who an item is from. A core that was taken over could misstate them, up to the size and rate above, and each call is in the log.
+- The gate cannot see what Apple's model or the helper does with a prompt it cleared. The row says `cleared`, not `ok`.
+- When a to-do is due or an event takes place is sent only at "every word" or in a summary. An AI that gets less of one may say that it cannot tell.
+- A question that the Mac answers badly and still with a source counts as answered. The owner can say `first` where they trust another AI more.

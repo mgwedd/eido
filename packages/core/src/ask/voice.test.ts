@@ -1,21 +1,22 @@
 import { payloadHash } from "@eido/gate"
 import type { SettingsClient } from "@eido/gate"
-import type {
-  AskSettingsProposal,
-  GateInferenceRemoteRequest,
-  GateInferenceRoutes,
-  GateSettingsView,
-} from "@eido/schemas"
+import type { AskSettingsProposal, GateSettingsView } from "@eido/schemas"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import type { DatabaseSync } from "node:sqlite"
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  expectTypeOf,
+  it,
+} from "vitest"
 import { ingest, mail } from "../context/context.test-support"
 import { createInferenceQueue } from "../inference/queue"
 import type { InferenceQueue } from "../inference/queue"
-import { createRemoteClient } from "../inference/remote"
-import { createRoutedClient } from "../inference/router"
 import type { InferenceRequest, ModelClient } from "../inference/types"
 import { openIndex } from "../index/schema"
 import { createGateSettingsToolkit } from "../mcp"
@@ -25,7 +26,6 @@ import {
   EMPTY_SPOKEN,
   REFUSED_SPOKEN,
   spokenText,
-  voiceQueue,
   voiceTurn,
   voiceTurnResponse,
 } from "./voice"
@@ -130,7 +130,6 @@ function deps(queue: InferenceQueue, gate?: Gate): VoiceTurnDeps {
                 docsRoot,
                 gate: gate.client,
                 posture,
-                inference: { routes: () => Promise.resolve({ buckets: [] }) },
                 files: { roots: () => Promise.resolve({ roots: [] }) },
               }),
           },
@@ -187,19 +186,17 @@ const READS = [
   "stack_settings_read",
   "inference_capabilities_read",
   "model_profiles_read",
-  "inference_routes_read",
   "file_roots_read",
 ]
 const ALL = [
   ...READS,
   "tool_limit_prepare",
   "connector_pin_prepare",
-  "inference_route_prepare",
   "file_root_prepare",
 ]
 
 describe("voiceTurn over mail", () => {
-  it("answers from the index as speech, every call labelled voice.turn", async () => {
+  it("answers from the index as speech, with an ordinary question's two model calls", async () => {
     ingestMatching(db, 1, "invoice")
     const m = model([INVOICE_PLAN, "Paid on Monday [M1]."])
     const response = await voiceTurn(
@@ -208,7 +205,14 @@ describe("voiceTurn over mail", () => {
       deps(createInferenceQueue(m.client))
     )
     expect(response).toEqual({ status: "answered", spoken: "Paid on Monday." })
-    expect(m.requests.map((r) => r.kind)).toEqual(["voice.turn", "voice.turn"])
+    expect(m.requests.map((r) => r.kind)).toEqual(["ask.plan", "ask.answer"])
+  })
+
+  // The answer is spoken, and speech has no place to say that another AI read the mail. That none
+  // is asked under rules that open the mail is tested over the whole data plane
+  // (main.inference.test.ts).
+  it("takes no way to ask an AI outside eido", () => {
+    expectTypeOf<VoiceTurnDeps>().not.toHaveProperty("outside")
   })
 
   it("offers no tools to a turn holding fenced mail with an instruction in it", async () => {
@@ -228,52 +232,6 @@ describe("voiceTurn over mail", () => {
     expect(response).toEqual({ status: "answered", spoken: "Paid." })
     expect(m.requests.map((r) => r.tools)).toEqual([undefined, undefined])
     expect(m.requests.map((r) => offered(r))).toEqual([[], []])
-  })
-
-  // The gate signs a vendor bucket only for kinds on REMOTE_ELIGIBLE_KINDS, so ask.plan is the
-  // one a voice turn could match; relabelled, the turn's plan step stays local.
-  it("keeps the plan step on the Mac when a signed bucket sends ask.plan to a vendor", async () => {
-    ingestMatching(db, 1, "invoice")
-    const local = model([INVOICE_PLAN, "Paid [M1]."])
-    const remoteCalls: GateInferenceRemoteRequest[] = []
-    const routes: GateInferenceRoutes = {
-      buckets: [
-        {
-          name: "voice",
-          kinds: ["ask.plan"],
-          provider: { vendor: "anthropic", model: "model-a" },
-        },
-      ],
-    }
-    const client = createRoutedClient({
-      local: local.client,
-      remote: createRemoteClient({
-        remote: (req) => {
-          remoteCalls.push(req)
-          return Promise.resolve({
-            text: JSON.stringify(INVOICE_PLAN),
-            bucket: "voice",
-            vendor: "anthropic",
-            model: "model-a",
-            inputTokens: 1,
-            outputTokens: 1,
-          })
-        },
-      }),
-      routes: () => Promise.resolve(routes),
-      log: () => undefined,
-    })
-    const response = await voiceTurn(
-      "When was the invoice paid?",
-      OWNER,
-      deps(createInferenceQueue(client))
-    )
-    expect(remoteCalls).toEqual([])
-    expect(response).toEqual({ status: "answered", spoken: "Paid." })
-    expect(local.requests.map((r) => r.kind)).toEqual([
-      "voice.turn",
-      "voice.turn",
-    ])
   })
 })
 
@@ -358,41 +316,6 @@ describe("voiceTurn in settings mode", () => {
       reason: "the model did not return a usable step",
     })
     expect(gate.audit).toEqual([])
-  })
-})
-
-describe("voiceQueue", () => {
-  it("relabels batched jobs", async () => {
-    const m = model(["one"])
-    const queue = createInferenceQueue(m.client)
-    const voice = voiceQueue(queue)
-    const result = await voice.runBatched(
-      ["a"],
-      { tokensOf: () => 1, maxBatchTokens: 10 },
-      async (_batch, client) =>
-        (
-          await client.complete({
-            kind: "ask.answer",
-            system: "s",
-            messages: [{ role: "user", content: "q" }],
-          })
-        ).text
-    )
-    expect(result.batches.map((b) => b.output)).toEqual(["one"])
-    expect(m.requests.map((r) => r.kind)).toEqual(["voice.turn"])
-  })
-
-  it("reports the wrapped queue's pending count", () => {
-    const queue: InferenceQueue = {
-      run: () => Promise.reject(new Error("unused")),
-      runBatched: () => Promise.reject(new Error("unused")),
-      pending: { foreground: 3, assistant: 1, background: 2 },
-    }
-    expect(voiceQueue(queue).pending).toEqual({
-      foreground: 3,
-      assistant: 1,
-      background: 2,
-    })
   })
 })
 

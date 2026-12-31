@@ -153,7 +153,6 @@ function Proposal({
 }
 
 const CEREMONY_TITLES: Readonly<Record<CardCeremony["target"], string>> = {
-  "inference-routes": thingOf("model").title,
   "settings-tools": "Settings tools",
 }
 

@@ -9,6 +9,7 @@ import {
   confirmOf,
   lapsedBy,
   partyOf,
+  unseenIn,
 } from "../intents"
 import { decideStep, unaskedKind } from "./places"
 import { stepRules } from "./step-rules"
@@ -110,7 +111,7 @@ export function runProblem(
   let act: number
   try {
     requireControlState(db)
-    act = decideStep(stepRules(db), party, intent).act
+    act = decideStep(stepRules(db), party, intent, unseenIn(db, step.id)).act
   } catch (error) {
     // The rules cannot be read while the Keychain is locked. Nothing runs until they can, and what
     // waits is kept: rules that are only out of reach have not closed anything.

@@ -86,9 +86,9 @@
     "warnings": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 5,
-      "items": { "type": "string", "minLength": 1, "maxLength": 500 },
-      "description": "The sentences at the end of a gate-written `rationale` that warn the owner, in the order they stand there, so the card can mark them. Absent when nothing in it warns."
+      "maxItems": 8,
+      "items": { "type": "string", "minLength": 1, "maxLength": 1200 },
+      "description": "The sentences at the end of a gate-written `rationale` that warn the owner, in the order they stand there, so the card can mark them. One names whom eido filled in for stand-ins (ADR 0025). Absent when nothing in it warns."
     },
     "injection": {
       "$ref": "gate-intent-injection.schema.json"

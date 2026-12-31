@@ -71,7 +71,6 @@ import {
 } from "./internal/messages/send"
 import { MESSAGES_CONNECTOR } from "./internal/messages/destinations"
 import { messagesProbe } from "./internal/messages/routes"
-import { choiceInForce } from "./internal/messages/scope"
 import type { SessionBridgeConfig } from "./internal/session-bridge/config"
 import {
   THINGS_WRITERS,
@@ -99,7 +98,7 @@ import {
 import type { Handler, Log, LoopbackHost } from "./internal/http"
 import { headroomAddress } from "./internal/inference/headroom"
 import type { HeadroomAddress } from "./internal/inference/headroom"
-import { createRemoteInference } from "./internal/inference/proxy"
+import { createOutsideInference } from "./internal/inference/outside"
 import { fileLog } from "./internal/log"
 import { defaultBackupStampPath } from "./internal/backup-status"
 import type { AboutSources } from "./internal/phone/about"
@@ -131,19 +130,19 @@ import {
 import type {
   ApnsEnvironment,
   AssistantSetting,
+  InferenceVendor,
   PassManager,
 } from "@eido/schemas"
 import { controlHandler, dataPlaneHandler } from "./internal/routes"
 import { startAssistantAgent } from "./internal/assistant/agent"
 import type { AssistantAgent } from "./internal/assistant/agent"
 import { ASSISTANT_TOKEN_KEY } from "./internal/assistant/link"
+import { accessInForce } from "./internal/access/in-force"
 import { accessState } from "./internal/access/layers"
 import { createAssistantServer } from "./internal/assistant/mcp"
 import { offeredTools } from "./internal/assistant/tools"
 import { REMOTE_ASSISTANT } from "./internal/decisions/places"
-import { createAssistantWork, workAccess } from "./internal/assistant/work"
-import { mailsSentUnasked } from "./internal/mail-unasked"
-import { sensitiveWords } from "./internal/sensitivity"
+import { createAssistantWork } from "./internal/assistant/work"
 import type { AssistantWork } from "./internal/assistant/work"
 import type { Clock } from "./internal/sessions"
 import {
@@ -185,6 +184,8 @@ import type { CleanStore } from "./internal/clean/store"
 import { createDriveReader } from "./internal/proton-drive/reader"
 import type { DriveReader } from "./internal/proton-drive/reader"
 import type { FileHelperCopy } from "./internal/files/file-helper-copy"
+import { openStandIns, STAND_INS_DB_FILE } from "./internal/stand-ins/store"
+import type { StandIns } from "./internal/stand-ins/store"
 import { devFlagFromEnv, FileVault } from "./internal/vault/file-vault"
 import { reportingLocks } from "./internal/vault/vault"
 import type { Vault } from "./internal/vault/vault"
@@ -210,10 +211,10 @@ import type { ProfileAudit } from "./internal/profile-audit"
 import { GOOGLE_CALLBACK_PATH, GoogleFlows } from "./internal/google-connect"
 import type { GoogleTarget } from "./internal/google-connect"
 
-// The gate process (ADR 0003). It owns eido-control.db, and beside it only the text cleaner's
-// eido-clean.db, which no backup copies. It
-// listens on two local sockets: the data-plane socket, the only path the data plane is given,
-// and the control socket, which stays outside the data plane's configuration. When
+// The gate process (ADR 0003). It owns eido-control.db, and beside it only eido-stand-ins.db (ADR
+// 0025) and the text cleaner's eido-clean.db, which no backup copies. It listens on two local
+// sockets: the data-plane socket, the only path the data plane is given, and the control socket,
+// which stays outside the data plane's configuration. When
 // EIDO_GATE_PHONE_PORT is set it also listens on one loopback TCP port, the phone listener
 // (#85) that `tailscale serve` forwards /api/gate to. When a read connector's OAuth client is
 // configured it also runs the read egress proxy (#14, #515) on its own loopback TCP port,
@@ -370,15 +371,15 @@ export type GateConfig = {
   /** The stack supervisor's socket (#659); absent outside the stack, so the admin routes answer 503. */
   supervisorSocketPath?: string
   /**
-   * Where Headroom answers for the buckets that set `headroomProxy` (#1056): loopback TCP or a
-   * Unix socket, never another host, or `gateConfig` throws. Unused by buckets without it.
+   * Where the owner's own Headroom answers (ADR 0012): loopback TCP or a Unix socket, never
+   * another host, or `gateConfig` throws. Absent, calls go straight to the provider.
    */
-  headroom?: HeadroomAddress
+  headroom?: HeadroomAddress | undefined
   /** The owner's pinned password manager commands (ADR 0021); a manager without one is off. */
   passCommands?: PassCommands
   /** The Bitwarden server `bws` signs in to; absent for Bitwarden's own. */
   bitwardenServerUrl?: string
-  /** The gate vault the Admin page's connector secret routes seal into (#661). */
+  /** The gate vault the web app's connector secret routes seal into (#661). */
   vault?: VaultConfig
   /**
    * The remote assistant relay the gate dials out to (#1186, ADR 0018): its loopback agent port
@@ -915,6 +916,7 @@ export async function runGate(
   let helperCopy: FileHelperCopy | undefined
   const passCopies = new Map<PassManager, FileHelperCopy>()
   let drive: DriveReader | undefined
+  let standIns: StandIns | undefined
   let lapses: LapseSweep | undefined
   let outages: OutageWatch | undefined
   let clean: CleanStore | undefined
@@ -1278,6 +1280,26 @@ export async function runGate(
             onUnreachable: (host) => log("proton_drive_unreachable", { host }),
           })
     const driveReader = drive
+    // Without this table hidden people are only hidden, so a file it can't open stops nothing.
+    if (secretVault !== undefined)
+      try {
+        standIns = openStandIns({
+          path: join(config.dataDir, STAND_INS_DB_FILE),
+          vault: secretVault,
+        })
+      } catch {
+        log("stand_ins_unavailable")
+      }
+    const hiddenPeople = standIns
+    const findKey = (vendor: InferenceVendor) =>
+      vendorKey(
+        {
+          db: gate.db,
+          ...(secretVault === undefined ? {} : { vault: secretVault }),
+          ...(pass === undefined ? {} : { pass }),
+        },
+        vendor
+      )
     // The cleaner is a convenience: a file it can't open leaves it off, and the gate still starts.
     if (secretVault !== undefined)
       try {
@@ -1299,20 +1321,11 @@ export async function runGate(
           log("clean_sweep_failed")
         }
       }, CLEAN_SWEEP_MS).unref()
-    const inference = createRemoteInference({
+    const outside = createOutsideInference({
       db: gate.db,
-      vendorKey: (vendor) =>
-        vendorKey(
-          {
-            db: gate.db,
-            ...(secretVault === undefined ? {} : { vault: secretVault }),
-            ...(pass === undefined ? {} : { pass }),
-          },
-          vendor
-        ),
-      ...(secretVault === undefined ? {} : { vault: secretVault }),
+      vendorKey: findKey,
       sensitivity: () => gate.policy.sensitivity,
-      headroom: config.headroom ?? headroomAddress({}),
+      headroom: config.headroom,
       log,
     })
     const messagesScripts = runsMessagesScripts(config)
@@ -1320,8 +1333,9 @@ export async function runGate(
       ? createSendingCheck(gate.db)
       : undefined
     const state = () => ({
-      inference,
       about,
+      vendorKey: findKey,
+      outside,
       probes,
       conversation,
       ...(messages === undefined ? {} : { messages }),
@@ -1332,6 +1346,7 @@ export async function runGate(
       ...(pass === undefined ? {} : { pass }),
       passCommands,
       ...(driveReader === undefined ? {} : { drive: driveReader }),
+      ...(hiddenPeople === undefined ? {} : { standIns: hiddenPeople }),
       ...(cleanStore === undefined ? {} : { clean: cleanStore }),
       ...(mailSorts === undefined ? {} : { mailSorts }),
       fileHelper: nativeFiles,
@@ -1437,16 +1452,7 @@ export async function runGate(
       assistantWork = createAssistantWork({
         access: (asOf) => {
           const { db: current, policy } = state()
-          const mails = mailsSentUnasked(current)
-          const messages = choiceInForce(current)
-          return workAccess(
-            accessState(current).layers,
-            sensitiveWords(policy.sensitivity),
-            {
-              ...(mails === undefined ? {} : { unasked: { asOf, mails } }),
-              ...(messages === undefined ? {} : { messages }),
-            }
-          )
+          return accessInForce(current, policy.sensitivity, asOf)
         },
       })
     const dataPlaneRoutes = dataPlaneHandler(
@@ -1560,6 +1566,9 @@ export async function runGate(
             now: () => now().getTime(),
           }
         },
+        // While the keychain is locked nobody can be told apart, and a call goes on without it.
+        people: async () =>
+          hiddenPeople?.reader(REMOTE_ASSISTANT).catch(() => undefined),
       })
       assistantAgent = startAssistantAgent({
         setting: config.assistant,
@@ -1604,6 +1613,7 @@ export async function runGate(
     await helperCopy?.remove()
     for (const copy of passCopies.values()) await copy.remove()
     drive?.close()
+    standIns?.close()
     clearInterval(cleanSweep)
     clean?.close()
     throw error
@@ -1630,6 +1640,7 @@ export async function runGate(
       await helperCopy?.remove()
       for (const copy of passCopies.values()) await copy.remove()
       drive?.close()
+      standIns?.close()
       clearInterval(cleanSweep)
       clean?.close()
       log("stopped")

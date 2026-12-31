@@ -1,4 +1,5 @@
 import {
+  ACCESS_PARTIES,
   areaThing,
   confirmFor,
   datesShown,
@@ -7,6 +8,7 @@ import {
   joinReading,
   KIND_ACCESS,
   KIND_LIFETIME,
+  widest,
 } from "@eido/schemas"
 import type {
   AccessAct,
@@ -29,6 +31,10 @@ import { payloadHash } from "../canonical"
 export const EIDO = "eido"
 /** The party the remote assistant connector's one connection is. */
 export const REMOTE_ASSISTANT = "claude"
+
+/** What the owner calls a party. */
+export const partyName = (party: string): string =>
+  ACCESS_PARTIES.find(({ id }) => id === party)?.name ?? "an assistant"
 
 type Layers = readonly GateAccessRules[]
 
@@ -93,6 +99,7 @@ export const noTopic = (layers: Layers): AccessTopicMatches => ({
 
 type StepPlace = { id?: string; facts: AccessFacts }
 
+const NOBODY_HIDDEN: ReadonlySet<string> = new Set()
 /** The arguments that name what a step puts something in, by id. */
 const HOLDERS = ["project", "area", "listId", "calendarId"] as const
 
@@ -219,16 +226,27 @@ export function decideRecipient(
   })
 }
 
-/** The least that any of these places is allowed; nothing when there is none. */
+/**
+ * The least that any of these places is allowed; nothing when there is none. A recipient in `unseen`
+ * is one the party named only by a stand-in (`onlyByStandIn`). Somebody it may not write to waits for
+ * the owner there, unless it may write to nobody at all: a refusal would tell it something about them
+ * (ADR 0025).
+ */
 function decideAll(
   layers: Layers,
   party: string,
   area: AccessArea,
-  places: Iterable<StepPlace>
+  places: Iterable<StepPlace>,
+  unseen: ReadonlySet<string> = NOBODY_HIDDEN
 ): StepDecision {
+  const waits = (place: StepPlace) =>
+    place.facts.addresses?.some((one) => unseen.has(one.toLowerCase())) ===
+      true && widest(layers, area, party).act > 0
   let least: StepDecision | undefined
   for (const place of places) {
-    const found = decidePlace(layers, party, area, place)
+    const decided = decidePlace(layers, party, area, place)
+    const found: StepDecision =
+      decided.act === 0 && waits(place) ? { ...decided, act: 1 } : decided
     if (least === undefined || found.act < least.act) least = found
   }
   return least ?? { act: 0, actFrom: "dial" }
@@ -273,7 +291,8 @@ function decideList(
 export function decideStep(
   rules: StepRules,
   party: string,
-  intent: Intent
+  intent: Intent,
+  unseen: ReadonlySet<string> = NOBODY_HIDDEN
 ): StepDecision {
   const { kind, args } = intent
   const { area } = KIND_ACCESS[kind]
@@ -283,7 +302,13 @@ export function decideStep(
     if (senders.length > 0)
       return decideList(layers, party, area, args.listSha256, senders)
   }
-  return decideAll(layers, party, area, placesOf(intent, rules.senderKinds))
+  return decideAll(
+    layers,
+    party,
+    area,
+    placesOf(intent, rules.senderKinds),
+    unseen
+  )
 }
 
 /**

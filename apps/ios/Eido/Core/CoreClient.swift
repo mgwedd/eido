@@ -12,10 +12,10 @@ struct CoreClient: Sendable {
     /// question may still have changed something. Only `APIError.unreachable` says that it never left.
     /// A core that answers in plain JSON is read the same way, without any `onText` call. With a
     /// `conversationId` the question continues that thread; without one it continues core's
-    /// default thread. `spoken` is true for a question that was heard and not typed. `askId` is the
-    /// name `stopAsk` stops it by, and by which core knows a question that is sent again. `onFound`
-    /// hears what a search found, before the first text. `outside` names the AIs outside eido that may be
-    /// asked about it; with none it stays on the Mac.
+    /// default thread. `spoken` tells core that the owner asked out loud and hears the answer, so no AI
+    /// outside eido is asked. `askId` is the name `stopAsk` stops it by, and by which core knows a question
+    /// that is sent again. `onFound` hears what a search found, before the first text. `outside` names the
+    /// AIs outside eido that may be asked about it; with none it stays on the Mac.
     func ask(
         _ question: String, conversationId: String? = nil, spoken: Bool = false, askId: String? = nil,
         outside: [String] = [],

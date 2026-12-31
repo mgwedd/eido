@@ -235,6 +235,8 @@ describe("email_replies", () => {
         },
       ],
       layers: [emailRules({ act: 1 })],
+      // The rules hide people in mail, so core is told which of it goes back to the party's own.
+      apart: expect.any(Object) as unknown,
     })
   })
 

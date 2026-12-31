@@ -1,7 +1,9 @@
 import {
   ACCESS_HIDES,
+  HIDDEN,
   askedFor,
   heldTo,
+  isApart,
   maskedText,
   maskText,
   seeZone,
@@ -17,7 +19,9 @@ import { decideItem } from "../decisions/places"
 import { choiceInForce } from "../messages/scope"
 import { onlyKeys, requiredText } from "./args"
 import type { Args } from "./args"
-import { factsOf, HIDDEN } from "./shown"
+import { ownApart } from "./own"
+import { peopleOn } from "./people"
+import { factsOf, readings } from "./shown"
 import type { AssistantContext, WithheldReason } from "./types"
 import { WorkUnavailable } from "./work"
 
@@ -25,7 +29,9 @@ import { WorkUnavailable } from "./work"
 // model over what is open to it, mail, texts, documents, calendar and to-dos alike, and only the
 // answer text comes back through the work channel (work.ts). Core leaves out what the owner's
 // access rules do not open to the party and says what it used; the gate decides each of those again
-// (ADR 0023), hides in the answer what any of them hides, and withholds it when one is not open. Then the gate applies ADR 0012's checks for
+// (ADR 0023), hides in the answer what any of them hides, and withholds it when one is not open or
+// the rules changed meanwhile. Neither side lets it draw on what the party wrote by stand-in
+// (own.ts). Then the gate applies ADR 0012's checks for
 // anything that leaves the Mac: a size limit, the owner's sensitivity rules, and a refusal of an
 // answer that quotes addresses or mail headers (raw mail), read through the same folding as the
 // shared address detector. Core withholds an answer that repeats its source material word for
@@ -85,20 +91,37 @@ export function withholdReason(
 }
 
 /**
+ * What the party wrote by stand-in, by the rules in force now, for core: no question may draw on it,
+ * and a search finds it by what the party wrote alone.
+ */
+export const apartNow = (context: AssistantContext) =>
+  ownApart(
+    context,
+    readings(context, "email").some(({ hide }) => hide.includes("people"))
+  )
+
+/** Tells whether the rules are still those that are in force now. */
+export function rulesHeld({ access }: AssistantContext): () => boolean {
+  const now = () => JSON.stringify(access().layers)
+  const before = now()
+  return () => now() === before
+}
+
+/**
  * What the owner hides in anything the answer drew on, and the shortest summary they allow of any
  * of it, or why it may not go. An answer that names no source cannot be checked, so it does not go
  * either.
  */
 function sourcesProblem(
-  { party, access }: AssistantContext,
+  context: AssistantContext,
   used: GateAssistantAskAnswer["used"]
-):
-  | WithheldReason
-  | { hide: AccessHide[]; names: string[]; cap: number | undefined } {
+): WithheldReason | { hide: AccessHide[]; cap: number | undefined } {
+  const { party, access } = context
   if (used.length === 0) return "not_open"
   const hidden = new Set<AccessHide>()
   let cap: number | undefined
   const now = access().layers
+  const apart = apartNow(context)
   for (const source of used) {
     const { area, id, partOf, keptIn, matches, sensitive } = source
     const own = decideItem(now, party, {
@@ -112,6 +135,8 @@ function sourcesProblem(
     const zone = seeZone(level.see)
     if (zone !== "summary" && zone !== "every") return "not_open"
     if (sensitive && level.hide.includes("sensitive")) return "sensitive"
+    // Core leaves these out: any answer drawn from one can say who a stand-in is.
+    if (isApart(apart, source)) return "not_open"
     for (const hide of level.hide) hidden.add(hide)
     if (zone === "summary") {
       const most = summaryCap(level.see, source.length ?? 0)
@@ -120,7 +145,6 @@ function sourcesProblem(
   }
   return {
     hide: ACCESS_HIDES.filter((hide) => hidden.has(hide)),
-    names: [...new Set(used.flatMap((source) => source.names ?? []))],
     cap,
   }
 }
@@ -154,11 +178,19 @@ export async function askLocal(
   const layers = [...context.access().layers]
   if (work === undefined || layers.length === 0)
     return { outcome: "failed", message: UNAVAILABLE }
+  const apart = apartNow(context)
+  const same = rulesHeld(context)
   const chosen = choiceInForce(context.db)
   let body: unknown
   try {
     body = await work.ask(
-      { kind: "ask", question, party, layers },
+      {
+        kind: "ask",
+        question,
+        party,
+        layers,
+        ...(apart === undefined ? {} : { apart }),
+      },
       { timeoutMs: ASK_TIMEOUT_MS }
     )
   } catch (error) {
@@ -178,6 +210,9 @@ export async function askLocal(
   if (status === "no_match") return { outcome: "withheld", reason: "no_match" }
   if (status === "refused") return { outcome: "withheld", reason: "declined" }
   if (status === "withheld") return { outcome: "withheld", reason: "verbatim" }
+  // Core took out what these rules hide. Under any others a name could still be in the answer, and
+  // nothing here could tell it from the same word in the question.
+  if (!same()) return { outcome: "withheld", reason: "rules_changed" }
   // Read again: the owner may have closed something while core was answering.
   const closed =
     used.some(({ area }) => area === "texts") &&
@@ -185,11 +220,15 @@ export async function askLocal(
   const sources = closed ? "not_open" : sourcesProblem(context, used)
   if (typeof sources === "string")
     return { outcome: "withheld", reason: sources }
-  const { cap, ...hidden } = sources
+  const { cap, hide } = sources
   const answer = cutToWords(
     maskedText(
       maskText(parsed.value.answer, {
-        ...hidden,
+        // Core has taken the people on each source out before the model read it. A name of theirs
+        // that is here is a word from somewhere else, such as the question, and to hide it for them
+        // would say that they are there. So this goes by what a name looks like and by nothing else.
+        ...peopleOn(context, { hide }),
+        hide,
         ...sensitiveWords(sensitivity),
         // "What is the wifi password?" over a bare word says that the word is one.
         under: askedFor(question),

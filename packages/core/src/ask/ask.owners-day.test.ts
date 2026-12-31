@@ -110,7 +110,7 @@ describe("the owner's day in a search", () => {
     expect(planned).toHaveLength(2)
     for (const prompt of planned)
       expect(prompt).toMatch(/^Today is Thursday, 2026-12-24\.\n/)
-    // The plan step can be a model outside the Mac: it learns the date, not where the owner is.
+    // Its answer holds dates, so it learns the date and not where the owner is.
     expect(planned.join()).not.toContain(NEW_YORK)
 
     const spoken = dated("search")
@@ -120,7 +120,7 @@ describe("the owner's day in a search", () => {
       spoken.unrouted
     )
     expect(turn.status).toBe("answered")
-    expect(spoken.prompts("voice.turn")[0]).toMatch(
+    expect(spoken.prompts("ask.plan")[0]).toMatch(
       /^Today is Thursday, 2026-12-24\.\n/
     )
   })

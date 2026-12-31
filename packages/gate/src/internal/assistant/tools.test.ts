@@ -1496,7 +1496,10 @@ describe("calendar_list and event proposals", () => {
       ctx.db
         .prepare("SELECT origin, rationale FROM intents WHERE id = ?")
         .get(String(result["proposalId"]))
-    ).toMatchObject({ origin: "reactive", rationale: proposedBy("claude") })
+    ).toMatchObject({
+      origin: "reactive",
+      rationale: proposedBy("claude"),
+    })
     expect(payload(ctx, result["proposalId"])).toMatchObject({
       kind: "apple.event_create",
       payload: {
@@ -1773,6 +1776,86 @@ describe("calendar_list and event proposals", () => {
     )
     expect(payload(ctx, placed["proposalId"])).toMatchObject({
       payload: { args: { location: "Cafe", allDay: false, title: "Planning" } },
+    })
+  })
+
+  describe("invariant: says nothing of what the owner hides in the event", () => {
+    const changed = async (
+      own: Record<string, unknown>,
+      args: Record<string, unknown>,
+      hide: AccessHide[] = ["when"]
+    ) => {
+      const { context: ctx } = context(
+        {
+          "/apple/calendars": calendars,
+          "/apple/events": events(event("e1", own)),
+        },
+        withApple()
+      )
+      signedAccess(ctx.db, {
+        lines: [
+          { party: "claude", thing: "area:calendar", see: 100, hide, act: 1 },
+        ],
+      })
+      const all = { id: "e1", calendarId: "c1", ...args }
+      try {
+        const result = await run("propose_calendar_event_update", all, ctx)
+        return result.outcome === "ok" ? "ok" : result
+      } catch (error) {
+        return error instanceof ArgumentError ? error.message : error
+      } finally {
+        current?.cleanup()
+        current = undefined
+      }
+    }
+
+    it("not whether a time is before or after the one that is there", async () => {
+      const [start, end] = ["2026-12-12T14:00:00Z", "2026-12-12T15:00:00Z"]
+      const both =
+        "the time of that event is hidden from you, so a new one needs both start and end, and allDay for an all-day event"
+      for (const args of [{ start }, { end }, { allDay: true }])
+        expect(await changed({}, args)).toEqual({
+          outcome: "refused",
+          message: both,
+        })
+      expect(await changed({}, { start, end })).toBe("ok")
+      expect(await changed({}, { title: "Lunch" })).toBe("ok")
+      expect(await changed({}, { start: end, end: start }, [])).toMatchObject({
+        outcome: "refused",
+      })
+    })
+
+    it("not what its place looks like", async () => {
+      const hidden = {
+        outcome: "refused",
+        message:
+          "part of what this would replace is hidden from you, so it cannot be replaced; leave that field out",
+      }
+      const location = "Cafe"
+      expect(
+        await changed({ location: "Lunch in Lincoln" }, { location })
+      ).toEqual(hidden)
+      expect(await changed({ location: "the office" }, { location })).toEqual(
+        hidden
+      )
+      expect(await changed({ location: null }, { location })).toBe("ok")
+      expect(await changed({}, { location }, [])).toBe("ok")
+    })
+
+    it("not which text of it is too long", async () => {
+      const refused = {
+        outcome: "refused",
+        message:
+          "that event cannot be changed through this connector: it may repeat, have guests, hold something eido cannot carry over, or not say when it last changed",
+      }
+      for (const own of [
+        { title: "x".repeat(201) },
+        { title: "" },
+        { location: "x".repeat(501) },
+      ])
+        expect(await changed(own, { allDay: false }, ["people"])).toEqual(
+          refused
+        )
     })
   })
 
@@ -2268,7 +2351,7 @@ describe("the Things update, cancel and project proposals", () => {
   )
 
   it.each(NEW_KINDS)(
-    "%s runs where the owner allows it, and does not offer an undo there is not",
+    "%s runs where the owner allows it",
     async (name, args) => {
       const { context: ctx } = autoThings()
       const executor = createExecutor(
@@ -2284,36 +2367,10 @@ describe("the Things update, cancel and project proposals", () => {
       )
       expect(result["state"]).toBe("executed")
       expect(result["next"]).toBe(
-        "Done without asking, as the owner's rules allow; eido cannot undo it."
+        "Done without asking, as the owner's rules allow."
       )
-      expect(await executor.undo(String(result["proposalId"]))).toEqual({
-        ok: false,
-        code: "no_inverse",
-      })
     }
   )
-
-  it("says a to-do added without asking can be undone, and it can", async () => {
-    const { context: ctx } = autoThings()
-    const executor = createExecutor(
-      ctx.db,
-      THINGS_WRITERS,
-      createThingsTransport(() => Promise.resolve("Hf7rPQ6kxxKx5Y2gqaUJr7"))
-    )
-    const result = value(
-      await run(
-        "propose_things_todo",
-        { title: "Book flights" },
-        { ...ctx, execute: (id) => executor.execute(id) }
-      )
-    )
-    expect(result["next"]).toBe(
-      "Done without asking, as the owner's rules allow; it can be undone in eido."
-    )
-    expect(await executor.undo(String(result["proposalId"]))).toMatchObject({
-      ok: true,
-    })
-  })
 
   it("lists the three only while the Things connector is on", () => {
     context({}, shippedThings())
@@ -2457,6 +2514,24 @@ describe("the Things update, cancel and project proposals", () => {
       ).outcome
     ).toBe("refused")
     expect(queued(ctx)).toBe(0)
+  })
+
+  it.each([
+    ["propose_things_update", { title: "Renamed" }],
+    ["propose_things_schedule", { when: "today" }],
+    ["propose_things_complete", {}],
+    ["propose_things_cancel", {}],
+  ])("%s keeps the id that Things has for it", async (name, change) => {
+    const { context: ctx } = context({
+      "/things/items/T1": () => ({ status: 200, body: todo("t1", "Stamps") }),
+    })
+    const { proposalId } = value(await run(name, { id: "T1", ...change }, ctx))
+    const row = ctx.db
+      .prepare("SELECT payload_json FROM intents WHERE id = ?")
+      .get(String(proposalId))
+    expect(JSON.parse(String(row?.["payload_json"]))).toMatchObject({
+      args: { id: "t1" },
+    })
   })
 
   it("answers a flagged to-do exactly as one that is not there, or is a project", async () => {

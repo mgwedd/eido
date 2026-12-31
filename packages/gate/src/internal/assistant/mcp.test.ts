@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest"
+import { readPersonStandIn } from "@eido/schemas"
 import type { AssistantSurface } from "@eido/schemas"
 import { verifyChain } from "../audit"
 import { accessLayers, accessState } from "../access/layers"
 import { contextOf, keyed, openRules, workOf } from "./rules.test-support"
-import { offeredTools } from "./tools"
+import { ASSISTANT_TOOLS, offeredTools } from "./tools"
 import {
   auditRows,
   CALENDAR_OPS,
@@ -677,5 +678,14 @@ describe("the server instructions", () => {
     ).toMatchObject({
       annotations: { readOnlyHint: false, idempotentHint: true },
     })
+  })
+
+  it("alone give an example of a stand-in, and it is nobody's", async () => {
+    const { server: s } = server()
+    const told = JSON.stringify(await s.handle(request(1, "initialize")))
+    const examples = told.match(/\[Person [^\]]*\]/g) ?? []
+    expect(examples).toHaveLength(1)
+    expect(readPersonStandIn(examples[0] ?? "")).toBeUndefined()
+    expect(JSON.stringify(ASSISTANT_TOOLS)).not.toContain("[Person")
   })
 })

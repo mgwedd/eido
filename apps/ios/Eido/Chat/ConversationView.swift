@@ -94,7 +94,10 @@ private struct TurnView: View {
         case .user:
             MyMessage(text: turn.text)
         case .assistant:
-            text
+            VStack(alignment: .leading, spacing: 8) {
+                text
+                if let readers = AskPresentation.readers(of: turn) { ReadersLine(text: readers) }
+            }
         case .summary:
             VStack(alignment: .leading, spacing: 4) {
                 PartTitle(text: "Summary of what came before")

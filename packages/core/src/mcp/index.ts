@@ -13,11 +13,8 @@ import {
 import {
   createFileRootPrepareTool,
   createFileRootsReadTool,
-  createInferenceRoutePrepareTool,
-  createInferenceRoutesReadTool,
   type FileRootsReader,
-  type InferenceRoutesReader,
-} from "./route-tools"
+} from "./file-root-tools"
 import {
   createRegistry,
   type Registry,
@@ -56,17 +53,9 @@ export type {
 export {
   createFileRootPrepareTool,
   createFileRootsReadTool,
-  createInferenceRoutePrepareTool,
-  createInferenceRoutesReadTool,
   DEFAULT_TRASH_DIR,
-  movedRoutes,
-} from "./route-tools"
-export type {
-  FileRootChange,
-  FileRootsReader,
-  InferenceRoutesReader,
-  RouteChange,
-} from "./route-tools"
+} from "./file-root-tools"
+export type { FileRootChange, FileRootsReader } from "./file-root-tools"
 export { createRegistry, DEFAULTS_BY_KIND, FORBIDDEN_TOOLS } from "./registry"
 export type {
   Approval,
@@ -126,8 +115,6 @@ export interface GateSettingsToolkitDeps {
   docsRoot: string
   /** The gate's data-plane settings routes: the only state these tools read. */
   gate: SettingsClient
-  /** The gate's data-plane inference routes read: the signed bucket list, no keys. */
-  inference: InferenceRoutesReader
   /** The gate's data-plane file roots read: the signed allowed folders, no file content. */
   files: FileRootsReader
   posture: () => TurnPosture
@@ -137,7 +124,7 @@ export interface GateSettingsToolkitDeps {
  * The settings toolkit wired to the gate: limits come from the owner's signed table (the shipped
  * defaults when none is signed, every tool but the reads off when it cannot be read), every call
  * is audited through the gate and fails closed when the row is not written, and the gate tools
- * read the content-free settings view, inference routes and allowed folders.
+ * read the content-free settings view and allowed folders.
  */
 export function createGateSettingsToolkit(
   deps: GateSettingsToolkitDeps
@@ -150,11 +137,9 @@ export function createGateSettingsToolkit(
       createStackSettingsReadTool(deps.gate),
       createInferenceCapabilitiesReadTool(deps.gate),
       createModelProfilesReadTool(deps.gate),
-      createInferenceRoutesReadTool(deps.inference),
       createFileRootsReadTool(deps.files),
       createToolLimitPrepareTool({ gate: deps.gate, kinds: () => kinds }),
       createConnectorPinPrepareTool(deps.gate),
-      createInferenceRoutePrepareTool(deps.inference),
       createFileRootPrepareTool(deps.files),
     ],
     config: signedToolConfig(deps.gate),

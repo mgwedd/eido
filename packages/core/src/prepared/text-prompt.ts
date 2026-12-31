@@ -18,8 +18,8 @@ import {
 import type { ReplyPrompt, ReplyPromptOptions } from "./prompt"
 import type { RelatedItem } from "./related"
 
-// The prompt for a text conversation (#1420). It holds message text, so it is only ever run on the
-// local queue; the remote client refuses its fenced parts besides (ADR 0012, ADR 0017).
+// The prompt for a text conversation (#1420). It holds message text and is run on the local queue
+// only: nothing eido prepares by itself goes to an AI outside it (ADR 0012, ADR 0017).
 
 export const TEXT_REPLY_SYSTEM = [
   [

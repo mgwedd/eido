@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { beforeEach, describe, expect, test } from "vitest"
-import { indexEvents, indexTodos } from "../context/context.test-support"
+import { indexEvents, indexTodos, sha } from "../context/context.test-support"
 import { nowLine } from "../context/owners-time"
 import { PromptTooLargeError } from "../inference/errors"
 import { plainContent } from "../inference/fence"
@@ -13,6 +13,7 @@ import { openIndex } from "../index/schema"
 import { FULL_PROMPT } from "./ask.test-support"
 import { READ_SYSTEM, readArea, readTurn } from "./read"
 import type { AreaRead } from "./read"
+import type { OutsideAnswer } from "./types"
 
 // The read route's area reads and answer step (#1295).
 
@@ -52,6 +53,7 @@ function fakeClient(reply: string | Error): {
 const DENTIST: AreaRead = {
   area: "things",
   lines: ["- Book dentist appointment | due Mon, Jun 3, 2030"],
+  documents: ["d-dentist"],
   matched: 1,
   searched: 3,
 }
@@ -69,6 +71,7 @@ describe("readArea", () => {
     ).toEqual({
       area: "things",
       lines: ["- Book dentist appointment | due Mon, Jun 3, 2030"],
+      documents: [sha("todo:t1:open")],
       matched: 1,
       searched: 3,
     })
@@ -95,6 +98,7 @@ describe("readArea", () => {
     ).toEqual({
       area: "calendar",
       lines: ["- Board review | Sun, Jun 2, 2030, 9:00 AM to 10:00 AM"],
+      documents: [sha("event:apple-eventkit:e1:Board review")],
       matched: 1,
       searched: 3,
     })
@@ -186,7 +190,7 @@ describe("readTurn", () => {
     const { client, requests } = fakeClient("unused")
     const result = await readTurn(
       "Open my piano to-do",
-      { area: "things", lines: [], matched: 0, searched: 2 },
+      { area: "things", lines: [], documents: [], matched: 0, searched: 2 },
       { budgetTokens: 3000, now: CLOCK },
       client
     )
@@ -203,6 +207,7 @@ describe("readTurn", () => {
       {
         area: "calendar",
         lines: ["- Board review | a to b"],
+        documents: ["d-board"],
         matched: 3,
         searched: 9,
       },
@@ -252,6 +257,55 @@ describe("readTurn", () => {
     expect(result.status).toBe("refused")
     expect(result.answer).toBe("")
   })
+
+  test.each<[string, number, Error]>([
+    ["over the ask budget", 20, new Error("never asked")],
+    [
+      "over the model's context",
+      3000,
+      new PromptTooLargeError(5000, 6000, 4096),
+    ],
+  ])(
+    "items %s go to an AI outside eido where one may be asked",
+    async (_name, budgetTokens, error) => {
+      const { client } = fakeClient(error)
+      const read = (answers: OutsideAnswer | undefined) =>
+        readTurn(
+          "Open my dentist to-do",
+          DENTIST,
+          {
+            budgetTokens,
+            now: CLOCK,
+            outside: () =>
+              Promise.resolve({
+                after: () => Promise.resolve(answers),
+                sent: [{ party: "openai", items: 1 }],
+              }),
+          },
+          client
+        )
+      expect(
+        await read({
+          party: "openai",
+          text: "Book it [M1].",
+          cutShort: true,
+          tags: ["M1"],
+          read: { inFull: 1, partially: 0 },
+          putBack: (text) => text,
+        })
+      ).toMatchObject({
+        status: "answered",
+        answer: "Book it.",
+        possiblyTruncated: true,
+        readBy: { party: "openai", items: 1 },
+      })
+      expect(await read(undefined)).toMatchObject({
+        status: "refused",
+        reason: "the items and the question do not fit the model's context",
+        alsoAsked: [{ party: "openai", items: 1 }],
+      })
+    }
+  )
 
   test("a model that is unavailable fails the turn", async () => {
     const { client } = fakeClient(new Error("fetch failed"))

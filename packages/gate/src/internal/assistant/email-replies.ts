@@ -1,15 +1,23 @@
 import type { DatabaseSync } from "node:sqlite"
 import {
   datesShown,
+  isSubject,
+  readTitle,
   secretAsked,
   secretsOf,
   seeZone,
   validateGateAssistantLookReplies,
 } from "@eido/schemas"
-import type { GateAssistantLookReplies } from "@eido/schemas"
+import type {
+  AccessDecision,
+  Between,
+  GateAssistantLookReplies,
+} from "@eido/schemas"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
 import { stepRules } from "../decisions/step-rules"
+import { between, realText, writtenTexts } from "../written"
+import { apartNow, rulesHeld } from "./answers"
 import { ArgumentError, onlyKeys, optionalTextList } from "./args"
 import type { Args } from "./args"
 import {
@@ -23,14 +31,17 @@ import type { Listening, RepliesState } from "./listening"
 import {
   ANSWER_MOST,
   askCore,
+  decideFact,
   FACTS_TIMEOUT_MS,
-  itemView,
   passwordsIn,
   textsOf,
+  viewNow,
 } from "./look"
-import type { Decided } from "./look"
+import type { Decided, Fact } from "./look"
+import { ownMail } from "./own"
+import { givenLater } from "./people"
 import { markSteering } from "./replies-choice"
-import { datedFirst, factsOf } from "./shown"
+import { datedFirst, factsOf, readings } from "./shown"
 import type { AssistantContext, ToolResult } from "./types"
 
 // `email_replies` (ADR 0026): what came back to emails this party proposed, for the conversations
@@ -89,6 +100,7 @@ export async function repliesFrom(
 ): Promise<ReadonlyMap<string, Conversation> | undefined> {
   const access = context.access()
   const rules = stepRules(context.db, access)
+  const apart = apartNow(context)
   const answer = validateGateAssistantLookReplies(
     await core(
       {
@@ -102,6 +114,7 @@ export async function repliesFrom(
           ...heardPeople(rules, one),
         })),
         layers: [...access.layers],
+        ...(apart === undefined ? {} : { apart }),
       },
       FACTS_TIMEOUT_MS
     )
@@ -116,15 +129,76 @@ type Reply = Decided & {
   marks: Marks | undefined
 }
 
-/** Each reply with what the party gets of it. One core should not have listed is left out. */
+/** Whether the party named someone in this conversation by a stand-in (ADR 0025). */
+const byStandIn = (db: DatabaseSync, listening: Listening): boolean =>
+  sentIn(db, listening).some((sent) => sent.byStandIn)
+
+/**
+ * Whether mail that may be an answer in this conversation can be one to an email with stand-ins.
+ * Core tells such mail by the addresses that email went to, so that there is some, or none, would
+ * say who a stand-in is.
+ */
+const maybeSaysWho = (
+  context: AssistantContext,
+  listening: Listening
+): boolean =>
+  byStandIn(context.db, listening) ||
+  ownMail(context, listening.subject, []) !== undefined
+
+/** The subject of the email, around the names eido put in, as the party wrote it. */
+function subjectOf(db: DatabaseSync, { id, subject }: Listening): Between {
+  const row = db.prepare("SELECT written FROM intents WHERE id = ?").get(id)
+  const written = row?.["written"]
+  const own =
+    typeof written === "string"
+      ? writtenTexts(written).find(({ key }) => key === "subject")
+      : undefined
+  return own !== undefined && realText(own).trim() === subject.trim()
+    ? between(own)
+    : [subject]
+}
+
+/**
+ * Whether a reply in this conversation is given only under its own subject. Other tools show a mail
+ * by its subject: one of this conversation as the party's own, and any other with a name or a
+ * stand-in. Where the party has a stand-in for somebody, or gets one in mail, both together would
+ * say whose it is.
+ */
+const strictOf = (context: AssistantContext, listening: Listening): boolean =>
+  byStandIn(context.db, listening) || readings(context, "email").some(hidesWho)
+
+/** Whether a mail by this level shows with its people hidden. */
+const hidesWho = ({ see, hide }: Pick<AccessDecision, "see" | "hide">) =>
+  see > 10 && hide.includes("people")
+
+/** The same for one reply, as other tools show its mail: lines together can hide what none does. */
+const mailHidesWho = (
+  context: AssistantContext,
+  { partOf, ...fact }: Fact,
+  when: string | undefined
+): boolean =>
+  hidesWho(
+    decideFact(context, "email", { ...fact, id: partOf ?? fact.id }, when).level
+  )
+
+/**
+ * Each reply with what the party gets of it, and whether one was left out that the rules open. One
+ * core should not have listed is left out, and so is one under another
+ * subject where that could say who somebody is. `whenOf` is when
+ * a reply is from, once its text was read.
+ */
 function decided(
   context: AssistantContext,
   listening: Listening,
-  found: Conversation | undefined
-): Reply[] {
+  found: Conversation | undefined,
+  whenOf: (id: string) => string | undefined = () => undefined
+): { replies: Reply[]; leftOut: boolean } {
   const { layers } = context.access()
+  const strict = strictOf(context, listening)
+  const subject = subjectOf(context.db, listening)
   const items = found?.facts.items.slice(0, MOST_REPLIES) ?? []
-  return items.flatMap((fact): Reply[] => {
+  let leftOut = false
+  const replies = items.flatMap((fact): Reply[] => {
     // Core looks for replies from these people alone. The gate does not take its word for it.
     const [from, ...others] = fact.addresses
     if (
@@ -140,15 +214,34 @@ function decided(
       matches: fact.matches,
     })
     if (level.see === 0) return []
+    const when = whenOf(fact.id)
+    const own = ownMail(context, fact.titled, level.hide, when)
+    const same = isSubject(subject, readTitle(fact.titled ?? ""))
+    if (
+      (!same &&
+        (strict || own !== undefined || mailHidesWho(context, fact, when))) ||
+      (own === undefined && byStandIn(context.db, listening))
+    ) {
+      leftOut = true
+      return []
+    }
     return [
       {
         fact,
-        level: { act: 0, readFrom: "", actFrom: "", ...level },
+        level: {
+          act: 0,
+          readFrom: "",
+          actFrom: "",
+          ...level,
+          hide: [...(own ?? level).hide],
+        },
+        ...(own === undefined ? {} : { own }),
         listening,
         marks: found?.marks.find(({ id }) => id === fact.id),
       },
     ]
   })
+  return { replies, leftOut }
 }
 
 /** What the emails of a conversation ask for: it can be what says that a bare number is a code. */
@@ -158,45 +251,58 @@ const askedIn = (db: DatabaseSync, listening: Listening): string =>
     .join("\n")
     .trim()
 
-/** Every password these replies and the emails they answer give away, to hide it in all of them. */
-const passwordsOf = (
+/** Every password the emails of a conversation give away. */
+const passwordsSent = (
+  db: DatabaseSync,
+  listening: Listening
+): readonly string[] =>
+  secretsOf(sentIn(db, listening).map(({ text }) => ({ text })))
+
+/**
+ * Every password these replies and the emails they answer give away, to hide it in all of them. In a
+ * conversation with stand-ins a name can stand where a password would, so what its emails give away
+ * is hidden in its own replies alone.
+ */
+function passwordsOf(
   db: DatabaseSync,
   replies: readonly Reply[],
   texts: NonNullable<Awaited<ReturnType<typeof textsOf>>>
-): string[] =>
-  [...new Set(replies.map(({ listening }) => listening))].flatMap(
-    (listening) => {
-      const answers = askedIn(db, listening)
-      return [
-        ...secretsOf(sentIn(db, listening).map(({ text }) => ({ text }))),
-        ...passwordsIn(
-          replies.flatMap((reply) => {
-            const text = texts.get(reply.fact.id)
-            return reply.listening !== listening || text === undefined
-              ? []
-              : [{ ...text, answers }]
-          })
-        ),
-      ]
-    }
+): (listening: Listening) => string[] {
+  const conversations = [...new Set(replies.map(({ listening }) => listening))]
+  const asked = new Map(
+    replies.map(({ fact, listening }) => [fact.id, askedIn(db, listening)])
   )
+  const given = [
+    ...conversations
+      .filter((listening) => !byStandIn(db, listening))
+      .flatMap((listening) => passwordsSent(db, listening)),
+    ...passwordsIn(replies, texts, ({ fact }) => asked.get(fact.id) ?? ""),
+  ]
+  return (listening) => [...given, ...passwordsSent(db, listening)]
+}
 
 function viewOf(
   context: AssistantContext,
   reply: Reply,
   now: Reply,
-  text: Parameters<typeof itemView>[2],
-  given: readonly string[]
+  text: Parameters<typeof viewNow>[3],
+  given: readonly string[],
+  same: () => boolean
 ): View | undefined {
-  const view = itemView(
+  // It is given as a mail of its own, and not as something that came with one.
+  const fact = { ...reply.fact }
+  delete fact.partOf
+  const view = viewNow(
     context,
-    { fact: reply.fact, level: now.level },
+    "email",
+    { fact, asked: reply.level, now },
     text,
     [],
     {
-      asked: reply.level,
-      area: "email",
       given,
+      same,
+      // The party knows by address whom it wrote to, and a stand-in would say which one that is.
+      plainly: true,
       answers: askedIn(context.db, reply.listening),
     }
   )
@@ -222,13 +328,17 @@ function viewOf(
 
 export async function emailReplies(
   args: Args,
-  context: AssistantContext
+  called: AssistantContext
 ): Promise<ToolResult> {
   onlyKeys(args, ["proposalIds"])
   const ids = [
     ...new Set(optionalTextList(args, "proposalIds", MOST_CONVERSATIONS, 64)),
   ]
   if (ids.length === 0) throw new ArgumentError("proposalIds is required")
+  // A reply can turn out to be private or to have no room: nobody on it may take a number then.
+  const later = givenLater(called.people)
+  const context: AssistantContext = { ...called, people: later.people }
+  const same = rulesHeld(context)
   const { db, party } = context
   const stateOf = (id: string) => repliesState(db, id, party, context.now())
   const heard = new Map<string, Listening>()
@@ -244,8 +354,8 @@ export async function emailReplies(
     const answer = await repliesFrom(context, core, [...heard.values()])
     if (answer === undefined) return { outcome: "failed", message: UNAVAILABLE }
     found = answer
-    replies = [...heard.values()].flatMap((one) =>
-      decided(context, one, answer.get(one.id))
+    replies = [...heard.values()].flatMap(
+      (one) => decided(context, one, answer.get(one.id)).replies
     )
     const readable = replies.filter(
       ({ level }) => seeZone(level.see) !== "count"
@@ -276,21 +386,22 @@ export async function emailReplies(
     let onlyCounted = 0
     let steers = false
     let full = false
+    const now = decided(context, listening, answer, (id) => texts.get(id)?.when)
     // Where the owner hides dates, the order of the replies does not tell them either.
     const inOrder = datedFirst(
-      decided(context, listening, answer),
+      now.replies,
       ({ level }) => datesShown(level),
       ({ fact }) => fact.id
     )
-    for (const now of inOrder) {
-      const text = texts.get(now.fact.id)
-      const reply = replies.find(({ fact }) => fact.id === now.fact.id)
-      if (seeZone(now.level.see) === "count") {
+    for (const item of inOrder) {
+      const text = texts.get(item.fact.id)
+      const reply = replies.find(({ fact }) => fact.id === item.fact.id)
+      if (seeZone(item.level.see) === "count") {
         onlyCounted += 1
         continue
       }
       if (reply === undefined || text === undefined) continue
-      const view = viewOf(context, reply, now, text, given)
+      const view = viewOf(context, reply, item, text, given(listening), same)
       if (view === undefined) continue
       length += JSON.stringify(view).length
       if (length > ANSWER_MOST) {
@@ -317,7 +428,10 @@ export async function emailReplies(
       ...(full || (count > 0 && answer?.facts.more === true)
         ? { more: true }
         : {}),
-      ...(answer?.maybe === true ? { mayHaveMore: true } : {}),
+      ...(now.leftOut ||
+      (answer?.maybe === true && !maybeSaysWho(context, listening))
+        ? { mayHaveMore: true }
+        : {}),
     }
   })
   return {
@@ -328,7 +442,9 @@ export async function emailReplies(
       )
         ? { note: REPLY_NOTE }
         : {}),
-      conversations,
+      conversations: conversations.map((one): unknown =>
+        JSON.parse(later.settle(JSON.stringify(one)))
+      ),
     },
   }
 }

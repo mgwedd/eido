@@ -290,6 +290,8 @@ describe("a mail", () => {
       addresses: ["ada.quill@example.invalid"],
       material: "attachment",
       within: { id: sha("m6"), about: "Plot inspection", material: "mail" },
+      // Whether a reader wrote to the thread is told by the mail, and not by the file's name.
+      titled: "Plot inspection",
     })
     expect(reader.ofDocument(stray)).toBeUndefined()
   })
@@ -307,6 +309,7 @@ describe("a file", () => {
       about: "Lease.pdf",
       addresses: [],
     })
+    expect(reader.ofDocument(second)).not.toHaveProperty("titled")
   })
 
   it("says how long a very long one is and reads only its start", () => {
@@ -861,6 +864,42 @@ describe("to-dos and events", () => {
     // Things names its project and its area, and the index holds neither.
     expect(plain.ofDocument(sha("todo:todo-1:open"))).not.toHaveProperty(
       "keptIn"
+    )
+  })
+
+  it("say when they are due and when they end, in their text and under a version of its own", () => {
+    const plain = createUnitReader(db, () => new Set(), nothingUnasked)
+    db.exec("DROP TRIGGER documents_entity_on_insert")
+    indexTodos(db, [
+      { id: "due", title: "Pay the yard", due: "2030-02-01" },
+      { id: "open", title: "Call the yard" },
+    ])
+    const start = "2030-01-04T09:00:00Z"
+    indexEvents(db, [
+      { uid: "haul", title: "Haul out", start, end: "2030-01-04T11:00:00Z" },
+      { uid: "race", title: "Race", start, end: start, allDay: true },
+    ])
+    const todo = plain.ofDocument(sha("todo:due:open"))
+    expect(todo).toMatchObject({
+      text: "Due: 2030-02-01\nPay the yard",
+      length: 28,
+    })
+    // What was made of the bare words is not used for these.
+    expect(todo?.version).not.toBe(sha("todo:due:open"))
+    // The date it was last changed is not one it says of itself.
+    expect(todo).not.toHaveProperty("when")
+    expect(plain.ofDocument(sha("todo:open:open"))).toMatchObject({
+      text: "Call the yard",
+      version: sha("todo:open:open"),
+    })
+    const event = (uid: string, title: string) =>
+      plain.ofDocument(sha(`event:apple-eventkit:${uid}:${title}`))
+    expect(event("haul", "Haul out")).toMatchObject({
+      when: start,
+      text: `Time: ${start} to 2030-01-04T11:00:00Z\nHaul out`,
+    })
+    expect(event("race", "Race")?.text).toBe(
+      `Time: ${start} to ${start}, all day\nRace`
     )
   })
 

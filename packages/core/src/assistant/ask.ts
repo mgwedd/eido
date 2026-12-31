@@ -1,6 +1,10 @@
 import { ASK_TIMEOUT_MS } from "@eido/gate"
 import { askedFor } from "@eido/schemas"
-import type { AccessArea, GateAssistantAskAnswer } from "@eido/schemas"
+import type {
+  AccessArea,
+  GateAssistantApart,
+  GateAssistantAskAnswer,
+} from "@eido/schemas"
 import { createAskSources } from "../access/sources"
 import type { AccessModel } from "../access/model"
 import type { AccessRules } from "../access/rules"
@@ -27,6 +31,8 @@ export type AssistantQuestion = {
   /** Who asked, by the id the owner's rules know them by. */
   party: string
   rules: AccessRules
+  /** What that party wrote by stand-in (ADR 0025), which is left out. */
+  apart?: GateAssistantApart | undefined
 }
 
 export type AssistantAskDeps = Pick<
@@ -47,7 +53,7 @@ export type AssistantAskOptions = {
 }
 
 export async function assistantAsk(
-  { question, party, rules }: AssistantQuestion,
+  { question, party, rules, apart }: AssistantQuestion,
   deps: AssistantAskDeps,
   options: AssistantAskOptions = {}
 ): Promise<GateAssistantAskAnswer> {
@@ -76,6 +82,7 @@ export async function assistantAsk(
     model,
     rules,
     party,
+    apart,
     signal: controller.signal,
     ...(wanted === undefined ? {} : { wanted }),
     ...(stepMs === undefined ? {} : { stepMs }),

@@ -34,6 +34,7 @@ import {
 import { mailSummary } from "./mail-summary"
 import type { MailSummary } from "./mail-summary"
 import { withAsciiDomain } from "./recipients"
+import { NOT_AS_WRITTEN_REASON } from "./settled-reasons"
 import { authorizedCall } from "./vault/authorized-call"
 import { connectorRevocationDeps, refreshGoogleToken } from "./oauth-refresh"
 import { ConnectorDisabledError, GrantRevokedError } from "./vault/revocation"
@@ -656,7 +657,7 @@ async function sendReplyOrForward(
       text: args.body,
     }
     if (!(await readsAsWritten(written)))
-      throw new WriteRefusedError("not_as_written")
+      throw new WriteRefusedError(NOT_AS_WRITTEN_REASON)
     const composer = new MailComposer({
       from,
       ...written,
@@ -678,7 +679,7 @@ async function sendReplyOrForward(
       text: args.note ?? "",
     }
     if (!(await readsAsWritten(written)))
-      throw new WriteRefusedError("not_as_written")
+      throw new WriteRefusedError(NOT_AS_WRITTEN_REASON)
     const composer = new MailComposer({
       from,
       ...written,

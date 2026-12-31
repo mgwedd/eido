@@ -26,7 +26,12 @@ import { useUnsavedWork } from "@/components/things/context"
 import { useSwitchedOn, type AskSwitchedOn } from "@/hooks/use-switched-on"
 import type { AccessSave } from "@/lib/access/api"
 import { partiesOf, saveStrength } from "@/lib/access/draft"
-import { hiddenInAll, leavesMac, offerRow } from "@/lib/access/changes"
+import {
+  hiddenInAll,
+  leavesMac,
+  offeredTo,
+  offerRow,
+} from "@/lib/access/changes"
 import { signedGroupChanges } from "@/lib/access/holdings"
 
 /**
@@ -127,10 +132,7 @@ export function AccessReview({
 
   const hidden = hiddenInAll(picked)
   const groups = signedGroupChanges(view, opened)
-  const names = partiesOf(rules)
-    .filter((party) => offers.some((offer) => offer.party === party.id))
-    .map((party) => party.name)
-    .join(" and ")
+  const names = offeredTo(rules, offers)
   return (
     <section
       aria-labelledby={`${id}-title`}
