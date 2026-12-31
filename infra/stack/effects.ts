@@ -12,7 +12,7 @@ import {
   statfsSync,
   writeFileSync,
 } from "node:fs"
-import { homedir, uptime } from "node:os"
+import { homedir, totalmem, uptime } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline/promises"
 import { pathToFileURL } from "node:url"
@@ -210,6 +210,7 @@ export function stackEffects(): Deps {
         return undefined
       }
     },
+    totalMemory: totalmem(),
     remoteMain,
     files: {
       exists: (path) => existsSync(path),

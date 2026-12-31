@@ -15,7 +15,7 @@ import {
 import type { GateControlPrepared, StackSettingsWrite } from "@eido/schemas"
 import { BRIDGE_PASSWORD_KEY } from "./bridge/bridge"
 import { createTestCertificate } from "./bridge/test-certificate"
-import { reconcileBridgePin } from "./connector-secrets"
+import { reconcileBridgePin, removeConnectorSecrets } from "./connector-secrets"
 import type { GateRequest, Handler, Reply } from "./http"
 import { prepareControlApproval } from "./control-approvals"
 import { PHONE_ROUTES, phoneHandler } from "./phone-routes"
@@ -35,6 +35,7 @@ import {
 } from "./test-fixtures"
 import type { Setup, TestAuthenticator } from "./test-fixtures"
 import { InMemoryVault } from "./vault/vault"
+import { guardedGate } from "./access/guarded.test-support"
 import type { VaultKey } from "./vault/vault"
 
 const HOST = "gate.example.invalid"
@@ -467,6 +468,32 @@ describe("connector secret routes (#661)", () => {
       "connector.secrets.removed"
     )
   })
+})
+
+describe("under the protected record, as the gate runs", () => {
+  it.each([false, true])(
+    "removes a connector (a change prepared for it: %s)",
+    async (waiting) => {
+      const gate = guardedGate()
+      try {
+        await vault.set(SIMPLEFIN_KEY, ACCESS_URL)
+        if (waiting)
+          prepareControlApproval(
+            gate.db,
+            "policy.set",
+            "connector_secret:simplefin",
+            {}
+          )
+        expect(
+          await removeConnectorSecrets({ db: gate.db, vault }, "simplefin")
+        ).toMatchObject({ status: 200 })
+        expect(await vault.get(SIMPLEFIN_KEY)).toBeUndefined()
+        expect(gate.denied()).toBeUndefined()
+      } finally {
+        gate.cleanup()
+      }
+    }
+  )
 })
 
 describe("removing a connector ends what was prepared before it", () => {

@@ -41,7 +41,6 @@ describe("a mail longer than a section", () => {
       const body = `${before.slice(0, at).trimEnd()} ${detail} ${LINE.repeat(12)}`
       const sections = sectionsOf(body.trimEnd())
       cuts += sections.length - 1
-      expect(sections.map(({ torn }) => torn)).not.toContain(true)
       expect(
         sections.filter((section) => textOf(section).includes(detail))
       ).toHaveLength(1)
@@ -63,21 +62,12 @@ describe("a mail longer than a section", () => {
       )
   })
 
-  it("loses no character", () => {
-    const body = `${LINE.repeat(30)}Dana Whitlock\n${LINE.repeat(30)}end`
+  it.each([
+    `${LINE.repeat(30)}Dana Whitlock\n${LINE.repeat(30)}end`,
+    // No place to be cut at.
+    "4821".repeat(500),
+  ])("loses no character", (body) => {
     expect(sectionsOf(body).map(textOf).join("")).toBe(body)
-  })
-
-  it("says so of every section that had no place to be cut at", () => {
-    const sections = sectionsOf(
-      `${LINE.repeat(3)}\n\n${"4821".repeat(500)}\n\n${LINE.repeat(3)}`
-    )
-    const cut = sections.filter((section) => /\d/.test(textOf(section)))
-    expect(cut.length).toBeGreaterThan(2)
-    expect(cut.map(({ torn }) => torn)).not.toContain(false)
-    // The halves of one that is cut again say so too.
-    expect(cut[0]?.halve()?.map(({ torn }) => torn)).toEqual([true, true])
-    expect(sections.some(({ torn }) => !torn)).toBe(true)
   })
 
   it("is cut in a script without spaces after a sentence", () => {
@@ -88,7 +78,6 @@ describe("a mail longer than a section", () => {
     )
     expect(sections.length).toBeGreaterThan(2)
     for (const section of sections) {
-      expect(section.torn).toBe(false)
       expect(textOf(section)).toMatch(/\u3002$/)
     }
   })
@@ -101,7 +90,6 @@ describe("a section halved again", () => {
       const [only] = sectionsOf(body.trimEnd(), 2_000)
       const halves = only?.halve() ?? []
       expect(halves).toHaveLength(2)
-      expect(halves.map(({ torn }) => torn)).toEqual([false, false])
       expect(
         halves.filter((half) => textOf(half).includes("Dana Whitlock"))
       ).toHaveLength(1)

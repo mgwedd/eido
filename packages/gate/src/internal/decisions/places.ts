@@ -1,10 +1,14 @@
 import {
+  ACCESS_PARTIES,
   areaThing,
   confirmFor,
+  datesShown,
   decide,
   groupsOf,
   joinReading,
   KIND_ACCESS,
+  KIND_LIFETIME,
+  widest,
 } from "@eido/schemas"
 import type {
   AccessAct,
@@ -12,11 +16,13 @@ import type {
   AccessConfirm,
   AccessDecision,
   AccessFacts,
+  AccessHide,
   AccessTopicMatches,
   GateAccessLine,
   GateAccessRules,
   Intent,
 } from "@eido/schemas"
+import { payloadHash } from "../canonical"
 
 // What the owner's access rules say of one item or one step (ADR 0023). `decide` from
 // @eido/schemas decides; this only tells it where the item or step is.
@@ -25,6 +31,10 @@ import type {
 export const EIDO = "eido"
 /** The party the remote assistant connector's one connection is. */
 export const REMOTE_ASSISTANT = "claude"
+
+/** What the owner calls a party. */
+export const partyName = (party: string): string =>
+  ACCESS_PARTIES.find(({ id }) => id === party)?.name ?? "an assistant"
 
 type Layers = readonly GateAccessRules[]
 
@@ -40,6 +50,11 @@ export type StepRules = {
    * sender counts as one nobody could tell, which only closes.
    */
   senderKinds?: (address: string) => readonly string[]
+  /**
+   * Who the messages that clear an inbox are from. The step names them by the hash of a list the
+   * gate holds. Without it, a line for a person or company does not reach them.
+   */
+  listedSenders?: (listSha256: string) => readonly string[]
 }
 
 /** Nobody sent it: it is the owner's own, so no rule about a sender speaks of it. */
@@ -73,7 +88,7 @@ export function decideItem(
 }
 
 /** Every topic judged as not matching: what the rules say with the topics left out. */
-const noTopic = (layers: Layers): AccessTopicMatches => ({
+export const noTopic = (layers: Layers): AccessTopicMatches => ({
   topics: layers.flatMap((layer) =>
     layer.groups
       .filter((group) => group.kind === "topic")
@@ -84,6 +99,7 @@ const noTopic = (layers: Layers): AccessTopicMatches => ({
 
 type StepPlace = { id?: string; facts: AccessFacts }
 
+const NOBODY_HIDDEN: ReadonlySet<string> = new Set()
 /** The arguments that name what a step puts something in, by id. */
 const HOLDERS = ["project", "area", "listId", "calendarId"] as const
 
@@ -210,21 +226,104 @@ export function decideRecipient(
   })
 }
 
-/** What the rules let a party do with this step: the least that any part of it is allowed. */
-export function decideStep(
-  rules: StepRules,
+/**
+ * The least that any of these places is allowed; nothing when there is none. A recipient in `unseen`
+ * is one the party named only by a stand-in (`onlyByStandIn`). Somebody it may not write to waits for
+ * the owner there, unless it may write to nobody at all: a refusal would tell it something about them
+ * (ADR 0025).
+ */
+function decideAll(
+  layers: Layers,
   party: string,
-  intent: Intent
+  area: AccessArea,
+  places: Iterable<StepPlace>,
+  unseen: ReadonlySet<string> = NOBODY_HIDDEN
 ): StepDecision {
-  const { area } = KIND_ACCESS[intent.kind]
-  const layers = layersFor(rules, party, intent.kind)
+  const waits = (place: StepPlace) =>
+    place.facts.addresses?.some((one) => unseen.has(one.toLowerCase())) ===
+      true && widest(layers, area, party).act > 0
   let least: StepDecision | undefined
-  for (const place of placesOf(intent, rules.senderKinds)) {
-    const found = decidePlace(layers, party, area, place)
+  for (const place of places) {
+    const decided = decidePlace(layers, party, area, place)
+    const found: StepDecision =
+      decided.act === 0 && waits(place) ? { ...decided, act: 1 } : decided
     if (least === undefined || found.act < least.act) least = found
   }
   return least ?? { act: 0, actFrom: "dial" }
 }
+
+const KEPT_DECISIONS = 64
+const listDecisions = new Map<string, StepDecision>()
+
+/**
+ * What the rules let a party do with a list of mail. A list can name 20,000 senders and the rules
+ * thousands of addresses, and this is asked before every chunk, so the answer is kept in memory
+ * under a hash of all it follows from: the rules themselves, the party, the area, and the list by
+ * its own hash. The rules are read and verified again each time, so any change to them is another
+ * hash and is decided afresh. No line of the rules depends on the time.
+ */
+function decideList(
+  layers: Layers,
+  party: string,
+  area: AccessArea,
+  listSha256: string,
+  senders: readonly string[]
+): StepDecision {
+  const key = payloadHash({ layers, party, area, listSha256 })
+  const known = listDecisions.get(key)
+  if (known !== undefined) return known
+  // The gate knows who each of these is from, and not what kind of sender they are: a line for a
+  // kind counts as one that only might speak of them.
+  const found = decideAll(
+    layers,
+    party,
+    area,
+    senders.map((address) => ({ facts: { addresses: [address] } }))
+  )
+  const [oldest] = listDecisions.keys()
+  if (listDecisions.size >= KEPT_DECISIONS && oldest !== undefined)
+    listDecisions.delete(oldest)
+  listDecisions.set(key, found)
+  return found
+}
+
+/** What the rules let a party do with this step: the least that any part of it is allowed. */
+export function decideStep(
+  rules: StepRules,
+  party: string,
+  intent: Intent,
+  unseen: ReadonlySet<string> = NOBODY_HIDDEN
+): StepDecision {
+  const { kind, args } = intent
+  const { area } = KIND_ACCESS[kind]
+  const layers = layersFor(rules, party, kind)
+  if ("listSha256" in args) {
+    const senders = rules.listedSenders?.(args.listSha256) ?? []
+    if (senders.length > 0)
+      return decideList(layers, party, area, args.listSha256, senders)
+  }
+  return decideAll(
+    layers,
+    party,
+    area,
+    placesOf(intent, rules.senderKinds),
+    unseen
+  )
+}
+
+/**
+ * Whether a party reads when what a step is about happens. The next text of a conversation can be a
+ * sensitive one, so of a step that ends with it nobody is told who does not get those.
+ */
+export const stepDated = (
+  reading: { see: number; hide: readonly AccessHide[] },
+  kind: Intent["kind"]
+): boolean =>
+  datesShown(reading) &&
+  !(
+    KIND_LIFETIME[kind].conversation === true &&
+    reading.hide.includes("sensitive")
+  )
 
 /**
  * How much a party gets of everything a step names: the least of any part. What the step is about

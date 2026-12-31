@@ -51,8 +51,8 @@ type RetryUi =
   | { phase: "settled" }
   | { phase: "unsettled"; reason: SettleFailure }
 
-/** The last answer said aloud: the write a retry ran, or the words for a saved answer. */
-type Notice = { ran: NotRunRow } | { said: string }
+/** The last answer said aloud: the write a retry ran or started, or the words for a saved answer. */
+type Notice = { ran: NotRunRow; running?: true } | { said: string }
 
 type Lookup = "idle" | "checking" | "error"
 
@@ -392,6 +392,9 @@ function useNotRun(onSettled: () => void) {
         if (outcome.execution === "executed") {
           setRetries((current) => ({ ...current, [id]: { phase: "executed" } }))
           setNotice({ ran: row })
+        } else if (outcome.execution === "running") {
+          setRetries((current) => ({ ...current, [id]: { phase: "executed" } }))
+          setNotice({ ran: row, running: true })
         } else {
           const execution = outcome.execution
           setRetries((current) => ({
@@ -491,14 +494,15 @@ function ExecOutcomeSection({
   )
   const { notice } = state
   const ran = notice !== null && "ran" in notice ? notice.ran : null
+  const running = notice !== null && "running" in notice
   const todos = useThingsTodos(ran === null ? rows : [...rows, ran])
   return (
     <>
       <p role="status" className="text-sm empty:hidden">
         {ran === null ? null : (
           <>
-            <Exact>{titleOf(ran, todos) ?? describeKind(ran.kind)}</Exact> went
-            through.
+            <Exact>{titleOf(ran, todos) ?? describeKind(ran.kind)}</Exact>{" "}
+            {running ? "is running now." : "went through."}
           </>
         )}
         {notice !== null && "said" in notice ? notice.said : null}

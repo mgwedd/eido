@@ -178,7 +178,7 @@ describe("submitControl", () => {
     })
   })
 
-  it("sends the signed approval as `authorization` for the inference routes", async () => {
+  it("sends the signed approval as `authorization` where the route asks for that", async () => {
     stubPasskey(async () => new FakeCredential())
     const fetchMock = vi.fn(async () => json(200, { ok: true }))
     vi.stubGlobal("fetch", fetchMock)

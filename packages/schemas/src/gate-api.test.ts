@@ -503,7 +503,7 @@ describe("decision result and error", () => {
     ).toBe(true)
   })
 
-  test.each(["executed", "refused", "failed", "unknown"])(
+  test.each(["executed", "refused", "failed", "unknown", "running"])(
     "a decision result may carry the %s execution outcome",
     (execution) => {
       expect(
@@ -516,7 +516,7 @@ describe("decision result and error", () => {
     }
   )
 
-  test("a decision result refuses an execution outcome outside the four", () => {
+  test("a decision result refuses an execution outcome outside the five", () => {
     expect(
       errorsOf(
         validateGateDecisionResult({
@@ -526,7 +526,7 @@ describe("decision result and error", () => {
         })
       )
     ).toEqual([
-      '$.execution: must be one of "executed", "refused", "failed", "unknown"',
+      '$.execution: must be one of "executed", "refused", "failed", "unknown", "running"',
     ])
   })
 
@@ -540,7 +540,7 @@ describe("decision result and error", () => {
     expect(
       errorsOf(validateGateRetryResult({ id: "i-1", execution: "later" }))
     ).toEqual([
-      '$.execution: must be one of "executed", "refused", "failed", "unknown"',
+      '$.execution: must be one of "executed", "refused", "failed", "unknown", "running"',
     ])
   })
 

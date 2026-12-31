@@ -701,6 +701,16 @@ describe("closing a line", () => {
     expect(intentStatus(s.db, own)?.state).toBe("pending")
   })
 
+  it("invariant: a proposer is not told that a text was too long to keep", () => {
+    const s = fresh()
+    signedAccess(s.db, line(1))
+    const id = waiting(s)
+    transition(s.db, id, "approved", "approver")
+    transition(s.db, id, "failed", "executor", "old_text_not_kept")
+    expect(intentHistory(s.db, id).at(-1)?.reason).toBe("old_text_not_kept")
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "failed" })
+  })
+
   it("lets go only what the closed line covers", () => {
     const s = fresh()
     signedAccess(s.db, line(1))

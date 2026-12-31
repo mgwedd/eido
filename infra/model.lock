@@ -4,7 +4,9 @@
 # infra/llama-server.md.
 llama_cpp_build: b11149
 llama_cpp_commit: d2e54583c
-default_profile: gemma-4-26b-a4b
+default_profile: gemma-4-e4b
+# The default before this one. A machine that never chose a model and has this file keeps running it.
+former_default_profile: gemma-4-26b-a4b
 
 # One release asset per <platform>-<arch> (Node's process.platform and process.arch). Each sha256
 # is the asset digest the GitHub release API reports for b11149.
@@ -77,10 +79,10 @@ chat_template_marker: <|channel|>final
 chat_template_kwargs: {"reasoning_effort": "low"}
 verified: true
 
-# The 32 GB profile, about 5 GB on disk: Gemma 4 E4B (7.5B parameters with the per-layer embeddings,
-# about 4B active), Google's QAT Q4_0 GGUF, the same family and tool-call syntax as the default. Its
-# template (a newer revision than the 26B-A4B one) leaves thinking off unless enable_thinking is set;
-# the flag keeps it off whatever the server's default becomes.
+# The default, about 5 GB on disk, for machines from 16 GB up: Gemma 4 E4B (7.5B parameters with the
+# per-layer embeddings, about 4B active), Google's QAT Q4_0 GGUF, the same family and tool-call syntax
+# as the 26B-A4B. Its template (a newer revision than the 26B-A4B one) leaves thinking off unless
+# enable_thinking is set; the flag keeps it off whatever the server's default becomes.
 [profile gemma-4-e4b]
 model: gemma-4-E4B-it
 quantization: Q4_0 (QAT)

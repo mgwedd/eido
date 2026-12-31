@@ -4,18 +4,38 @@
   "description": "A settings change the Ask settings mode proposes (ADR 0015), with the signed ceremony that makes it. Core never posts the ceremony; the owner runs it on their device. A tool limit or route ceremony names in `replaces` the hash of the list it was made from, so the device refuses one that is out of date.",
   "type": "object",
   "properties": {
-    "what": { "type": "string", "minLength": 1, "maxLength": 200 },
-    "from": { "type": "string", "minLength": 1, "maxLength": 200 },
-    "to": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "what": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "from": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "to": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
     "ceremony": {
       "oneOf": [
         {
           "type": "object",
           "properties": {
-            "purpose": { "const": "policy.set" },
-            "target": { "const": "settings-tools" },
-            "route": { "const": "/permissions/tools/prepare" },
-            "payload": { "$ref": "gate-settings-tools.schema.json" },
+            "purpose": {
+              "const": "policy.set"
+            },
+            "target": {
+              "const": "settings-tools"
+            },
+            "route": {
+              "const": "/permissions/tools/prepare"
+            },
+            "payload": {
+              "$ref": "gate-settings-tools.schema.json"
+            },
             "replaces": {
               "type": "string",
               "minLength": 64,
@@ -29,27 +49,18 @@
         {
           "type": "object",
           "properties": {
-            "purpose": { "const": "policy.set" },
-            "target": { "const": "inference-routes" },
-            "route": { "const": "/inference/routes/prepare" },
-            "payload": { "$ref": "gate-inference-routes.schema.json" },
-            "replaces": {
-              "type": "string",
-              "minLength": 64,
-              "maxLength": 64,
-              "pattern": "^[0-9a-f]{64}$"
+            "purpose": {
+              "const": "policy.set"
+            },
+            "target": {
+              "const": "file-roots"
+            },
+            "route": {
+              "const": "/file-roots/prepare"
+            },
+            "payload": {
+              "$ref": "gate-file-roots-request.schema.json"
             }
-          },
-          "required": ["purpose", "target", "route", "payload", "replaces"],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "purpose": { "const": "policy.set" },
-            "target": { "const": "file-roots" },
-            "route": { "const": "/file-roots/prepare" },
-            "payload": { "$ref": "gate-file-roots-request.schema.json" }
           },
           "required": ["purpose", "target", "route", "payload"],
           "additionalProperties": false
@@ -57,8 +68,14 @@
         {
           "type": "object",
           "properties": {
-            "purpose": { "const": "manifest.pin" },
-            "target": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "purpose": {
+              "const": "manifest.pin"
+            },
+            "target": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
             "route": {
               "type": "string",
               "pattern": "^/connector-settings/[^/]+/repin$",

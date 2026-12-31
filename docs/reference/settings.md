@@ -685,7 +685,7 @@ The relay's agent port, which the gate long-polls for tool calls. Unset means th
 The most the connector may offer, as a comma-separated list of surfaces. Within it, your access rules decide what the assistant gets and may do (the "Who gets what" card; ADR 0023).
 
 - Default: unset, which allows every surface; the access rules then decide.
-- Values: any of `status`, `things`, `calendar_busy`, `calendar`, `reminders`, `proposals`, `replies`, `answers`, `email`, `look`. Set it only together with `EIDO_ASSISTANT_RELAY_URL`; an unknown name stops the gate from starting.
+- Values: any of `status`, `things`, `calendar_busy`, `calendar`, `reminders`, `proposals`, `replies`, `answers`, `email`, `texts`, `look`. Set it only together with `EIDO_ASSISTANT_RELAY_URL`; an unknown name stops the gate from starting.
 - Change: `stack.env` (restart).
 - Risk: medium to high. It caps what the access rules can open; set it to keep a surface off even for someone who has your phone and your passkey. Without `email`, `propose_routine` takes no routine that writes an email, looks something up, or starts or ends on a mail or a bill.
 
@@ -861,10 +861,28 @@ Extra keyword arguments passed to the model's chat template.
 
 The id of the model profile the llama server runs.
 
-- Default: set by `llama use <id>`.
+- Default: unset until a model runs. The server then takes `gemma-4-e4b`, or `gemma-4-26b-a4b`, the default before it, when that file is in the model directory or `gemma-4-e4b` is the small model, and writes the id down here at its first start.
 - Values: a profile id from `infra/llama-server.md`.
-- Change: `llama use <id>` ("Use" on the AI model card), which writes it to `stack.env`; restart the llama server.
+- Change: `llama use <id>` ("Use" on the AI model card), which writes it to `stack.env`; restart the llama server. A fetch writes down the model that runs before the new file arrives, so a download does not change the active model.
 - Risk: medium. A model that fails the chat template check gives poor or unsafe extractions.
+
+### `EIDO_LLAMA_SMALL_MODEL`
+
+The id of the profile that runs as the second, smaller model, on a llama-server of its own beside the main one. It takes the short jobs: picking what a typed question asks for, summing up a thread and naming a document's type. When it does not answer well, the main one does.
+
+- Default: unset, which means there is no small model.
+- Values: a profile id from `infra/llama-server.md`, not the one the main server runs.
+- Change: `pnpm --filter @eido/infra llama use <id> --small`, which refuses a pair that does not fit in memory, writes `stack.env` and starts the server; `pnpm --filter @eido/infra llama use --small --off` turns it off. Restart core after turning it on or off. In a plane split, run the plane plan again instead.
+- Risk: medium. Two models take the memory of both. A value written by hand skips the check until a server starts: the small one then refuses to run, and the main one stops it.
+
+### `EIDO_LLAMA_SMALL_PORT`
+
+The port of the small model's server, on the same loopback host as the main one.
+
+- Default: 8082. The stack passes it to core only when `EIDO_LLAMA_SMALL_MODEL` is set.
+- Values: a port that differs from `EIDO_LLAMA_PORT` and the web, core, gate and egress ports.
+- Change: `stack.env`, then `pnpm --filter @eido/infra llama use <id> --small` and restart core. In a plane split, run the plane plan again instead of restarting core.
+- Risk: low.
 
 ### `EIDO_MODEL_DIR`
 
@@ -895,16 +913,16 @@ The llama-server binary.
 
 ### `EIDO_HEADROOM_URL`
 
-Where the gate reaches the Headroom proxy that sits in front of remote vendors (ADR 0012).
+Turns on Headroom, a compression proxy on this Mac, for calls to AI providers outside eido, and says where the gate reaches it (ADR 0012).
 
-- Default: `http://127.0.0.1:8787`.
+- Default: unset, which means off.
 - Values: a loopback `http` URL with no path or credentials. Set it or `EIDO_HEADROOM_SOCKET`, not both ("are alternatives: set one").
 - Change: `stack.env` (restart). `host plane` reads the same values for the pf rule (#1076).
-- Risk: used only by buckets with `headroomProxy: true`. The gate never starts it. With nothing answering, the gate sends directly and the audit row says `headroom: unavailable`.
+- Risk: Headroom sees your provider key and what your access rules let out, after the hiding. The gate never starts it. With nothing answering, the gate sends directly and the audit row says `headroom: unavailable`. Not used for Lumo.
 
 ### `EIDO_HEADROOM_SOCKET`
 
-A Unix socket for Headroom, as an alternative to the URL.
+A Unix socket for Headroom, as an alternative to the URL. Setting it turns Headroom on too.
 
 - Default: unset.
 - Values: an absolute path.
@@ -915,10 +933,10 @@ A Unix socket for Headroom, as an alternative to the URL.
 
 The socket of the Helper's on-device inference.
 
-- Default: unset, which means a bucket naming `apple-on-device` runs on the local model. It falls back to llama.cpp on any unsupported request.
+- Default: unset, which means Apple's model is never asked, whatever the access rules open to it.
 - Values: an absolute path (core refuses a relative one at start). The split plane with the session bridge sets it.
 - Change: shell environment only.
-- Risk: low; on-device means the Mac.
+- Risk: low; it is asked only what the access rules open to it.
 
 ## Core behavior
 
@@ -1200,9 +1218,10 @@ The enrolled passkeys, by short fingerprint, with a way to add a device and to r
 
 ### Access
 
-Three cards about who may read or do what.
+Four cards about who may read or do what.
 
-- **Who gets what** (`/?open=access`): the access rules for Claude and for eido itself, in every area (ADR 0023). It has the main dial, a picture of who gets what with a list beside it, the selected line with what it gets, hides and may do, and a test bench. "Guide me" asks the same in four steps: who gets it, which area, from whom or about what, and how much. The bar at the bottom names what opens and what closes. Opening is confirmed with your passkey, closing with a tap. What newer defaults would open is one list to pick from and sign once. Explanations are in tooltips; what a signature opens is always in view. The old address `/settings/assistant` leads here. How the rules work is in [behavior.md](behavior.md#who-gets-what).
+- **Who gets what** (`/?open=access`): the access rules for Claude and for eido itself, in every area (ADR 0023). It has the main dial, a picture of who gets what with a list beside it, the selected line with what it gets, hides and may do, and a test bench. "Guide me" asks the same in four steps: who gets it, which area, from whom or about what, and how much. The bar at the bottom names what opens and what closes. Opening is confirmed with your passkey, closing with a tap. What newer defaults would open is one list to pick from and sign once. A person or company in the rules can be marked so that their real name always shows, also where people are hidden (ADR 0025); that is signed too. Explanations are in tooltips; what a signature opens is always in view. Below the rules are the emails whose replies Claude hears, each with a Stop (ADR 0026). The old address `/settings/assistant` leads here. How the rules work is in [behavior.md](behavior.md#who-gets-what).
+- **Hidden names** (`/?open=names`): whom Claude knows only by a stand-in, whose name always shows, and starting over (ADR 0025). What it does is in [behavior.md](behavior.md#who-gets-what).
 - **Password manager** (`/?open=pass`): model keys eido reads from 1Password, Bitwarden or Proton Pass ([password-managers.md](../password-managers.md)).
 - **Proton Drive**: shared folders eido may read and search ([proton-drive.md](../proton-drive.md)).
 

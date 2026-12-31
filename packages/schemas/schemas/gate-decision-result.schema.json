@@ -20,9 +20,9 @@
     },
     "execution": {
       "type": "string",
-      "enum": ["executed", "refused", "failed", "unknown"],
+      "enum": ["executed", "refused", "failed", "unknown", "running"],
       "maxLength": 32,
-      "description": "How the write the approval released ended, present when state is approved and the gate ran it at once. executed: the write ran and is recorded. refused: nothing was sent and the approval still stands, so it can be run again with POST /executions/{id}/retry. failed: the write failed and the intent is failed. unknown: the request may have been sent and the gate never runs it again."
+      "description": "How the write the approval released ended, present when state is approved and the gate ran it at once. executed: the write ran and is recorded. refused: nothing was sent and the approval still stands, so it can be run again with POST /executions/{id}/retry. failed: the write failed and the intent is failed. unknown: the request may have been sent and the gate never runs it again. running (email.sort only): not finished when the reply was sent; it goes on running, and GET /mail/sort/{id} says how far it is."
     }
   },
   "required": ["intentId", "state"],

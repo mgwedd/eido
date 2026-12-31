@@ -8,6 +8,7 @@ What is in this version:
 - Recovery with the recovery key, from the enrolment screen, when no enrolled device can make a code (see Recovery).
 - Unlock with Face ID. Every signature asks for a fresh Face ID match.
 - Typed Ask: send a question, watch the answer being written (`Accept: text/event-stream` on `POST /api/core/ask`), read the checked answer with its citations, search coverage and counts, and search past conversations.
+- Under an answer, the line the web app shows about who read your items: an AI outside eido, or your Mac alone. Restored answers and past conversations have it too.
 - A chat reply (`route: "chat"` on the answer, for a greeting, thanks or a general question) shows only its text: core searched nothing, so there are no sources, counts or coverage line, and none is read out. An answer with any other route, no route, or a route this app does not know shows them as before.
 - Voice Ask: tap Talk, ask out loud, hear the answer, and keep talking hands-free until you tap Stop (see Voice).
 - Today, Queue, Activity and Settings open the web app in Safari.
@@ -64,7 +65,7 @@ The gate answers every refusal (wrong, used or replaced key, too early, too late
 
 - Tap Talk in the Ask composer. The app asks for speech-recognition and microphone permission the first time. If either is denied the Ask screen says so and has an Open Settings button.
 - Recognition is on the device only: every request sets `requiresOnDeviceRecognition`, so audio never goes to Apple's servers. A language with no on-device model gets a plain message instead of listening.
-- A pause of 1.5 seconds ends the question. It goes to the same Ask call as a typed question and shows in the thread. Core answers in one piece, so the whole answer is spoken once it arrives; citation tags, sources and figures stay on screen and are not read out.
+- A pause of 1.5 seconds ends the question. It goes to the same Ask call as a typed question, with `spoken: true`, and shows in the thread. Core asks no AI outside eido for a spoken question, whatever the access rules open (ADR 0012), because an answer read aloud has no place to say who read an item. Core answers in one piece, so the whole answer is spoken once it arrives; citation tags, sources and figures stay on screen and are not read out.
 - After the answer the app listens again until you tap Stop. Speaking over the answer stops it at once and starts the next question. Two minutes of silence, a phone call, or leaving the app also end the loop and release the microphone.
 - Voice never approves a write. What you say is only ever a question for Ask: no spoken word signs, approves or confirms anything. The app only hands a proposal to core and opens the web app, so an approval stays on the web app's passkey step.
 - Audio and transcripts stay in memory. Nothing in the voice code writes to disk or to a log (`DeviceSpeechTests` scans it), and the transcript is dropped when the turn ends.
@@ -125,7 +126,7 @@ The archive compiles without a team (checked with `CODE_SIGNING_ALLOWED=NO`). Si
 ## Limits
 
 - Streamed text is provisional. Core checks the finished answer (citations, counts) and sends it last, and it replaces the text; text the checks drop does not stay on screen. A spoken answer is read from the checked answer, never from the streamed text. If the stream breaks or core sends an error after some text, the question shows the failure and the partial text is dropped. Retry asks again. A core that answers in plain JSON still works: the answer appears at once.
-- After a lock and unlock the Ask tab reads the most recent thread back from core (`GET /api/core/conversations?limit=1`, then the thread) and later questions continue it. Restored answers show their text only: core keeps no citations, counts or follow-ups with a stored turn. A question with no stored answer, and digest turns, are left out. If core cannot be reached, or has no thread, the thread starts empty.
+- After a lock and unlock the Ask tab reads the most recent thread back from core (`GET /api/core/conversations?limit=1`, then the thread) and later questions continue it. Restored answers show their text and who read your items for them: core keeps no citations, counts or follow-ups with a stored turn. A question with no stored answer, and digest turns, are left out. If core cannot be reached, or has no thread, the thread starts empty.
 - Core asserts the owner role from the web app's role cookie, and accepts the gate's `eido_web_session` cookie, which the app receives at sign-in, as the owner's assertion (ADR 0010, #1330). Core reads the gate's session public key over the data-plane socket, so there is nothing to configure. Core also asks the gate every few seconds whether the session still runs: signing out or removing this iPhone ends what the app can ask of core, a streamed answer included. If the gate is unreachable, core refuses the app's requests.
 - Safari has its own cookies. A screen opened in the web app asks for a passkey sign-in there.
 - The Swift build is not part of `pnpm verify` or CI, which have no Xcode step. Run the `xcodebuild test` command above before changing this app.

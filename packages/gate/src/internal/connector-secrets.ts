@@ -476,7 +476,8 @@ export async function setSimpleFin(
  * Deletes every vault entry a connector has, of each kind and client. The connector's pinned
  * manifest, health row and indexed data stay; it fails its next read until it is connected again.
  * A change prepared before it that would connect the connector again ends too, and so does a connect
- * that has started and waits for an answer.
+ * that has started and waits for an answer. The row it leaves in the log also ends every conversation
+ * whose replies were heard through it (`lastRemoval`, assistant/listening.ts).
  */
 export async function removeConnectorSecrets(
   state: SecretState,

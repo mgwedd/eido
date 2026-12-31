@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiTextsWaiting",
+  "description": "Response of GET /texts/waiting: the open text conversations that wait for the owner. One waits when its newest text is from someone else, came in the last 30 days and is not a closing remark; in a group, only when it names the owner or answers one of the owner's texts. A conversation the owner cleared is left out until someone writes again. The ones that ask something come first, then the newest.",
+  "type": "object",
+  "properties": {
+    "conversations": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "title": "CoreApiTextsWaitingConversation",
+        "type": "object",
+        "properties": {
+          "chat": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "pattern": "^[\\x21-\\x7e]+$",
+            "description": "The conversation's id: what POST /texts/clear takes, and POST /replies/draft for one without an obligationId."
+          },
+          "documentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "The oldest unanswered text. GET /mail/thread?doc= with it returns the conversation."
+          },
+          "group": {
+            "type": "boolean"
+          },
+          "title": {
+            "description": "A group's own name, or null.",
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "people": {
+            "type": "array",
+            "maxItems": 100,
+            "description": "Who the conversation is with, the ones who wrote the unanswered texts first.",
+            "items": {
+              "title": "CoreApiTextsPerson",
+              "type": "object",
+              "properties": {
+                "handle": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 320,
+                  "description": "The phone number or address. Show it wherever something is sent."
+                },
+                "name": {
+                  "description": "The name in the owner's contacts, or null. Only a label.",
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": ["handle", "name"],
+              "additionalProperties": false
+            }
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the oldest unanswered text came."
+          },
+          "newestAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the newest one came."
+          },
+          "seen": {
+            "$ref": "core-api-texts-seen.schema.json"
+          },
+          "unanswered": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "How many texts are unanswered. In a group, only those to the owner."
+          },
+          "asks": {
+            "type": "boolean",
+            "description": "True when one of them asks something, false when they are only unanswered."
+          },
+          "brief": {
+            "description": "What the conversation is about, written by the local model, or null when there is nothing yet.",
+            "oneOf": [
+              {
+                "title": "CoreApiTextsBrief",
+                "type": "object",
+                "properties": {
+                  "topic": {
+                    "description": "At most four words, or null when there is none yet.",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 60
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "summary": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 3,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    }
+                  },
+                  "outOfDate": {
+                    "type": "boolean",
+                    "description": "True when a text came in after it was written."
+                  },
+                  "injectionSuspected": {
+                    "type": "boolean",
+                    "description": "A text it was written from looked like an attempt to steer the assistant."
+                  }
+                },
+                "required": [
+                  "topic",
+                  "summary",
+                  "outOfDate",
+                  "injectionSuspected"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preparation": {
+            "description": "The state of the brief and, with an obligationId, of the drafts. Null when no local model is configured, so nothing is being prepared.",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": ["ready", "preparing", "failed"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "obligationId": {
+            "description": "The open owed reply, whose drafts GET /replies/prepared returns and POST /replies/draft proposes. Null when the conversation has none: the owner's own text is then proposed with chat.",
+            "oneOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "drafts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3,
+            "description": "How many drafts are ready to pick from."
+          },
+          "copyOnly": {
+            "description": "Why a reply can only be copied, or null when it can be sent (ADR 0017, decision 9).",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": ["group", "service"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "live": {
+            "description": "The conversation's live intent, or null when it has none or the gate cannot be asked now.",
+            "oneOf": [
+              {
+                "$ref": "core-api-mail-live-intent.schema.json"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "chat",
+          "documentId",
+          "group",
+          "title",
+          "people",
+          "since",
+          "newestAt",
+          "seen",
+          "unanswered",
+          "asks",
+          "brief",
+          "preparation",
+          "obligationId",
+          "drafts",
+          "copyOnly",
+          "live"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many wait in all, also past the 200 listed."
+    }
+  },
+  "required": ["conversations", "total"],
+  "additionalProperties": false
+}

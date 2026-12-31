@@ -5,7 +5,11 @@ import * as React from "react"
 import { NEXT_FOCUS } from "@/hooks/use-kept-focus"
 import { CircleCheck, CircleSlash } from "lucide-react"
 
-import type { GateDecisionResult, GatePrepareApproval } from "@eido/schemas"
+import type {
+  EmailRepliesChoice,
+  GateDecisionResult,
+  GatePrepareApproval,
+} from "@eido/schemas"
 import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Field, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
@@ -20,16 +24,18 @@ import {
 import { Skeleton } from "@eido/ui/components/skeleton"
 import {
   AskedBy,
+  BodyLoadedProvider,
   Folds,
   goToUnlock,
   NotShown,
   WholeProvider,
   useAnyFolded,
+  useBodiesLoaded,
   WhyItWaits,
 } from "@/components/approval-parts"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { ReadProblem } from "@/components/day-section"
-import { Exact, UnseenNote } from "@/components/exact"
+import { ExactTitle, UnseenNote } from "@/components/exact"
 import { FromRoutine } from "@/components/from-routine"
 import { InfoTip } from "@/components/info-tip"
 import { InjectionFlag } from "@/components/injection-flag"
@@ -42,7 +48,8 @@ import {
 } from "@/components/queue-bodies"
 import { QueueEditSheet } from "@/components/queue-edit-sheet"
 import { useReachability } from "@/components/reachability"
-import type { ThingSize } from "@/components/things/context"
+import { RepliesChoice, RepliesSaid } from "@/components/replies-choice"
+import { useUnsavedWork, type ThingSize } from "@/components/things/context"
 import { FlowLine } from "@/components/things/marks"
 import { OutcomeLine, ProblemLine, RunningLine } from "@/components/trace-lines"
 import { useKeydown } from "@/hooks/use-keydown"
@@ -77,6 +84,7 @@ import {
   hasEditForm,
   type EditRefusal,
 } from "@/lib/queue/edit"
+import { changedReplies, repliesIn } from "@/lib/queue/email-replies"
 import { lapsesText } from "@/lib/queue/lapsed"
 import { settledNote, type ThingsTodos } from "@/lib/queue/todos"
 import { isInteractiveTarget } from "@/lib/shortcuts"
@@ -376,9 +384,18 @@ function OpenApproval({
   const [editError, setEditError] = React.useState<EditRefusal | null>(null)
   /** The corrected value of a confirm card while its field is open; null while it is not. */
   const [correction, setCorrection] = React.useState<string | null>(null)
+  /** What the owner set for the replies to this email, before they approve it. */
+  const [picked, setPicked] = React.useState<EmailRepliesChoice>()
   const article = React.useRef<HTMLElement>(null)
+  const bodies = useBodiesLoaded()
 
   const prepared = card.status === "ready" ? card.prepared : undefined
+  const proposed = React.useMemo(
+    () => prepared && repliesIn(prepared.payload),
+    [prepared]
+  )
+  const replies = changedReplies(proposed, picked)
+  useUnsavedWork(replies !== undefined)
   const isConfirm = intent.kind === "confirm.field"
   const confirmData = React.useMemo(
     () =>
@@ -386,7 +403,7 @@ function OpenApproval({
     [isConfirm, prepared]
   )
   const view = React.useMemo(
-    () => prepared && buildCard(prepared.kind, prepared.payload, now),
+    () => prepared && buildCard(prepared.kind, prepared.payload, now, prepared),
     [prepared, now]
   )
   const facts = React.useMemo(() => ({ now, todos }), [now, todos])
@@ -407,7 +424,12 @@ function OpenApproval({
   const routine = prepared?.routine ?? intent.routine
 
   const busy = action.status === "signing"
-  const held = busy || editOpen || turnDownOpen || correction !== null
+  const held =
+    busy ||
+    editOpen ||
+    turnDownOpen ||
+    correction !== null ||
+    replies !== undefined
   React.useEffect(() => {
     if (!held) return
     onHeld(true)
@@ -422,14 +444,21 @@ function OpenApproval({
     card.status === "loading" ? null : card,
     cameUp
   )
+  // What it goes to may come later than the rest, and is what the press is for.
+  const read = useSecondPressOver(
+    prepared !== undefined && bodies.isLoaded(prepared) ? card : null,
+    cameUp
+  )
   const mayApprove =
     !isConfirm &&
     readable &&
+    prepared !== undefined &&
+    bodies.isLoaded(prepared) &&
     !busy &&
     !offline &&
     action.status !== "refused" &&
     (strength === "tap" || passkeyEnrolled)
-  const canApprove = mayApprove && pressable
+  const canApprove = mayApprove && pressable && read
   const canTurnDown = !isConfirm && !busy && !offline && pressable
   const canConfirm = isConfirm && readable && !busy && !offline && pressable
   const canEdit =
@@ -478,6 +507,8 @@ function OpenApproval({
 
   const approve = async () => {
     if (prepared === undefined) return
+    // What they set is a part of the email, so it is saved first and then signed with it.
+    if (replies !== undefined) return submitEdit({})
     setAction({ status: "signing" })
     const result = await confirmStep(prepared)
     if (result.ok)
@@ -511,7 +542,7 @@ function OpenApproval({
 
   const submitEdit = async (values: Record<string, string>) => {
     if (prepared === undefined) return
-    const edited = buildEditedIntent(prepared.payload, values)
+    const edited = buildEditedIntent(prepared.payload, values, replies)
     if (edited === undefined) return
     setEditError(null)
     setAction({ status: "signing" })
@@ -530,7 +561,15 @@ function OpenApproval({
         setEditOpen(false)
         return onDecided({ kind: "already-decided", title })
       }
-      return setEditError(editRefusal(result.error))
+      const refusal = editRefusal(result.error)
+      if (editOpen) return setEditError(refusal)
+      // It was set on the card and not in the form, so the card says why.
+      return setAction({
+        status: "error",
+        message: [refusal.message, refusal.detail]
+          .filter((part) => part !== undefined)
+          .join(" "),
+      })
     }
     const shown = prepared.warnings ?? []
     if (result.value.warnings?.some((warning) => !shown.includes(warning))) {
@@ -695,7 +734,7 @@ function OpenApproval({
         id={`title-${intent.id}`}
         className="sr-only text-lg font-semibold break-words @3xl:not-sr-only"
       >
-        <Exact>{view?.short ?? title}</Exact>
+        <ExactTitle>{view?.short ?? title}</ExactTitle>
       </h3>
       {swipeLabel ? (
         <p aria-hidden className="text-sm font-semibold">
@@ -748,7 +787,26 @@ function OpenApproval({
           {isConfirm ? null : <FlowLine from="You" to={act.to} mark="waits" />}
           <QueueFactsProvider value={facts}>
             <WholeProvider value={size === "full"}>
-              <ApprovalBody intent={prepared} said={act.to} />
+              <BodyLoadedProvider value={bodies.report}>
+                <ApprovalBody
+                  intent={prepared}
+                  said={act.to}
+                  {...(proposed === undefined
+                    ? {}
+                    : {
+                        replies: (
+                          <RepliesChoice
+                            party={prepared.party}
+                            value={picked ?? proposed}
+                            changed={replies !== undefined}
+                            most={prepared.repliesMost}
+                            disabled={!mayApprove}
+                            onChange={setPicked}
+                          />
+                        ),
+                      })}
+                />
+              </BodyLoadedProvider>
             </WholeProvider>
           </QueueFactsProvider>
           <WhyItWaits of={prepared} />
@@ -883,7 +941,15 @@ function OpenApproval({
               </InfoTip>
             </p>
           )}
-          <AskedBy summary={asked} of={prepared} />
+          <AskedBy
+            summary={asked}
+            of={
+              replies === undefined
+                ? prepared
+                : // Not what would be signed: the changed email gets a hash of its own.
+                  { ...prepared, payloadHash: undefined }
+            }
+          />
         </div>
       ) : null}
       {canSwipeRight && !held ? (
@@ -899,7 +965,18 @@ function OpenApproval({
           kind={intent.kind}
           payload={prepared.payload}
           strength={strengthOnceEdited(prepared)}
-          why={<WhyItWaits of={prepared} />}
+          why={
+            <>
+              {proposed === undefined ? null : (
+                <RepliesSaid
+                  party={prepared.party}
+                  value={picked ?? proposed}
+                  most={prepared.repliesMost}
+                />
+              )}
+              <WhyItWaits of={prepared} />
+            </>
+          }
           busy={busy}
           refusal={editError}
           onSubmit={(values) => void submitEdit(values)}

@@ -16,7 +16,7 @@ import type { Args } from "./args"
 import { chosenSender } from "./email"
 import type { AssistantContext, ToolResult } from "./types"
 
-// `propose_routine` (ADR 0026): a routine the assistant thinks the owner would want. It is only ever
+// `propose_routine` (ADR 0028): a routine the assistant thinks the owner would want. It is only ever
 // a suggestion. Nothing runs, and nothing is in force, until the owner turns it on, and what
 // it then proposes is eido's own and asks as eido does.
 

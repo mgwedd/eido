@@ -281,7 +281,8 @@ export function passwordsIn(
     () => new Set([OWNER]),
     () => undefined
   )
-  return (sha256) => reader.passwordsOf({ ref: { kind: "document", sha256 } })
+  return (sha256) =>
+    reader.passwordsOf({ ref: { kind: "document", sha256 }, sources: [sha256] })
 }
 
 export function scheduled(

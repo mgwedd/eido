@@ -438,6 +438,8 @@ describe("what the model wrote", () => {
       sync: down,
       present: down,
       tail: down,
+      names: down,
+      askContacts: down,
     }
     expect(
       refusedAs(

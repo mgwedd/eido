@@ -8,7 +8,8 @@ import {
 } from "../executor"
 import { readsAsWritten } from "../mail-read-back"
 import type { WrittenMail } from "../mail-read-back"
-import { NothingSentError, sentFromApproved } from "../mail-send"
+import { NothingSentError, sentFromApproved, threadHeaders } from "../mail-send"
+import { NOT_AS_WRITTEN_REASON } from "../settled-reasons"
 import type {
   UpstreamResult,
   UpstreamWriter,
@@ -192,7 +193,7 @@ function copies(args: {
 /** Refuses, before anything is sent, a message that would not arrive as it was approved. */
 async function checkWritten(mail: WrittenMail): Promise<void> {
   if (!(await readsAsWritten(mail)))
-    throw new WriteRefusedError("not_as_written")
+    throw new WriteRefusedError(NOT_AS_WRITTEN_REASON)
 }
 
 async function draft(
@@ -262,6 +263,7 @@ async function run(
         ...copies(args),
         subject: args.subject,
         text: args.body,
+        ...threadHeaders(intent.answers),
       })
       if (draftRef !== undefined) {
         const { moved } = await bridge.moveToTrash([draftRef])

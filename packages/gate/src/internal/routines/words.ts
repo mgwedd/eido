@@ -7,7 +7,7 @@ import { sendsExactly } from "../sends-exactly"
 import type { MailSender } from "../mail-senders"
 import { unseenProblem } from "../unseen"
 
-// The owner's own words in a routine (ADR 0026), and the change they become. Only the gate fills
+// The owner's own words in a routine (ADR 0028), and the change they become. Only the gate fills
 // them in, from the routine the owner saved and the date of the run, so neither core nor anything
 // core has read has a say in them.
 

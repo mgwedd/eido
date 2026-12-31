@@ -84,6 +84,7 @@ describe("queueBanner", () => {
 
   test("is silent when the write ran or the reply carries no execution", () => {
     expect(queueBanner("executed", "email.send")).toBeNull()
+    expect(queueBanner("running", "email.sort")).toBeNull()
     expect(queueBanner(undefined, "email.send")).toBeNull()
   })
 })

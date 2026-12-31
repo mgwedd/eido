@@ -229,6 +229,27 @@ struct AskModelTests {
         #expect(answer.answer == "The invoice is due Friday [M1].")
     }
 
+    @Test("a typed question does not say that it was spoken")
+    func typedIsNotSpoken() async throws {
+        let server = try server()
+        let ask = model(server: server)
+        ask.draft = "q"
+        ask.send()
+        #expect(await waitUntil { !ask.isPending })
+        #expect(askBodies(server.transport).map { $0.keys.sorted() } == [["question"]])
+    }
+
+    @Test("a spoken question that failed is still a spoken one when it is asked again")
+    func retriedStaysSpoken() async throws {
+        let server = try server()
+        server.configure(askStatus: 503, askBody: "{}")
+        let ask = model(server: server)
+        #expect(await ask.sendSpoken("q") == .failed(.modelUnavailable))
+        ask.retry(try #require(ask.entries.first?.id))
+        #expect(await waitUntil { !ask.isPending })
+        #expect(askBodies(server.transport).map { $0["spoken"] as? Bool } == [true, true])
+    }
+
     @Test("a session that ends mid-stream refuses and asks the app to recheck it")
     func refusedMidStream() async throws {
         let feed = StreamFeed()
@@ -262,6 +283,15 @@ struct AskModelTests {
         #expect(await waitUntil { ask.entries.first?.state == .failed(.refused) })
         #expect(rechecked.value == 1)
     }
+}
+
+/// The body of each question sent to core, in order.
+func askBodies(_ transport: FakeTransport) -> [[String: Any]] {
+    transport.requests
+        .filter { $0.url?.path == "/api/core/ask" }
+        .compactMap { request in
+            request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        }
 }
 
 /// Blocks a fake transport's handler until the test opens it.

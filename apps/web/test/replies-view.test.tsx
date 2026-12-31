@@ -712,7 +712,7 @@ describe(SEND, () => {
       })
     )
     await openRow("Avery Quinn")
-    expect(page.text()).toContain(`To ${TEXT}`)
+    expect(page.text()).toContain(`To Avery Quinn ${TEXT}`)
     await page.press(SEND)
     await shows(`Sent to ${TEXT}.`)
     expect(server.to(PROPOSE)[0]?.body).toMatchObject({ obligationId: 31 })

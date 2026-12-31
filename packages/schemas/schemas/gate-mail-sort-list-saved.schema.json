@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateMailSortListSaved",
+  "description": "Response of POST /mail/sort/lists.",
+  "type": "object",
+  "properties": {
+    "listSha256": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 20000
+    }
+  },
+  "required": ["listSha256", "count"],
+  "additionalProperties": false
+}

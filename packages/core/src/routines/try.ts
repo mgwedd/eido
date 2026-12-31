@@ -18,7 +18,7 @@ import { runAsk, runWrite, whyOf } from "./steps"
 import type { ModelStepDeps, StepSubject } from "./steps"
 import type { RoutineGate } from "./types"
 
-// One try of a routine that the owner is still writing (ADR 0026): the reading is done for real, and
+// One try of a routine that the owner is still writing (ADR 0028): the reading is done for real, and
 // the gate says what would become of each change. It writes nothing, here or in the gate: no run,
 // no record of what was read, no proposal.
 

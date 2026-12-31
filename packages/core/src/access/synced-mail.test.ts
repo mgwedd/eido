@@ -6,7 +6,7 @@ import {
   createFakeGmail,
   rfc822,
 } from "../connectors/gmail/fake-gmail.test-support"
-import { syncGmail } from "../connectors/gmail/sync"
+import { indexGmailMessages, syncGmail } from "../connectors/gmail/sync"
 import { resolveConfig } from "../connectors/proton/config"
 import { MemorySource } from "../connectors/proton/memory-source.test-support"
 import { syncProton } from "../connectors/proton/sync"
@@ -245,6 +245,39 @@ describe.each([
     const reads = box.reads()
     await box.sync()
     expect(box.reads()).toBe(reads)
+  })
+})
+
+describe("mail that only the inbox catch-up reads", () => {
+  it("is checked as the sync checks it", async () => {
+    const gmail = createFakeGmail()
+    const client = createGmailClient(gmail.transport)
+    const account = { accountRef: OWNER, entities }
+    const add = (id: string, results: string, from: string) =>
+      gmail.add({
+        id,
+        threadId: id,
+        labelIds: ["INBOX"],
+        raw: message(
+          id,
+          [
+            "Received: from out.example.org by mx.google.com with ESMTPS id a1; Mon, 19 Oct 2026",
+            `Authentication-Results: mx.google.com; ${results}`,
+          ],
+          from
+        ),
+      })
+    add("known", PASS, DANA)
+    await syncGmail(db, client, resolveGmailConfig({ batchSize: 2 }), account)
+    add("real", PASS, DANA)
+    add("forged", "dmarc=fail", DANA)
+    add("alike", "dkim=pass", "dana@greenh0use.example")
+    await indexGmailMessages(db, client, ["real", "forged", "alike"], account)
+
+    expect(seen("real", "dana", 100, 5)).toBe(100)
+    expect(seen("forged", "dana", 100, 5)).toBe(5)
+    expect(signalsOf("forged")).toEqual(["dmarc_fail"])
+    expect(signalsOf("alike")).toEqual(["lookalike_domain"])
   })
 })
 

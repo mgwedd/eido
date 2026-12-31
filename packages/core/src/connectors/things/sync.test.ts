@@ -371,6 +371,9 @@ describe("Things sync", () => {
       expect(listOpenTodos(db, "file the tax return").todos).toEqual([
         {
           id: "todo-abc-123",
+          documentId: db
+            .prepare("SELECT sha256 FROM document_heads WHERE source = ?")
+            .get(THINGS_CONNECTOR)?.["sha256"],
           title: "File tax return",
           status: "open",
           due: "2026-04-15",

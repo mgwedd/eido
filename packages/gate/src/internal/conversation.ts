@@ -5,6 +5,7 @@ import type { ProtonBridge } from "./bridge/bridge"
 import { intentBindings } from "./connectors"
 import { answersSince, decidePending } from "./intents"
 import type { MessagesReader } from "./messages/reader-client"
+import { scopeForRead, signedChoice } from "./messages/scope"
 
 // A reply answers the conversation as it stood when it was proposed. Once anyone has written there
 // since, the owner included, it may no longer fit, so it lapses. As in settled.ts, only the gate
@@ -37,17 +38,19 @@ export function bridgeConversation(bridge: ProtonBridge): ConversationCheck {
 }
 
 /**
- * The check for a text. The gate reads only conversations on the owner's signed allowlist, so one
- * that has left it is not read and not judged here: the send refuses it with its own code.
+ * The check for a text. The gate reads only conversations that the owner's signed choice opens, so
+ * one that it closed is not read and not judged here: the send refuses it with its own code.
  */
 export function messagesConversation(
-  reader: MessagesReader,
-  allowlist: () => readonly string[]
+  db: DatabaseSync,
+  reader: MessagesReader
 ): ConversationCheck {
   return async (intent, since) => {
     if (intent.kind !== "messages.send") throw new Error("not a text")
     const { conversation } = intent.args
-    if (!allowlist().includes(conversation)) return false
+    const choice = signedChoice(db)
+    if (choice === undefined) throw new Error("the signed choice is in doubt")
+    if (!(await scopeForRead(reader, choice)).has(conversation)) return false
     const messages = await reader.tail(conversation, TAIL_LIMIT)
     return messages.some(
       ({ chat, sentAt }) => chat === conversation && Date.parse(sentAt) > since

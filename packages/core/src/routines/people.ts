@@ -4,7 +4,7 @@ import { namedPeople } from "../index/counterparty"
 import { soundex, tokenize } from "../index/text"
 import { parseAddress } from "../propose/draft-recipients"
 
-// Whose address a name in the owner's sentence stands for (ADR 0026). Anyone can call themselves
+// Whose address a name in the owner's sentence stands for (ADR 0028). Anyone can call themselves
 // anything in a mail, so a name counts only where the owner put it: in a mail they sent. An answer
 // is left out, because the name in it is copied from the mail it answers. A name that fits two
 // addresses fits none.

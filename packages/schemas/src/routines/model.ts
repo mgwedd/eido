@@ -9,7 +9,7 @@ import type { AccessFacts } from "../access/groups"
 import { isCalendarDate } from "../local-time"
 import { blanksProblem } from "./blanks"
 
-// What a routine is (ADR 0026), and the rules its schema cannot say. The gate checks them before it
+// What a routine is (ADR 0028), and the rules its schema cannot say. The gate checks them before it
 // stores a list, and the card checks them while the owner writes.
 
 /** The routine every eido starts with. It is one like any other once the owner saves a list. */

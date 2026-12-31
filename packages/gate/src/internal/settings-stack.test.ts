@@ -33,6 +33,8 @@ describe("stackSettingsView", () => {
     ["EIDO_APNS_ENVIRONMENT", "staging", undefined],
     ["EIDO_BRIDGE_TLS", "starttls", "starttls"],
     ["EIDO_LLAMA_MODEL", "1", undefined],
+    ["EIDO_LLAMA_SMALL_MODEL", "1", undefined],
+    ["EIDO_LLAMA_SMALL_PORT", "8082", "8082"],
     ["EIDO_TAILNET_HOST", "8443", undefined],
     ["EIDO_STACK_LOG_DIR", "1", undefined],
   ])("%s=%s shows %s", (key, value, expected) => {

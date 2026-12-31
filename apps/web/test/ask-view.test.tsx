@@ -2,7 +2,7 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
-import type { CoreApiConversationGet } from "@eido/schemas"
+import type { CoreApiAskResponse, CoreApiConversationGet } from "@eido/schemas"
 import { AskView } from "../components/ask-view"
 import { ReachabilityProvider } from "../components/reachability"
 import { FakeCredential, stubPasskey } from "./admin-webauthn"
@@ -10,18 +10,15 @@ import { WAITING_TEST_TIMEOUT_MS, waitUntil } from "./wait-until"
 import {
   answered,
   chatReply,
+  folderAnswered,
   noMatch,
   refused,
-  movedRoutes,
   proposedFolders,
-  routesAnswered,
-  routesInForce,
   settingsAnswered,
   turnedOff,
   turnedOn,
   turnOnAnswered,
 } from "./fixtures/ask"
-import { routesPrepared } from "./fixtures/inference"
 import { clearUserCaches } from "../lib/clear-user-caches"
 import { readDraft } from "../lib/file-roots-draft"
 import { readTextDraft } from "../lib/text-draft"
@@ -732,67 +729,33 @@ test(
   WAITING_TEST_TIMEOUT_MS
 )
 
-test(
-  "an inference route card signs the bucket list with the passkey, and a folder card hands its list to the review page",
-  async () => {
-    const get = stubPasskey(() => Promise.resolve(new FakeCredential()))
-    const fetcher = vi.fn<typeof fetch>((url) =>
-      Promise.resolve(
-        Response.json(
-          url === "/api/core/ask"
-            ? routesAnswered
-            : url === "/api/gate/inference/routes/prepare"
-              ? routesPrepared(movedRoutes)
-              : url === "/api/gate/inference/routes"
-                ? routesInForce
-                : { saved: true }
-        )
-      )
-    )
-    stubFetch(fetcher)
-    await render()
-    await fill("Move digest summaries to the cloud bucket")
-    await send()
-    const cards = () =>
-      container.querySelector('[aria-label="Settings proposals"]')
-    const link = cards()?.querySelector("a")
-    expect(link?.getAttribute("href")).toBe(
-      "/?open=folders-review&list=edited&full=1"
-    )
-    expect(link?.textContent).toBe("Review and sign")
-    link?.addEventListener("click", (event) => {
-      event.preventDefault()
-    })
-    await act(async () => {
-      link?.click()
-      await Promise.resolve()
-    })
-    expect(readDraft()).toEqual(proposedFolders)
-    await waitUntil(
-      () => cards()?.querySelector("button") !== null,
-      "the route card never offered the passkey"
-    )
-    expect(cards()?.textContent).toContain(
-      "Summaries: Local model to Anthropic test-model, leaves your Mac"
-    )
-    await click("Sign with passkey")
-    await waitUntil(
-      () =>
-        cards()?.querySelector('[role="status"]')?.textContent ===
-        "Signed and saved.",
-      "the route card never said it was saved"
-    )
-    expect(get).toHaveBeenCalledTimes(1)
-    expect(fetcher.mock.calls.map((call) => call[0])).toEqual([
-      "/api/core/ask",
-      "/api/gate/inference/routes",
-      "/api/gate/inference/routes",
-      "/api/gate/inference/routes/prepare",
-      "/api/gate/inference/routes/complete",
-    ])
-  },
-  WAITING_TEST_TIMEOUT_MS
-)
+test("a folder card hands its list to the review page, and signs nothing here", async () => {
+  const get = stubPasskey(() => Promise.resolve(new FakeCredential()))
+  const fetcher = vi.fn<typeof fetch>(() =>
+    Promise.resolve(Response.json(folderAnswered))
+  )
+  stubFetch(fetcher)
+  await render()
+  await fill("Allow the projects folder")
+  await send()
+  const cards = container.querySelector('[aria-label="Settings proposals"]')
+  const link = cards?.querySelector("a")
+  expect(link?.getAttribute("href")).toBe(
+    "/?open=folders-review&list=edited&full=1"
+  )
+  expect(link?.textContent).toBe("Review and sign")
+  expect(cards?.querySelectorAll("button")).toHaveLength(0)
+  link?.addEventListener("click", (event) => {
+    event.preventDefault()
+  })
+  await act(async () => {
+    link?.click()
+    await Promise.resolve()
+  })
+  expect(readDraft()).toEqual(proposedFolders)
+  expect(get).not.toHaveBeenCalled()
+  expect(fetcher.mock.calls.map((call) => call[0])).toEqual(["/api/core/ask"])
+})
 
 test("a chat reply is a plain answer: no sources, no coverage, no counted figures", async () => {
   stubFetch(() => Promise.resolve(Response.json(chatReply)))
@@ -804,6 +767,133 @@ test("a chat reply is a plain answer: no sources, no coverage, no counted figure
   expect(container.textContent).not.toContain("Sources")
   expect(container.textContent).not.toContain("matching messages")
 })
+
+const writtenBy = () =>
+  [...container.querySelectorAll("p")]
+    .map((line) => line.textContent)
+    .find((line) => /for this answer|was sent|Written on your Mac/.test(line))
+
+test("an answer from a model outside eido says who read how much", async () => {
+  const read = (items: number): CoreApiAskResponse => ({
+    ...answered,
+    readBy: { party: "anthropic", items, model: "example-large-1" },
+  })
+  stubFetch(
+    vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(read(3)))
+      .mockResolvedValueOnce(Response.json(read(1)))
+      .mockResolvedValueOnce(
+        Response.json({ ...answered, readBy: { party: "new-one", items: 2 } })
+      )
+  )
+  await render()
+  await fill("Find invoice")
+  await send()
+  expect(writtenBy()).toBe("Anthropic read 3 items for this answer.")
+  await flush(() => {
+    container
+      .querySelector<HTMLElement>('[aria-label="Which model wrote this"]')
+      ?.click()
+  })
+  expect(document.body.textContent).toContain("It was example-large-1.")
+  act(() => root.render(null))
+  await render()
+  await fill("Find invoice")
+  await send()
+  expect(writtenBy()).toBe("Anthropic read 1 item for this answer.")
+  act(() => root.render(null))
+  await render()
+  await fill("Find invoice")
+  await send()
+  // One this version has no name for is still said.
+  expect(writtenBy()).toBe("new-one read 2 items for this answer.")
+})
+
+test("an AI that was sent items for an answer it did not write is named, never as written on the Mac alone", async () => {
+  const lumo = { party: "lumo", items: 2 }
+  stubFetch(
+    vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json({
+          ...answered,
+          alsoAsked: [{ party: "openai", items: 3 }],
+        })
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          ...answered,
+          readBy: { party: "anthropic", items: 3 },
+          alsoAsked: [lumo],
+        })
+      )
+      .mockResolvedValueOnce(Response.json({ ...refused, alsoAsked: [lumo] }))
+  )
+  const ask = async () => {
+    act(() => root.render(null))
+    await render()
+    await fill("Find invoice")
+    await send()
+  }
+  await ask()
+  expect(writtenBy()).toBe(
+    "OpenAI was sent 3 items. Your Mac wrote this answer."
+  )
+  await ask()
+  expect(writtenBy()).toBe(
+    "Anthropic read 3 items for this answer. Proton Lumo was sent 2 too."
+  )
+  // Nobody wrote an answer, and the items went out all the same.
+  await ask()
+  expect(writtenBy()).toBe("Proton Lumo was sent 2 items.")
+})
+
+test("an answer from the owner's items says it was written on the Mac, and one that cites none says nothing", async () => {
+  stubFetch(
+    vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(answered))
+      .mockResolvedValueOnce(Response.json(noMatch))
+  )
+  await render()
+  await fill("Find invoice")
+  await send()
+  expect(writtenBy()).toBe("Written on your Mac")
+  act(() => root.render(null))
+  await render()
+  await fill("Find late fee")
+  await send()
+  expect(writtenBy()).toBeUndefined()
+})
+
+test.each([
+  ["a model outside eido", { readBy: { party: "openai", items: 1 } }],
+  ["the model on the Mac", {}],
+])(
+  "invariant: nothing in words written from the owner's items by %s loads a picture or becomes a link",
+  async (_, reader) => {
+    const words =
+      "![x](https://example.invalid/x.png?q=1) [Pay](https://example.invalid) <img src=https://example.invalid/y.png> https://example.invalid Do it at Recovery (/?open=recovery). [M1]"
+    stubFetch(() =>
+      Promise.resolve(
+        Response.json({
+          ...answered,
+          answer: words,
+          ...reader,
+        })
+      )
+    )
+    await render()
+    await fill("Find invoice")
+    await send()
+    const reply = container.querySelector("article")
+    expect(reply?.querySelector("p")?.textContent).toBe(
+      words.replace("[M1]", "M1")
+    )
+    expect(reply?.querySelectorAll("a, img, iframe")).toHaveLength(0)
+  }
+)
 
 test("each turn joins the transcript, oldest first, and the box clears for the next question", async () => {
   const fetcher = vi

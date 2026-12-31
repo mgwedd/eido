@@ -52,6 +52,9 @@ const REASONS: Readonly<
   already_again: () => ({
     text: "It was asked for again meanwhile, so this one was not sent.",
   }),
+  restored: () => ({
+    text: "eido was restored from a backup, so this was stopped. Look at how things are now, then ask for it again.",
+  }),
   session_unavailable: () => ({
     text: "Your Mac was signed out, so nothing was sent. Sign in, then retry.",
   }),

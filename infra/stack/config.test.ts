@@ -481,6 +481,40 @@ describe("settings passed through", () => {
     expect(core.env["EIDO_LLAMA_PORT"]).toBe("8080")
   })
 
+  it("gives core the small model's port only when a small model is set", () => {
+    const smallPort = (env: Record<string, string>) =>
+      byName(buildStackConfig(input({ env })), "core").env[
+        "EIDO_LLAMA_SMALL_PORT"
+      ]
+    expect(smallPort({ EIDO_LLAMA_SMALL_MODEL: "gemma-4-e4b" })).toBe("8082")
+    expect(
+      smallPort({
+        EIDO_LLAMA_SMALL_MODEL: "gemma-4-e4b",
+        EIDO_LLAMA_SMALL_PORT: "18082",
+      })
+    ).toBe("18082")
+    expect(smallPort({ EIDO_LLAMA_SMALL_PORT: "18082" })).toBeUndefined()
+    expect(smallPort({ EIDO_LLAMA_SMALL_MODEL: "" })).toBeUndefined()
+  })
+
+  it.each([
+    ["the main model's default", "8080", {}],
+    ["the main model's", "8081", { EIDO_LLAMA_PORT: "8081" }],
+    ["core's", "8789", {}],
+    ["the egress proxy's", "8792", { EIDO_GATE_SIMPLEFIN: "1" }],
+  ])("refuses %s port for the small model", (_, port, env) => {
+    const settings = { ...env, EIDO_LLAMA_SMALL_PORT: port }
+    expect(() =>
+      buildStackConfig(
+        input({
+          env: { ...settings, EIDO_LLAMA_SMALL_MODEL: "gemma-4-e4b" },
+        })
+      )
+    ).toThrow("EIDO_LLAMA_SMALL_PORT must differ")
+    // With no small model nothing listens there, so the port takes part in no check.
+    expect(() => buildStackConfig(input({ env: settings }))).not.toThrow()
+  })
+
   it("gives the gate the push, Gmail, Bridge and dev vault settings, and core the llama ones", () => {
     const config = buildStackConfig(
       input({
@@ -775,6 +809,7 @@ describe("DATA_PLANE_ENV against the stack", () => {
             EIDO_GMAIL_READ_CLIENT_ID: "read.example.invalid",
             EIDO_DRIVE_CLIENT_ID: "drive.example.invalid",
             EIDO_GATE_SIMPLEFIN: "1",
+            EIDO_LLAMA_SMALL_MODEL: "gemma-4-e4b",
           },
         })
       ),

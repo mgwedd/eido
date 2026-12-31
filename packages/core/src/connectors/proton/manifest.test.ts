@@ -90,17 +90,27 @@ describe("manifest", () => {
         "approval",
         "email.trash",
       ],
+      [
+        "sort",
+        "write",
+        "reversible",
+        "sensitive",
+        false,
+        "approval",
+        "email.sort",
+      ],
     ])
   })
 
-  test("facade verbs and manifest operations are the same set", () => {
+  // Mail is sorted from the catch-up screen, never through the facade other code acts with.
+  test("the facade has a verb for every manifest operation but sort", () => {
     const facade = createProtonFacade({
       db: openIndex(":memory:"),
       intents: {} as IntentClient,
       identity: "assistant@example.com",
       profile: { getProfile: () => Promise.resolve(null) },
     })
-    expect(Object.keys(facade).sort()).toEqual(
+    expect([...Object.keys(facade), "sort"].sort()).toEqual(
       manifest.operations.map((op) => op.name).sort()
     )
   })

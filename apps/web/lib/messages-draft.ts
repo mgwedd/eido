@@ -19,6 +19,21 @@ export function saveMessagesDraft(list: GateMessagesAllowlist): void {
   }
 }
 
+const reviewers = new Set<() => void>()
+
+/** Keeps the list and hands it to the review, where an open review card reads it again. */
+export function reviewMessagesDraft(list: GateMessagesAllowlist): void {
+  saveMessagesDraft(list)
+  for (const read of [...reviewers]) read()
+}
+
+export function onMessagesReview(read: () => void): () => void {
+  reviewers.add(read)
+  return () => {
+    reviewers.delete(read)
+  }
+}
+
 function stored(): GateMessagesAllowlist | undefined {
   try {
     const text = window.sessionStorage.getItem(DRAFT_KEY)

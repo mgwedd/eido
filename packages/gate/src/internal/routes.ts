@@ -63,14 +63,17 @@ import type { RoutineRunState } from "./routines/run"
 import { controlStatusRoute } from "./control-status-route"
 import { fileRootRoute } from "./file-root-routes"
 import { inferenceRoute } from "./inference/routes"
-import type { RemoteInference } from "./inference/proxy"
+import type { InferenceVendor } from "@eido/schemas"
+import type { OutsideInference } from "./inference/outside"
+import { sortListRoute } from "./mail-sort/routes"
 import { messagesRoute } from "./messages/routes"
 import type { MessagesReader } from "./messages/reader-client"
-import { messagesSendRefusal } from "./messages/refusal"
-import type { MessagesSendRefusalCode } from "./messages/refusal"
+import { checkProposedSend } from "./messages/proposal"
+import type { MessagesSendCheck } from "./messages/proposal"
 import type { SupervisorClient } from "./supervisor-client"
 import type { Vault } from "./vault/vault"
 import type { WebAuthnConfig } from "./webauthn"
+import { accessInForce } from "./access/in-force"
 import type { AssistantWork } from "./assistant/work"
 
 // The gate's routes. The data-plane listener serves the intent API (propose, and three
@@ -85,7 +88,7 @@ export type GateState = {
   db: DatabaseSync
   policy: Policy
   notifyPending?: () => void
-  /** Alerts that a run of a routine has something to show, or did not do a step (ADR 0026). */
+  /** Alerts that a run of a routine has something to show, or did not do a step (ADR 0028). */
   notifyRoutine?: RoutineRunState["notifyRoutine"]
   /** The accounts a routine's email can be sent from now; absent, none can. */
   mailSenders?: RoutineRunState["mailSenders"]
@@ -101,8 +104,10 @@ export type GateState = {
   google?: GoogleConnect
   /** The vault that holds the vendor keys (#1056); the control listener sets and removes them. */
   vault?: Vault
-  /** `POST /inference/remote` (#1056); absent, the route answers 503. */
-  inference?: RemoteInference
+  /** Finds a vendor's key for one call: in the vault, or where the owner signed it is. */
+  vendorKey?: (vendor: InferenceVendor) => Promise<string | undefined>
+  /** `POST /inference/outside` (ADR 0012); absent, the route answers 503. */
+  outside?: OutsideInference
   /** The Messages reader client (#1147); absent, the Messages routes answer 503. */
   messages?: MessagesReader
   /** The stack supervisor's client (ADR 0009); `GET /settings/stack` reads through it. */
@@ -166,9 +171,9 @@ async function proposeRoute(
   }
   const proposal = checked.value
   const send = validateIntent(proposal.intent)
-  let messagesRefusal: MessagesSendRefusalCode | undefined
+  let messages: MessagesSendCheck | undefined
   if (send.ok && send.value.kind === "messages.send") {
-    // The reader knows the conversation as it is now; the signed allowlist is checked by policy.
+    // The reader knows the conversation as it is now, and `propose` cannot wait for it.
     if (gate.messages === undefined)
       return apiError(
         503,
@@ -176,9 +181,10 @@ async function proposeRoute(
         "the Messages reader is not available"
       )
     try {
-      messagesRefusal = messagesSendRefusal(
-        send.value.args,
-        await gate.messages.conversations()
+      messages = await checkProposedSend(
+        gate.db,
+        gate.messages,
+        send.value.args
       )
     } catch {
       return apiError(
@@ -190,7 +196,7 @@ async function proposeRoute(
   }
   const result = propose(gate.db, gate.policy, {
     intent: proposal.intent,
-    ...(messagesRefusal === undefined ? {} : { messagesRefusal }),
+    ...(messages === undefined ? {} : { messages }),
     origin: proposal.origin,
     ...(proposal.taskId === undefined ? {} : { taskId: proposal.taskId }),
     ...(proposal.sources === undefined
@@ -232,7 +238,11 @@ async function proposeRoute(
   }
   if (result.ok) {
     // Nobody asked for a proactive one, so it waits in the queue without sending an alert.
-    if (result.state === "pending" && proposal.origin !== "proactive")
+    if (
+      result.state === "pending" &&
+      result.duplicate !== true &&
+      proposal.origin !== "proactive"
+    )
       gate.notifyPending?.()
     if (result.tier === "auto" && execute !== undefined) {
       await execute(result.intentId)
@@ -253,7 +263,7 @@ async function proposeRoute(
   }
   if (result.code === "key_reused")
     return apiError(409, "key_reused", result.errors[0] ?? result.code)
-  if (result.code === "closed")
+  if (!("intentId" in result))
     return apiError(403, "forbidden", result.errors[0] ?? result.code)
   const refused: GateProposeResult = {
     id: result.intentId,
@@ -521,7 +531,7 @@ function readRoute(request: GateRequest, gate: GateState): Reply | undefined {
 }
 
 /**
- * The data-plane listener: the intent API, the steps of the routines in force (ADR 0026), POST
+ * The data-plane listener: the intent API, the steps of the routines in force (ADR 0028), POST
  * /audit, connector health, the settings toolkit's content-free reads and tool-call audit (ADR 0015) and, when Bridge is configured, the Proton
  * mail read routes (#195); nothing else.
  */
@@ -541,6 +551,8 @@ export function dataPlaneHandler(
     if (fileReply !== undefined) return fileReply
     const driveReply = await driveDataRoute(request, state)
     if (driveReply !== undefined) return driveReply
+    const listReply = await sortListRoute(request, state.db)
+    if (listReply !== undefined) return listReply
     const restore = restoreTrashRoute(request, state)
     if (restore !== undefined) return restore
     const routesReply = await inferenceRoute(request, state, "data")
@@ -551,6 +563,16 @@ export function dataPlaneHandler(
     if (settingsReply !== undefined) return settingsReply
     const routineReply = await routineDataRoute(request, state, execute)
     if (routineReply !== undefined) return routineReply
+    // What core goes by when it gathers a question's items for an AI outside eido (ADR 0012).
+    if (request.method === "GET" && request.path === "/access/rules")
+      return {
+        status: 200,
+        body: accessInForce(
+          state.db,
+          state.policy.sensitivity,
+          new Date().toISOString()
+        ),
+      }
     if (request.method === "POST" && request.path === "/intents") {
       return proposeRoute(request, state, execute)
     }

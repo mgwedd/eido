@@ -324,12 +324,16 @@ describe("a list that only got shorter", () => {
     expect(getCredential).not.toHaveBeenCalled()
   })
 
-  test("asks for the passkey when the gate says it opens something", async () => {
-    await openShorter({
+  test("asks for the passkey over a list prepared anew when the gate says it opens something", async () => {
+    const { urls } = await openShorter({
       [NARROW]: json({ code: "opens_access", message: "no" }, 409),
     })
     await click(button(/^Save$/))
-    expect(button(/Sign with/).disabled).toBe(false)
+    await vi.waitFor(async () => {
+      await act(settle)
+      expect(button(/Sign with/).disabled).toBe(false)
+    })
+    expect(urls).toEqual([LIST, PREPARE, NARROW, LIST, PREPARE])
   })
 
   test("says so when the gate cannot be reached, and that nothing changed", async () => {

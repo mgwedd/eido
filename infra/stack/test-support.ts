@@ -319,6 +319,7 @@ export function world(
     },
     bootedAt: () => 0,
     freeBytes: () => 100 * 1024 ** 3,
+    totalMemory: 36 * 1024 ** 3,
     remoteMain: () => Promise.resolve(undefined),
     launch: (spec, launchOptions) => {
       let exit: (code: number | null) => void = () => undefined

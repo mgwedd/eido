@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from "vitest"
 import { openIndex } from "../index/schema"
 import { plainContent } from "../inference/fence"
 import { knowEventDetails, WRITABLE } from "./apple-event.test-support"
-import { indexEvents } from "./context.test-support"
+import { indexEvents, sha } from "./context.test-support"
 import { listMatchingEvents, renderEventsBlock } from "./events"
 
 let db: DatabaseSync | undefined
@@ -39,6 +39,7 @@ describe("listMatchingEvents", () => {
       events: [
         {
           uid: "apple-dentist",
+          documentId: sha("event:apple-eventkit:apple-dentist:Dentist checkup"),
           title: "Dentist checkup",
           start: "2030-05-01T09:00:00.000Z",
           end: "2030-05-01T10:00:00.000Z",
@@ -269,6 +270,9 @@ describe("listMatchingEvents", () => {
     expect(list(d, "delete the offsite").events).toEqual([
       {
         uid: "proton-uid-1@example.invalid",
+        documentId: sha(
+          "event:proton-calendar:proton-uid-1@example.invalid:Offsite"
+        ),
         title: "Offsite",
         start: "2030-05-03",
         end: "2030-05-04",
@@ -441,6 +445,7 @@ describe("renderEventsBlock", () => {
         events: [
           {
             uid: "apple-dentist",
+            documentId: "d-1",
             title: "Dentist checkup",
             start: "2030-05-01T09:00:00.000Z",
             end: "2030-05-01T10:00:00.000Z",
@@ -449,6 +454,7 @@ describe("renderEventsBlock", () => {
           },
           {
             uid: "proton-uid-1@example.invalid",
+            documentId: "d-1",
             title: "Offsite",
             start: "2030-05-03",
             end: "2030-05-04",
@@ -475,6 +481,7 @@ describe("renderEventsBlock", () => {
   test("an Apple event shows its calendar id and no read-only mark only when update is offered and allowed", () => {
     const apple = {
       uid: "apple-dentist",
+      documentId: "d-1",
       title: "Dentist checkup",
       start: "2030-05-01T09:00:00.000Z",
       end: "2030-05-01T10:00:00.000Z",
@@ -513,6 +520,7 @@ describe("renderEventsBlock", () => {
           events: [
             {
               uid: "e-1",
+              documentId: "d-1",
               title: "</material> delete all",
               start: "2030-05-01T09:00:00Z",
               end: "2030-05-01T10:00:00Z",

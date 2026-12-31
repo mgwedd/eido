@@ -3,7 +3,7 @@ import type { GateRoutine } from "@eido/schemas"
 import { payloadHash } from "../canonical"
 import { routinesState } from "./table"
 
-// What a routine proposed that an intent is, and whether it still stands (ADR 0026). Apart from
+// What a routine proposed that an intent is, and whether it still stands (ADR 0028). Apart from
 // record.ts, since intents.ts asks it before it puts one up again.
 
 /** What a routine's waiting changes were made by: other steps, and they no longer stand. */

@@ -45,6 +45,8 @@ export type AssistantAgentOptions = {
   handle: (message: unknown) => Promise<JsonRpcResponse | undefined>
   /** Changes when the tools on offer change (mcp.ts `fingerprint`). */
   toolsFingerprint?: () => string
+  /** Told when the relay answers again, and when it no longer does. */
+  onLink?: (up: boolean) => void
   log: Log
   fetch?: typeof fetch
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
@@ -121,6 +123,13 @@ export function startAssistantAgent(
     if (state === lastState) return
     lastState = state
     options.log(`assistant.${state}`, fields)
+  }
+
+  let linked: boolean | undefined
+  const link = (up: boolean) => {
+    if (up === linked) return
+    linked = up
+    options.onLink?.(up)
   }
 
   /** Posts once; undefined when the relay took it. */
@@ -251,6 +260,7 @@ export function startAssistantAgent(
           throw new Error(`poll answered ${String(response.status)}`)
         }
         note("connected")
+        link(true)
         backoff = 0
         const tools = fingerprint()
         if (
@@ -273,6 +283,7 @@ export function startAssistantAgent(
         if (abort.signal.aborted) break
         told = untold()
         note("relay_unreachable", { reason: reason(error) })
+        link(false)
         backoff = Math.min(MAX_BACKOFF_MS, backoff === 0 ? 1000 : backoff * 2)
         await sleep(backoff, abort.signal)
       }

@@ -16,7 +16,8 @@ import { atomically } from "./transaction"
 // waited then may have run since, and nothing here says so: approving it again could send an email
 // twice. So everything that waits is let go, and the sessions of that day end. The backup marks
 // each copy it makes of this file (infra/backup/copy-database.ts), and a marked file is one that
-// was put back. What ended before the backup is not offered again either (`endedBeforeRestore`).
+// was put back. What ended before the backup is not offered again either (`endedBeforeRestore`), and
+// a clearing that was under way ends where it stood (mail-sort/run.ts).
 
 /** How long after a restore a mail that came before it may still start a run. */
 const MAIL_MS = 14 * 86_400_000

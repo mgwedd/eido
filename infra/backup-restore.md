@@ -143,7 +143,7 @@ Checks to run once at setup, and note in the log below:
 2. Re-authorize Google and re-run Bridge login: Keychain items are not backed up.
 3. Re-fetch model weights by the pin in `infra/model.lock` (#29).
 4. The gate refuses authority until its control-state anchor matches the restored database (ADR 0005); follow that recovery. The anchor does not cover proposals.
-5. What waited for approval when the backup was made may have run since. The backup marks its copy of `eido-control.db`, and the gate that first opens it lets go of every such proposal and ends all sessions, so sign in again and ask again for what you still want. A snapshot made before this had no mark: after restoring one, turn down everything under "Waiting for you" before you approve anything.
+5. What waited for approval when the backup was made may have run since. The backup marks each copy it makes, and the gate that first opens it lets go of every such proposal and ends all sessions, so sign in again and ask again for what you still want. A snapshot made before this had no mark: after restoring one, turn down everything under "Waiting for you" before you approve anything. For the same reason core starts its list of changes anew in a marked `eido-data.db`, so an assistant that asks what changed gets the last 30 days again.
 
 ## Drill log
 

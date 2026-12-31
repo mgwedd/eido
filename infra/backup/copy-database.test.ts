@@ -48,7 +48,7 @@ test("the live database keeps accepting writes after the copy, and the copy does
   live.close()
 })
 
-test("only a marked copy says that it came out of a backup, and the live database never does", () => {
+test("a copy says that it came out of a backup, and the live database never does", () => {
   const dir = tempDir()
   const live = openWal(join(dir, "live.db"))
   live.exec("CREATE TABLE t (x)")
@@ -60,15 +60,10 @@ test("only a marked copy says that it came out of a backup, and the live databas
       db.close()
     }
   }
-  copyDatabase(join(dir, "live.db"), join(dir, "marked.db"), { mark: true })
-  copyDatabase(join(dir, "live.db"), join(dir, "plain.db"))
-  // The gate looks for this number (packages/gate/src/internal/restored.ts).
+  copyDatabase(join(dir, "live.db"), join(dir, "copy.db"))
+  // The gate and core look for this number (control-db.ts, index/schema.ts).
   expect(COPY_MARK).toBe(0x6569646f)
-  expect(["marked.db", "plain.db", "live.db"].map(markOf)).toEqual([
-    COPY_MARK,
-    0,
-    0,
-  ])
+  expect(["copy.db", "live.db"].map(markOf)).toEqual([COPY_MARK, 0])
   live.close()
 })
 

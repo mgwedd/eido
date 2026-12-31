@@ -20,7 +20,7 @@ var SENSITIVE_SEGMENTS = [
   "executions",
   "connector-settings",
   "file-roots",
-  // The bucket list reaches the phone the same way (#1055).
+  // Which AI models outside eido may be asked, and whether each has a key (ADR 0012).
   "inference",
   // Messages conversation metadata reaches the phone the same way (#1147).
   "messages",
@@ -30,15 +30,21 @@ var SENSITIVE_SEGMENTS = [
   "permissions",
   // Who gets what, and the names, addresses and topics in it (ADR 0023).
   "access",
+  // Whose replies a remote assistant hears, and in which conversation (ADR 0026).
+  "listening",
   "control",
+  // Who is hidden behind each stand-in (ADR 0025).
+  "stand-ins",
   // The password manager settings and item titles (ADR 0021).
   "pass",
   // The Proton Drive folders and file names (ADR 0022).
   "proton-drive",
-  // The routines, with the owner's own words in them (ADR 0026).
+  // The routines, with the owner's own words in them (ADR 0028).
   "routines",
   // The text cleaner: private details, and the way back to them.
   "clean",
+  // Who the mail of a batch that clears an inbox is from.
+  "sort",
   // Which items hold a password someone wrote down (ADR 0023).
   "password-notice",
   "push",
@@ -125,7 +131,7 @@ var EXECUTION_BODIES = {
   unknown: "Not sure a change went through. Tap to say whether it did.",
 }
 
-// What a routine's alert says (ADR 0026): never which one. One that needs the owner keeps a tag of
+// What a routine's alert says (ADR 0028): never which one. One that needs the owner keeps a tag of
 // its own, so a later one that only has something to show does not take its place.
 var ROUTINE_ALERTS = {
   result: {

@@ -35,9 +35,9 @@ public enum ReaderServerLimits {
 }
 
 /// Listens on a Unix socket and answers one request per connection. The peer's uid is read
-/// before any byte: the gate may use every operation, the owner `status` and `doctor`, and any
-/// other uid is closed unread. When the gate runs as the owner (the login stack) the owner's uid
-/// is the gate's, so it may use every operation.
+/// before any byte: the gate may use every operation, the owner `status`, `doctor` and
+/// `ask_contacts`, and any other uid is closed unread. When the gate runs as the owner (the login
+/// stack) the owner's uid is the gate's, so it may use every operation.
 public final class ReaderServer: @unchecked Sendable {
   let path: String
   let gateUID: uid_t

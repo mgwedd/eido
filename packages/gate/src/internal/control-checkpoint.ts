@@ -1082,7 +1082,7 @@ export type ControlChangeKind =
    */
   | "auto-pin"
   /**
-   * The owner took access away, or saved their routines, without signing (ADR 0023, ADR 0026):
+   * The owner took access away, or saved their routines, without signing (ADR 0023, ADR 0028):
    * exactly one target's narrowing row, matching the captured one, and nothing else.
    */
   | "narrowing"

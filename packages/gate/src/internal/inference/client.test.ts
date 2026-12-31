@@ -4,9 +4,9 @@ import type { Server } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { GateRequestError } from "../client"
+import { GateRequestError, GateUnavailableError } from "../client"
 import { socketAddress } from "../test-fixtures"
-import type { GateInferenceRemoteRequest } from "@eido/schemas"
+import type { GateOutsideRequest } from "@eido/schemas"
 import { RemoteInferenceError, createInferenceClient } from "./client"
 
 // A stand-in for the gate's data-plane socket: it records the requests and answers as told.
@@ -56,45 +56,58 @@ async function gate(answer: { status: number; body: unknown }) {
   return { socketPath, seen }
 }
 
-const REQUEST: GateInferenceRemoteRequest = {
-  kind: "ask.plan",
-  system: "lorem-system",
-  messages: [{ role: "user", content: "lorem-prompt" }],
+const REQUEST: GateOutsideRequest = {
+  party: "openai",
+  question: "lorem-question",
+  today: "2030-01-09",
+  items: [
+    {
+      tag: "M1",
+      area: "email",
+      id: "message-1",
+      addresses: [],
+      matches: { topics: [], unjudged: [] },
+      sensitive: false,
+      names: [],
+      text: "lorem-text",
+      length: 10,
+    },
+  ],
 }
 
 const REPLY = {
+  status: "answered",
   text: "lorem-reply",
-  bucket: "planner",
-  vendor: "openai",
   model: "example-model",
+  standIns: [],
   inputTokens: 11,
   outputTokens: 7,
 }
 
 describe("the inference client", () => {
-  it("sends the remote request and returns the vendor reply", async () => {
+  it("sends the question and returns the answer", async () => {
     const { socketPath, seen } = await gate({ status: 200, body: REPLY })
-    const reply = await createInferenceClient({ socketPath }).remote(REQUEST)
+    const reply = await createInferenceClient({ socketPath }).outside(REQUEST)
     expect(reply).toEqual(REPLY)
     expect(seen).toHaveLength(1)
     expect(seen[0]?.method).toBe("POST")
-    expect(seen[0]?.path).toBe("/inference/remote")
+    expect(seen[0]?.path).toBe("/inference/outside")
     expect(JSON.parse(seen[0]?.body ?? "")).toEqual(REQUEST)
   }, 30_000)
 
-  it("reads the signed bucket list", async () => {
-    const routes = {
-      buckets: [
-        {
-          name: "planner",
-          kinds: ["ask.plan"],
-          provider: { vendor: "openai", model: "example-model" },
-        },
-      ],
+  it("reads which providers have a key and a model", async () => {
+    const body = {
+      providers: [{ vendor: "openai", key: true, model: "example-model" }],
+      ended: [],
     }
-    const { socketPath, seen } = await gate({ status: 200, body: routes })
-    expect(await createInferenceClient({ socketPath }).routes()).toEqual(routes)
-    expect(seen[0]).toMatchObject({ method: "GET", path: "/inference/routes" })
+    const { socketPath, seen } = await gate({ status: 200, body })
+    expect(await createInferenceClient({ socketPath }).capabilities()).toEqual(
+      body
+    )
+    expect(seen[0]).toMatchObject({
+      method: "GET",
+      path: "/inference/capabilities",
+    })
   }, 30_000)
 
   it.each([
@@ -109,7 +122,7 @@ describe("the inference client", () => {
         body: { code, reason, message: "lorem-message" },
       })
       const error = await createInferenceClient({ socketPath })
-        .remote(REQUEST)
+        .outside(REQUEST)
         .catch((caught: unknown) => caught)
       expect(error).toBeInstanceOf(RemoteInferenceError)
       expect(error).toBeInstanceOf(GateRequestError)
@@ -124,7 +137,7 @@ describe("the inference client", () => {
       body: { code: "invalid_request", message: "lorem-message" },
     })
     const error = await createInferenceClient({ socketPath })
-      .remote(REQUEST)
+      .outside(REQUEST)
       .catch((caught: unknown) => caught)
     expect(error).toBeInstanceOf(GateRequestError)
     expect(error).not.toBeInstanceOf(RemoteInferenceError)
@@ -137,16 +150,41 @@ describe("the inference client", () => {
       body: { ...REPLY, inputTokens: "eleven" },
     })
     await expect(
-      createInferenceClient({ socketPath }).remote(REQUEST)
+      createInferenceClient({ socketPath }).outside(REQUEST)
     ).rejects.toBeInstanceOf(GateRequestError)
   }, 30_000)
 
-  it("waits 150 s by default, longer than the gate's Headroom attempt and direct resend", async () => {
+  it("drops the request when its caller stops, before or during the call", async () => {
+    const closed: string[] = []
+    const dir = mkdtempSync(join(tmpdir(), "eido-ic-"))
+    dirs.push(dir)
+    const socketPath = socketAddress(dir, "g.sock")
+    const stop = new AbortController()
+    const server = createServer((_req, res) => {
+      res.on("close", () => closed.push("closed"))
+      stop.abort()
+    })
+    servers.push(server)
+    await new Promise<void>((resolve) =>
+      server.listen(socketPath, () => resolve())
+    )
+    const client = createInferenceClient({ socketPath })
+    await expect(
+      client.outside(REQUEST, { signal: stop.signal })
+    ).rejects.toBeInstanceOf(GateUnavailableError)
+    await vi.waitFor(() => expect(closed).toEqual(["closed"]))
+    await expect(
+      client.outside(REQUEST, { signal: stop.signal })
+    ).rejects.toBeInstanceOf(GateUnavailableError)
+    expect(closed).toEqual(["closed"])
+  }, 30_000)
+
+  it("waits 150 s by default, longer than the 90 s the gate gives a call", async () => {
     const spy = vi.spyOn(AbortSignal, "timeout")
     await createInferenceClient({
       socketPath: socketAddress("/nonexistent-eido-dir", "gate.sock"),
     })
-      .remote(REQUEST)
+      .outside(REQUEST)
       .catch(() => undefined)
     expect(spy.mock.calls[0]?.[0]).toBe(150_000)
   })
@@ -157,7 +195,7 @@ describe("the inference client", () => {
       socketPath: socketAddress("/nonexistent-eido-dir", "gate.sock"),
       timeoutMs: 1234,
     })
-      .routes()
+      .capabilities()
       .catch(() => undefined)
     expect(spy.mock.calls[0]?.[0]).toBe(1234)
   })

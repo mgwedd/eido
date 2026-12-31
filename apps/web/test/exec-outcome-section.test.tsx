@@ -198,6 +198,27 @@ test(
 )
 
 test(
+  "a retry that goes on after the reply is said to run, not to have gone through",
+  async () => {
+    serve({
+      list: [listing(refusedRow), listing()],
+      retry: () => Response.json({ id: REFUSED_ID, execution: "running" }),
+    })
+    await render()
+    await waitUntil(() => retryButtons().length === 1, "no Retry")
+    await act(async () => {
+      retryButtons()[0]?.click()
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    expect(items()).toHaveLength(0)
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(
+      "Email · Send is running now."
+    )
+  },
+  WAITING_TEST_TIMEOUT_MS
+)
+
+test(
   "a retry the gate refuses again keeps the row and Retry, and says so",
   async () => {
     serve({

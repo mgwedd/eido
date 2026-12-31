@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { writeQueueFor } from "../db/write-queue"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
-import { TOPIC_LINE, hideKey, summaryMaker } from "./summary"
+import { TOPIC_LINE, keptAs, summaryMaker } from "./summary"
 import type { HiddenFrom, SummaryReader } from "./summary"
 import { topicKey } from "./topics"
 import type { AccessTopic, Sure } from "./topics"
@@ -69,7 +69,7 @@ export function readSummary(
     .get(
       unitKey(unit),
       unit.version,
-      hideKey(hidden.hide),
+      keptAs(hidden),
       summaryMaker(modelId, hidden),
       length,
       length
@@ -161,11 +161,33 @@ export function writeSummary(
   return keep(db, unit, (item) => {
     db.prepare(
       "INSERT OR REPLACE INTO access_summaries (item, cap, hide, maker, text) VALUES (?, ?, ?, ?, ?)"
-    ).run(item, cap, hideKey(hidden.hide), summaryMaker(modelId, hidden), text)
+    ).run(item, cap, keptAs(hidden), summaryMaker(modelId, hidden), text)
   })
 }
 
-/** The items a summary is kept of: the version it was made from, and a document behind each. */
+/** Starts the id of the new part of a reply that a remote assistant hears (ADR 0026). */
+export const REPLY_ID = "reply:"
+const REPLY_KEY = unitKey({ area: "email", id: REPLY_ID })
+/** What was made of a reply is kept this long, since the rules do not say when nobody hears it. */
+const REPLIES_KEPT_MS = 86_400_000
+
+/** Drops what was made of replies more than a day ago. */
+export function dropReplies(db: DatabaseSync, now: number): Promise<void> {
+  return writeQueueFor(db).run(() => {
+    db.prepare(
+      "DELETE FROM access_items WHERE substr(item, 1, ?) = ? AND made_at < ?"
+    ).run(
+      REPLY_KEY.length,
+      REPLY_KEY,
+      new Date(now - REPLIES_KEPT_MS).toISOString()
+    )
+  })
+}
+
+/**
+ * The items a summary is kept of: the version it was made from, and a document behind each. A reply
+ * is not among them: an email the owner approved opens it, not the rules these are held against.
+ */
 export const summarized = (
   db: DatabaseSync
 ): { item: string; version: string; sha256: string }[] =>
@@ -173,9 +195,10 @@ export const summarized = (
     .prepare(
       `SELECT i.item, i.version, min(s.sha256) AS sha256
        FROM access_items i JOIN access_sources s ON s.item = i.item
-       WHERE i.item IN (SELECT item FROM access_summaries) GROUP BY i.item`
+       WHERE i.item IN (SELECT item FROM access_summaries) AND substr(i.item, 1, ?) <> ?
+       GROUP BY i.item`
     )
-    .all()
+    .all(REPLY_KEY.length, REPLY_KEY)
     .map((row) => ({
       item: String(row["item"]),
       version: String(row["version"]),
@@ -192,14 +215,15 @@ export async function dropSummaries(
     .prepare("SELECT cap, hide FROM access_summaries WHERE item = ?")
     .all(item)
     .map((row) => ({ cap: Number(row["cap"]), hide: String(row["hide"]) }))
-    .filter(
-      ({ cap, hide }) =>
-        !readers.some(
-          (reader) =>
-            (!reader.line || cap === TOPIC_LINE) &&
-            reader.hide.every((kind) => hide.split(" ").includes(kind))
-        )
-    )
+    .filter(({ cap, hide }) => {
+      const kept = hide.split(" ")
+      return !readers.some(
+        (reader) =>
+          (!reader.line || cap === TOPIC_LINE) &&
+          (reader.bare === true) === kept.includes("bare") &&
+          reader.hide.every((kind) => kept.includes(kind))
+      )
+    })
   if (closed.length === 0) return
   await writeQueueFor(db).run(() => {
     const drop = db.prepare(

@@ -187,6 +187,7 @@ export type Deps = {
   /** Asks the Messages reader's socket for its `doctor` answer (#1147). */
   readerDoctor: DoctorDeps["readerDoctor"]
   freeBytes: DoctorDeps["freeBytes"]
+  totalMemory: DoctorDeps["totalMemory"]
   remoteMain: DoctorDeps["remoteMain"]
   interactive: SetupDeps["interactive"]
   ask: SetupDeps["ask"]
@@ -414,6 +415,7 @@ export function doctorDeps(deps: Deps): DoctorDeps {
     now: deps.clock.now,
     readerDoctor: deps.readerDoctor,
     freeBytes: deps.freeBytes,
+    totalMemory: deps.totalMemory,
     remoteMain: deps.remoteMain,
   }
 }

@@ -34,7 +34,7 @@ import {
 import type { Run, StepResult } from "./store"
 import type { RoutineGate } from "./types"
 
-// One run of a routine, from its first step that has no outcome (ADR 0026). Every step is written
+// One run of a routine, from its first step that has no outcome (ADR 0028). Every step is written
 // down when it begins and when it ends, and the gate knows a change by the routine, the slot and the
 // step, so a run that was cut off goes on and nothing of it happens twice.
 

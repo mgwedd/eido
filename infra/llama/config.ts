@@ -131,3 +131,15 @@ export function launchEnv(config: LlamaConfig): Record<string, string> {
     EIDO_STACK_DIR: config.stackDir,
   }
 }
+
+/**
+ * The same for the small model's agent, without the port: like the profile, the launcher reads it
+ * from the settings file at every start, where the stack reads the port it hands to core.
+ */
+export function smallLaunchEnv(config: LlamaConfig): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(launchEnv(config)).filter(
+      ([key]) => key !== "EIDO_LLAMA_PORT"
+    )
+  )
+}

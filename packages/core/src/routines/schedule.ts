@@ -251,7 +251,7 @@ async function noteEnd(
 }
 
 /**
- * Runs the owner's routines (ADR 0026), the morning brief among them. A tick runs at the start and
+ * Runs the owner's routines (ADR 0028), the morning brief among them. A tick runs at the start and
  * every minute. It first writes down each run that has come due, so that a run is made once
  * whatever happens after, and then goes on with every run that is not finished. Those that wait for
  * the model go one at a time and keep nothing else waiting: a run is with one lane or the other by

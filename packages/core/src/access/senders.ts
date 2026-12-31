@@ -113,7 +113,7 @@ export function vouchedReader(
 }
 
 /**
- * Whose mail each stored mail is, for what a mail may start by itself (ADR 0026). A mail of the
+ * Whose mail each stored mail is, for what a mail may start by itself (ADR 0028). A mail of the
  * owner's has no author here: they start their routines themselves.
  */
 export function authorReader(

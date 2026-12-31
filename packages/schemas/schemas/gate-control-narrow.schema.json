@@ -33,25 +33,6 @@
       "type": "object",
       "properties": {
         "target": {
-          "const": "inference-routes"
-        },
-        "value": {
-          "$ref": "gate-inference-routes.schema.json"
-        },
-        "replaces": {
-          "type": "string",
-          "minLength": 64,
-          "maxLength": 64,
-          "pattern": "^[0-9a-f]{64}$"
-        }
-      },
-      "required": ["target", "value", "replaces"],
-      "additionalProperties": false
-    },
-    {
-      "type": "object",
-      "properties": {
-        "target": {
           "const": "settings-tools"
         },
         "value": {

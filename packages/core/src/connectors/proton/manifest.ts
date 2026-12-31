@@ -36,12 +36,15 @@ const OPERATIONS: readonly Op[] = [
   write("reply", "email.reply", "irreversible", "approval"),
   write("forward", "email.forward", "irreversible", "approval"),
   write("trash", "email.trash", "reversible", "approval"),
+  // Clears groups of mail with one approval: archive, folder, label, mark read. The gate's undo
+  // puts each message back.
+  write("sort", "email.sort", "reversible", "approval"),
 ]
 
 export function protonManifest(config: ProtonConfig): ConnectorManifest {
   return {
     name: CONNECTOR_NAME,
-    version: 2,
+    version: 3,
     description:
       "Proton Mail through Proton Bridge: mail is read and written by the gate; core indexes it and proposes intents as the assistant identity.",
     auth: { type: "password", scopes: [BRIDGE_SCOPE] },

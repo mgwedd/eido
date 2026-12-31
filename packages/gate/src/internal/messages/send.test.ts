@@ -1,5 +1,9 @@
 import { describe, expect, test } from "vitest"
-import type { Intent, MessagesMessage } from "@eido/schemas"
+import type {
+  GateMessagesAllowlist,
+  Intent,
+  MessagesMessage,
+} from "@eido/schemas"
 import { WriteRefusedError } from "../executor"
 import type { WriteRequest } from "../executor"
 import {
@@ -12,17 +16,24 @@ import {
   failingBridge,
 } from "../session-bridge/fake-session-bridge.test-support"
 import { sample } from "../test-fixtures"
-import { MESSAGES_SEND_DESTINATION } from "./destinations"
+import { MESSAGES_CONNECTOR, MESSAGES_SEND_DESTINATION } from "./destinations"
 import {
   CHAT_A,
   CHAT_C,
   CONVERSATIONS,
   fakeMessagesReader,
+  writtenTo,
 } from "./fake-messages-reader.test-support"
-import { MESSAGES_CONNECTOR } from "./routes"
-import { MESSAGES_WRITER, createMessagesTransport, readBackText } from "./send"
+import {
+  MESSAGES_WRITER,
+  SENT_AT_SKEW_MS,
+  createMessagesTransport,
+  readBackText,
+} from "./send"
 
 const TEXT = "On my way, back at six."
+/** When every send here starts. */
+const START = Date.parse("2026-11-30T09:05:00.000Z")
 const OK = { ok: true, result: { stdoutBase64: "" } }
 
 function intent(args: Record<string, unknown> = {}): Intent {
@@ -58,7 +69,7 @@ function own(
     chat: CHAT_A,
     service: "iMessage",
     fromMe: true,
-    sentAt: "2026-11-30T09:05:00.000Z",
+    sentAt: new Date(START).toISOString(),
     content: { kind: "text", text },
     attachments: [],
     ...(delivery === undefined ? {} : { delivery }),
@@ -67,7 +78,7 @@ function own(
 
 /** A clock that moves only when the transport sleeps, so a read-back window is deterministic. */
 function clock() {
-  let at = 0
+  let at = START
   return {
     now: () => at,
     sleep: (ms: number) => {
@@ -80,6 +91,14 @@ function clock() {
 describe("readBackText", () => {
   test("trims and drops the characters the reader drops", () => {
     expect(readBackText("  hi ￼there�\n")).toBe("hi there")
+  })
+
+  test("reads line ends and composed characters the same either way", () => {
+    expect(readBackText("caf\u00e9\r\nat six\rok")).toBe(
+      readBackText("cafe\u0301\nat six\nok")
+    )
+    // Emoji with joiners and skin tones are kept as they are.
+    expect(readBackText("👩🏽‍🚀 ❤️")).toBe("👩🏽‍🚀 ❤️")
   })
 })
 
@@ -112,7 +131,8 @@ describe("the messages transport", () => {
     const transport = createMessagesTransport({
       bridge,
       reader,
-      allowlist: () => [CHAT_A],
+      allowlist: () => ({ conversations: [CHAT_A] }),
+      ...clock(),
     })
     await expect(transport(request())).resolves.toEqual({
       upstreamRef: "own-8",
@@ -136,7 +156,8 @@ describe("the messages transport", () => {
       reader: fakeMessagesReader({
         tail: () => (++tails === 1 ? [] : [own(1, TEXT, "sent")]),
       }),
-      allowlist: () => [CHAT_A],
+      allowlist: () => ({ conversations: [CHAT_A] }),
+      ...clock(),
     })
     const outcome = await transport(request())
     expect(JSON.stringify(outcome)).not.toContain(TEXT)
@@ -149,7 +170,7 @@ describe("the messages transport", () => {
       bridge,
       // The same text is already in the chat at rowid 5: the baseline excludes it.
       reader: fakeMessagesReader({ tail: () => [own(5, TEXT, "sent")] }),
-      allowlist: () => [CHAT_A],
+      allowlist: () => ({ conversations: [CHAT_A] }),
       confirmTimeoutMs: 2000,
       confirmPollMs: 500,
       ...time,
@@ -166,7 +187,8 @@ describe("the messages transport", () => {
       reader: fakeMessagesReader({
         tail: () => (++tails === 1 ? [] : [own(2, TEXT, "failed")]),
       }),
-      allowlist: () => [CHAT_A],
+      allowlist: () => ({ conversations: [CHAT_A] }),
+      ...clock(),
     })
     await expect(transport(request())).rejects.toMatchObject({
       name: "WriteRefusedError",
@@ -186,7 +208,7 @@ describe("the messages transport", () => {
           return [own(3, TEXT, tails < 4 ? undefined : "sent")]
         },
       }),
-      allowlist: () => [CHAT_A],
+      allowlist: () => ({ conversations: [CHAT_A] }),
       ...time,
     })
     await expect(transport(request())).resolves.toMatchObject({
@@ -200,7 +222,7 @@ describe("the messages transport", () => {
     const transport = createMessagesTransport({
       bridge: answeringBridge(OK),
       reader: fakeMessagesReader({ tail: () => [] }),
-      allowlist: () => [CHAT_A],
+      allowlist: () => ({ conversations: [CHAT_A] }),
       confirmTimeoutMs: 1000,
       confirmPollMs: 250,
       ...time,
@@ -208,7 +230,7 @@ describe("the messages transport", () => {
     await expect(transport(request())).rejects.toBeInstanceOf(
       SessionBridgeOutcomeUnknownError
     )
-    expect(time.now()).toBeGreaterThanOrEqual(1000)
+    expect(time.now()).toBeGreaterThanOrEqual(START + 1000)
   })
 
   test("a reader that fails during the read-back is an unknown outcome, not a failure to send", async () => {
@@ -222,7 +244,7 @@ describe("the messages transport", () => {
           throw new Error("reader gone")
         },
       }),
-      allowlist: () => [CHAT_A],
+      allowlist: () => ({ conversations: [CHAT_A] }),
       confirmTimeoutMs: 1000,
       confirmPollMs: 250,
       ...time,
@@ -237,7 +259,7 @@ describe("the messages transport", () => {
     const transport = createMessagesTransport({
       bridge,
       reader: fakeMessagesReader(),
-      allowlist: () => [],
+      allowlist: () => ({ conversations: [] }),
     })
     await expect(transport(request())).rejects.toMatchObject({
       code: "conversation_not_allowed",
@@ -272,7 +294,7 @@ describe("the messages transport", () => {
               : entry
           ),
       }),
-      allowlist: () => [CHAT_A],
+      allowlist: () => ({ conversations: [CHAT_A] }),
     })
     await expect(transport(request())).rejects.toMatchObject({
       code: "participants_changed",
@@ -285,7 +307,7 @@ describe("the messages transport", () => {
     const transport = createMessagesTransport({
       bridge,
       reader: fakeMessagesReader(),
-      allowlist: () => [CHAT_C],
+      allowlist: () => ({ conversations: [CHAT_C] }),
     })
     await expect(
       transport(request(intent({ conversation: CHAT_C })))
@@ -302,7 +324,7 @@ describe("the messages transport", () => {
           throw new Error("reader down")
         },
       }),
-      allowlist: () => [CHAT_A],
+      allowlist: () => ({ conversations: [CHAT_A] }),
     })
     await expect(transport(request())).rejects.toBeInstanceOf(
       SessionUnavailableError
@@ -319,7 +341,7 @@ describe("the messages transport", () => {
           throw new Error("reader down")
         },
       }),
-      allowlist: () => [CHAT_A],
+      allowlist: () => ({ conversations: [CHAT_A] }),
     })
     await expect(transport(request())).rejects.toBeInstanceOf(
       SessionUnavailableError
@@ -331,7 +353,7 @@ describe("the messages transport", () => {
     const noBridge = createMessagesTransport({
       bridge: undefined,
       reader: fakeMessagesReader(),
-      allowlist: () => [CHAT_A],
+      allowlist: () => ({ conversations: [CHAT_A] }),
     })
     await expect(noBridge(request())).rejects.toBeInstanceOf(
       SessionUnavailableError
@@ -339,7 +361,7 @@ describe("the messages transport", () => {
     const noReader = createMessagesTransport({
       bridge: answeringBridge(OK),
       reader: undefined,
-      allowlist: () => [CHAT_A],
+      allowlist: () => ({ conversations: [CHAT_A] }),
     })
     await expect(noReader(request())).rejects.toBeInstanceOf(
       SessionUnavailableError
@@ -355,7 +377,7 @@ describe("the messages transport", () => {
     const transport = createMessagesTransport({
       bridge: failingBridge(new SessionBridgeRefusal(code)),
       reader: fakeMessagesReader(),
-      allowlist: () => [CHAT_A],
+      allowlist: () => ({ conversations: [CHAT_A] }),
     })
     await expect(transport(request())).rejects.toEqual(
       new WriteRefusedError(code)
@@ -366,7 +388,7 @@ describe("the messages transport", () => {
     const transport = createMessagesTransport({
       bridge: failingBridge(new SessionBridgeRefusal("timeout")),
       reader: fakeMessagesReader(),
-      allowlist: () => [CHAT_A],
+      allowlist: () => ({ conversations: [CHAT_A] }),
     })
     await expect(transport(request())).rejects.toBeInstanceOf(
       SessionBridgeOutcomeUnknownError
@@ -378,7 +400,7 @@ describe("the messages transport", () => {
     const transport = createMessagesTransport({
       bridge: failingBridge(failure),
       reader: fakeMessagesReader(),
-      allowlist: () => [CHAT_A],
+      allowlist: () => ({ conversations: [CHAT_A] }),
     })
     await expect(transport(request())).rejects.toBe(failure)
   })
@@ -387,7 +409,7 @@ describe("the messages transport", () => {
     const transport = createMessagesTransport({
       bridge: answeringBridge(OK),
       reader: fakeMessagesReader(),
-      allowlist: () => [CHAT_A],
+      allowlist: () => ({ conversations: [CHAT_A] }),
     })
     await expect(
       transport({ ...request(), connector: "things" })
@@ -395,5 +417,258 @@ describe("the messages transport", () => {
     await expect(transport(request(sample("things.add_todo")))).rejects.toThrow(
       "invalid messages.send intent"
     )
+  })
+
+  /**
+   * A chat.db that shows `after(sent, look)` once the script ran, and nothing before. `look` counts
+   * the read-backs from 1.
+   */
+  function sending(
+    after: (sent: number, look: number) => MessagesMessage[],
+    answers: { allowlist?: () => GateMessagesAllowlist } = {}
+  ) {
+    let sent = 0
+    let looks = 0
+    const time = clock()
+    const texts: string[] = []
+    const reader = fakeMessagesReader({
+      tail: () => (sent === 0 ? [] : after(sent, ++looks)),
+      conversations: () => writtenTo(CHAT_A),
+    })
+    const transport = createMessagesTransport({
+      bridge: undefined,
+      direct: ({ text }) => {
+        sent += 1
+        texts.push(text)
+        return Promise.resolve()
+      },
+      reader,
+      allowlist: () => ({ conversations: [CHAT_A] }),
+      confirmTimeoutMs: 1000,
+      confirmPollMs: 250,
+      ...time,
+      ...answers,
+    })
+    return { transport, reader, texts }
+  }
+
+  const redacted = (
+    rowid: number,
+    delivery: "sent" | "failed" | undefined
+  ): MessagesMessage => ({
+    ...own(rowid, "x", delivery),
+    content: { kind: "redacted", reason: "verification-code" },
+  })
+  const CODE = "The gate code is 4821"
+
+  describe("a text that holds a code, which never reads back", () => {
+    test("is confirmed by the one own message after it", async () => {
+      const { transport } = sending(() => [redacted(9, "sent")])
+      await expect(
+        transport(request(intent({ text: CODE })))
+      ).resolves.toMatchObject({ upstreamRef: "own-9" })
+      const failed = sending(() => [redacted(9, "failed")])
+      await expect(
+        failed.transport(request(intent({ text: CODE })))
+      ).rejects.toMatchObject({ code: "undelivered" })
+    })
+
+    test.each<[string, string, MessagesMessage[]]>([
+      [
+        "another own message is there too",
+        CODE,
+        [redacted(9, "sent"), own(10, "Something else", "sent")],
+      ],
+      ["the one own message is another text", CODE, [own(9, "Hello", "sent")]],
+      [
+        "the withheld message is the other person's",
+        CODE,
+        [{ ...redacted(9, undefined), fromMe: false }],
+      ],
+      [
+        "the approved text holds nothing the reader withholds",
+        "On my way",
+        [redacted(9, "sent")],
+      ],
+    ])("stays unknown when %s", async (_name, text, shown) => {
+      const { transport } = sending(() => shown)
+      await expect(transport(request(intent({ text })))).rejects.toBeInstanceOf(
+        SessionBridgeOutcomeUnknownError
+      )
+    })
+  })
+
+  describe("a different message is never taken for the send", () => {
+    test.each(["sent", "failed"] as const)(
+      "another withheld message, %s, shows before the real one",
+      async (delivery) => {
+        const { transport } = sending((_sent, look) =>
+          look === 1
+            ? [redacted(9, delivery)]
+            : [redacted(10, "sent"), redacted(9, delivery)]
+        )
+        await expect(
+          transport(request(intent({ text: CODE })))
+        ).rejects.toBeInstanceOf(SessionBridgeOutcomeUnknownError)
+      }
+    )
+
+    test("another withheld message is on its way before it is sent, and then the real one shows", async () => {
+      const { transport } = sending((_sent, look) =>
+        look < 3
+          ? [redacted(9, look === 1 ? undefined : "sent")]
+          : [redacted(10, "failed"), redacted(9, "sent")]
+      )
+      await expect(
+        transport(request(intent({ text: CODE })))
+      ).rejects.toBeInstanceOf(SessionBridgeOutcomeUnknownError)
+    })
+
+    test("a withheld message seen only at the last look proves nothing", async () => {
+      const { transport } = sending((_sent, look) =>
+        look < 5 ? [] : [redacted(9, "sent")]
+      )
+      await expect(
+        transport(request(intent({ text: CODE })))
+      ).rejects.toBeInstanceOf(SessionBridgeOutcomeUnknownError)
+    })
+
+    const before = (message: MessagesMessage, ms: number): MessagesMessage => ({
+      ...message,
+      sentAt: new Date(START - ms).toISOString(),
+    })
+
+    test.each<[string, string, MessagesMessage]>([
+      ["the same text", TEXT, own(9, TEXT, "sent")],
+      ["the same text that failed", TEXT, own(9, TEXT, "failed")],
+      ["a withheld one", CODE, redacted(9, "sent")],
+    ])("an old copy that syncs in now: %s", async (_name, text, copy) => {
+      const { transport } = sending(() => [before(copy, SENT_AT_SKEW_MS + 1)])
+      await expect(transport(request(intent({ text })))).rejects.toBeInstanceOf(
+        SessionBridgeOutcomeUnknownError
+      )
+    })
+
+    test("an old copy does not hide the real message, however it ended", async () => {
+      const { transport } = sending(() => [
+        own(10, TEXT, "sent"),
+        before(own(9, TEXT, "failed"), 60_000),
+      ])
+      await expect(transport(request())).resolves.toMatchObject({
+        upstreamRef: "own-10",
+      })
+    })
+
+    test("a clock a little behind the gate's still finds the message", async () => {
+      const { transport } = sending(() => [
+        before(own(9, TEXT, "sent"), SENT_AT_SKEW_MS),
+      ])
+      await expect(transport(request())).resolves.toMatchObject({
+        upstreamRef: "own-9",
+      })
+    })
+  })
+
+  describe("two copies of one text", () => {
+    test("two sends at once in one conversation run in turn and find each their own", async () => {
+      const { transport, texts } = sending((sent) =>
+        Array.from({ length: sent }, (_, i) =>
+          own(20 + i, TEXT, i === 0 ? "sent" : "failed")
+        )
+      )
+      const [first, second] = await Promise.allSettled([
+        transport(request()),
+        transport({ ...request(), idempotencyKey: "idem-send-2" }),
+      ])
+      expect(texts).toEqual([TEXT, TEXT])
+      expect(first).toMatchObject({
+        status: "fulfilled",
+        value: { upstreamRef: "own-20" },
+      })
+      // The second was not delivered, and is not reported by the first one's row.
+      expect(second).toMatchObject({
+        status: "rejected",
+        reason: { code: "undelivered" },
+      })
+    })
+
+    test("a send that is refused does not hold up the next one", async () => {
+      let open = false
+      const { transport } = sending(() => [own(20, TEXT, "sent")], {
+        allowlist: () => ({ conversations: open ? [CHAT_A] : [] }),
+      })
+      const refused = transport(request())
+      await expect(refused).rejects.toMatchObject({
+        code: "conversation_not_allowed",
+      })
+      open = true
+      await expect(transport(request())).resolves.toMatchObject({
+        upstreamRef: "own-20",
+      })
+    })
+
+    test("with a second copy that ended otherwise, the outcome is unknown", async () => {
+      const both = (first: "sent" | "failed", second: "sent" | "failed") =>
+        sending(() => [own(21, TEXT, second), own(20, TEXT, first)]).transport(
+          request()
+        )
+      await expect(both("sent", "failed")).rejects.toBeInstanceOf(
+        SessionBridgeOutcomeUnknownError
+      )
+      await expect(both("sent", "sent")).resolves.toMatchObject({
+        upstreamRef: "own-20",
+      })
+    })
+  })
+
+  test("reports the service Messages used, which can differ from the approved one", async () => {
+    const { transport } = sending(() => [
+      { ...own(9, TEXT, "sent"), service: "SMS" },
+    ])
+    await expect(transport(request())).resolves.toMatchObject({
+      result: { delivered: true, service: "SMS" },
+    })
+  })
+
+  test("sends a long text with emoji whole and finds it again", async () => {
+    const long = `${"👩🏽‍🚀 é\r\n".repeat(1500)}end`
+    const { transport, texts } = sending(() => [
+      own(9, long.replaceAll("\r\n", "\n"), "sent"),
+    ])
+    await expect(
+      transport(request(intent({ text: long })))
+    ).resolves.toMatchObject({ upstreamRef: "own-9" })
+    expect(texts).toEqual([long])
+  })
+
+  test("the written-to rule opens a send, and is checked on a fresh list each time", async () => {
+    const rule = { conversations: [], everyoneWrittenTo: true as const }
+    const { transport, reader } = sending((sent) => [own(sent, TEXT, "sent")], {
+      allowlist: () => rule,
+    })
+    await transport(request())
+    await transport(request())
+    expect(
+      reader.calls.filter((call) => call.op === "conversations")
+    ).toHaveLength(2)
+    const closed = sending(() => [], {
+      allowlist: () => ({ ...rule, except: [CHAT_A] }),
+    })
+    await expect(closed.transport(request())).rejects.toMatchObject({
+      code: "conversation_not_allowed",
+    })
+    // The choice alone closes it, so the reader is not asked about it.
+    expect(closed.reader.calls).toEqual([])
+  })
+
+  test("a conversation closed while the reader answers is not sent to", async () => {
+    let looks = 0
+    const { transport, texts } = sending(() => [], {
+      allowlist: () => ({ conversations: ++looks < 3 ? [CHAT_A] : [] }),
+    })
+    await expect(transport(request())).rejects.toMatchObject({
+      code: "conversation_not_allowed",
+    })
+    expect(texts).toEqual([])
   })
 })

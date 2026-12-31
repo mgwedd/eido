@@ -20,7 +20,7 @@ import {
 } from "./table"
 import { unsendable, wordsProblem } from "./words"
 
-// The owner's change to their routines (ADR 0026). Only their session makes one, and it takes a tap:
+// The owner's change to their routines (ADR 0028). Only their session makes one, and it takes a tap:
 // a routine has no access of its own, the rules the owner signed decide each step when it runs, and
 // each email waits for the passkey whatever they say (run.ts).
 

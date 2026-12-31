@@ -1,7 +1,6 @@
 import type {
   CoreApiAskResponse,
   GateFileRootsRequest,
-  GateInferenceRoutes,
   GateSettingsTools,
   GateSettingsToolsPrepared,
 } from "@eido/schemas"
@@ -158,28 +157,6 @@ export const settingsAnswered: CoreApiAskResponse = {
   ],
 }
 
-/** The bucket list in force when `routesAnswered` came: `cloud` plans searches and no more. */
-export const routesInForce = {
-  buckets: [
-    {
-      name: "cloud",
-      kinds: ["ask.plan"],
-      provider: { vendor: "anthropic", model: "test-model" },
-    },
-  ],
-} satisfies GateInferenceRoutes
-
-/** The bucket list an inference route proposal asks to sign: digest summaries moved to `cloud`. */
-export const movedRoutes = {
-  buckets: [
-    {
-      name: "cloud",
-      kinds: ["ask.plan", "digest.summarize"],
-      provider: { vendor: "anthropic", model: "test-model" },
-    },
-  ],
-} satisfies GateInferenceRoutes
-
 /** The folder list a folder proposal hands to review: one folder added. */
 export const proposedFolders = {
   roots: [
@@ -217,23 +194,11 @@ export const turnOnAnswered: CoreApiAskResponse = {
   ],
 }
 
-/** A settings-mode answer with an inference route card and a folder card (#1192). */
-export const routesAnswered: CoreApiAskResponse = {
+/** A settings-mode answer with a folder card (#1192). */
+export const folderAnswered: CoreApiAskResponse = {
   ...settingsAnswered,
-  answer: "Sign the cards to apply them.",
+  answer: "Check the folders, then sign.",
   proposals: [
-    {
-      what: "inference route for digest.summarize",
-      from: "local model",
-      to: "bucket cloud",
-      ceremony: {
-        purpose: "policy.set",
-        target: "inference-routes",
-        route: "/inference/routes/prepare",
-        payload: movedRoutes,
-        replaces: settingHash(routesInForce),
-      },
-    },
     {
       what: "allowed folder projects",
       from: "not allowed",

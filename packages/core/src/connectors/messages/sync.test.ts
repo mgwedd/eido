@@ -18,6 +18,7 @@ import {
   sweepDeletedMessages,
   syncMessages,
 } from "./sync"
+import { CHOICE } from "./messages.test-support"
 import type { MessagesClient } from "./sync"
 
 // Synthetic only: invented handles at example.invalid and the fictional 555-01xx range.
@@ -50,6 +51,7 @@ function page(
   extra: Partial<GateMessagesSyncPage> = {}
 ): GateMessagesSyncPage {
   return {
+    choice: CHOICE,
     conversations: [CHAT_A, CHAT_B],
     messages,
     nextCursor: { rowid: messages.length, changedAt: "0" },
@@ -66,7 +68,7 @@ function fakeClient(
   const syncs: GateMessagesSyncRequest[] = []
   const presents: GateMessagesPresentRequest[] = []
   let next = 0
-  const client: MessagesClient = {
+  const client: Pick<MessagesClient, "sync" | "present"> = {
     sync(request) {
       syncs.push(request)
       const served = pages[Math.min(next, pages.length - 1)]
@@ -339,14 +341,13 @@ describe("syncMessages", () => {
       more: true,
     })
     let calls = 0
-    const client: MessagesClient = {
+    const client: Pick<MessagesClient, "sync"> = {
       sync: () => {
         calls++
         return calls === 1
           ? Promise.resolve(first)
           : Promise.reject(new Error("gate down"))
       },
-      present: () => Promise.resolve({ present: [] }),
     }
     await expect(syncMessages({ db, client, entities })).rejects.toThrow(
       "gate down"
@@ -375,13 +376,15 @@ describe("sweepDeletedMessages", () => {
         message("g-2", "Deleted about acorns"),
       ]),
     ])
-    const fake = fakeClient([], (guids) => guids.filter((g) => g !== "g-2"))
+    const fake = fakeClient([page([])], (guids) =>
+      guids.filter((g) => g !== "g-2")
+    )
     const result = await sweepDeletedMessages({ db, client: fake.client })
     expect(result).toEqual({ checked: 2, removed: 1 })
     expect(fake.presents).toEqual([{ guids: ["g-1", "g-2"] }])
     expect(found("acorns")).toEqual(["g-1"])
     // A purged message is not asked about again.
-    const next = fakeClient([])
+    const next = fakeClient([page([])])
     await sweepDeletedMessages({ db, client: next.client })
     expect(next.presents).toEqual([{ guids: ["g-1"] }])
   })
@@ -405,7 +408,7 @@ describe("sweepDeletedMessages", () => {
       insertHead.run(guid, sha, now)
     })
     db.exec("COMMIT")
-    const fake = fakeClient([], (asked) => [...asked])
+    const fake = fakeClient([page([])], (asked) => [...asked])
     const result = await sweepDeletedMessages({ db, client: fake.client })
     expect(result).toEqual({ checked: MESSAGES_PRESENT_BATCH + 2, removed: 0 })
     expect(fake.presents.map((p) => p.guids.length)).toEqual([
@@ -420,7 +423,7 @@ describe("sweepDeletedMessages", () => {
     db.exec(
       "CREATE TEMP TRIGGER fail_purge BEFORE DELETE ON message_facts BEGIN SELECT RAISE(ABORT, 'boom'); END"
     )
-    const fake = fakeClient([], () => [])
+    const fake = fakeClient([page([])], () => [])
     await expect(
       sweepDeletedMessages({ db, client: fake.client })
     ).rejects.toThrow("boom")

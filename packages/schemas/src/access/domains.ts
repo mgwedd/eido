@@ -1,5 +1,5 @@
 // Which mail domains belong to a person rather than a business (ADR 0019, ADR 0023), and which belong
-// to nobody in particular (ADR 0026). The gate asks before an email goes unasked, and core asks
+// to nobody in particular (ADR 0028). The gate asks before an email goes unasked, and core asks
 // before it calls a sender a business: one list, so the two never disagree.
 
 /**
@@ -76,6 +76,11 @@ function countryBrand(domain: string): boolean {
   )
 }
 
+/** Whether anyone can open a mailbox at a domain, as far as eido knows. */
+export const isMailProvider = (domain: string): boolean =>
+  withParents(domain).some((candidate) => PERSONAL_DOMAINS.has(candidate)) ||
+  countryBrand(domain)
+
 /** A domain in lower case with at least two labels, in plain ASCII. */
 const PLAIN = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/
 
@@ -86,8 +91,7 @@ const PLAIN = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/
 export function isPersonalDomain(domain: string): boolean {
   return (
     !PLAIN.test(domain) ||
-    withParents(domain).some((candidate) => PERSONAL_DOMAINS.has(candidate)) ||
-    countryBrand(domain) ||
+    isMailProvider(domain) ||
     domain.split(".").some((label) => label.startsWith("xn--"))
   )
 }

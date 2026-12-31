@@ -45,7 +45,7 @@ export const WRITE = { step: "write", note: null } as const satisfies Phase
 
 /** "Sent" and "saved" only for a write the gate reports as executed. */
 export function endOf(kind: Message["kind"], execution: Execution): End {
-  if (execution === undefined) return "unconfirmed"
+  if (execution === undefined || execution === "running") return "unconfirmed"
   if (execution !== "executed") return execution
   return kind === "email.draft" ? "saved" : "sent"
 }

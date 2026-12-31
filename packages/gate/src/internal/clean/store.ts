@@ -1,11 +1,4 @@
-import {
-  createCipheriv,
-  createDecipheriv,
-  randomBytes,
-  randomInt,
-} from "node:crypto"
-import { rmSync } from "node:fs"
-import { DatabaseSync } from "node:sqlite"
+import { randomInt } from "node:crypto"
 import { lettersApart, newLetters, validateGateCleanItem } from "@eido/schemas"
 import type {
   GateCleanGone,
@@ -13,7 +6,7 @@ import type {
   GateCleanSaveRequest,
   GateCleanShare,
 } from "@eido/schemas"
-import { secureDatabase } from "../data-perms"
+import { openSealedFile, seal, sealingKey, unseal } from "../sealed"
 import { atomically } from "../transaction"
 import type { Vault, VaultKey } from "../vault/vault"
 
@@ -76,77 +69,22 @@ export function cleanPreview(items: readonly GateCleanItem[]): string[] {
     .map((item) => [...item.value].slice(0, PREVIEW_LENGTH).join(""))
 }
 
-function seal(key: Buffer, bound: string, items: readonly GateCleanItem[]) {
-  const iv = randomBytes(12)
-  const cipher = createCipheriv("aes-256-gcm", key, iv)
-  cipher.setAAD(Buffer.from(bound))
-  const body = Buffer.concat([
-    cipher.update(JSON.stringify(items), "utf8"),
-    cipher.final(),
-  ])
-  return Buffer.concat([iv, cipher.getAuthTag(), body])
-}
-
-/** The items in a sealed row, or undefined when this key did not seal it for this row. */
-function unseal(
-  key: Buffer,
-  bound: string,
-  sealed: Uint8Array
-): GateCleanItem[] | undefined {
-  try {
-    const decipher = createDecipheriv(
-      "aes-256-gcm",
-      key,
-      sealed.subarray(0, 12)
-    )
-    decipher.setAAD(Buffer.from(bound))
-    decipher.setAuthTag(sealed.subarray(12, 28))
-    const body = Buffer.concat([
-      decipher.update(sealed.subarray(28)),
-      decipher.final(),
-    ])
-    const parsed: unknown = JSON.parse(body.toString("utf8"))
-    if (!Array.isArray(parsed)) return undefined
-    return parsed.map((entry) => {
-      const checked = validateGateCleanItem(entry)
-      if (!checked.ok) throw new Error("not an item")
-      return checked.value
-    })
-  } catch {
-    return undefined
+/** The items in a sealed row, or undefined when they are not whole or not this row's. */
+function itemsIn(value: unknown): GateCleanItem[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const items: GateCleanItem[] = []
+  for (const entry of value) {
+    const checked = validateGateCleanItem(entry)
+    if (!checked.ok) return undefined
+    items.push(checked.value)
   }
+  return items
 }
 
 const boundTo = (letters: string, savedAt: string, expiresAt: string) =>
   JSON.stringify(["eido.clean.v1", letters, savedAt, expiresAt])
 
-/** SQLITE_CORRUPT and SQLITE_NOTADB. */
-const BROKEN = new Set([11, 26])
-class BrokenFile extends Error {}
-
-function openFile(path: string): DatabaseSync {
-  secureDatabase(path)
-  const db = new DatabaseSync(path)
-  try {
-    prepareFile(db)
-  } catch (error) {
-    db.close()
-    throw error
-  }
-  return db
-}
-
-function prepareFile(db: DatabaseSync): void {
-  // Deleted pages are overwritten, and no log file keeps an older copy of them.
-  db.exec("PRAGMA secure_delete = ON")
-  db.exec("PRAGMA journal_mode = DELETE")
-  const version = Number(
-    db.prepare("PRAGMA user_version").get()?.["user_version"] ?? 0
-  )
-  if (version > 1) throw new Error("a newer eido wrote this file")
-  if (version === 0)
-    db.exec(`
-    BEGIN IMMEDIATE;
+const TABLES = `
     CREATE TABLE saved (
       letters TEXT PRIMARY KEY,
       saved_at TEXT NOT NULL,
@@ -157,31 +95,7 @@ function prepareFile(db: DatabaseSync): void {
       letters TEXT PRIMARY KEY,
       saved_at TEXT NOT NULL,
       ended_at TEXT NOT NULL
-    ) STRICT;
-    PRAGMA user_version = 1;
-    COMMIT;`)
-  const [check] = db.prepare("PRAGMA quick_check(1)").all()
-  if (check?.["quick_check"] !== "ok") throw new BrokenFile("damaged")
-}
-
-const isBroken = (error: unknown): boolean =>
-  error instanceof BrokenFile ||
-  (error instanceof Error &&
-    "errcode" in error &&
-    typeof error.errcode === "number" &&
-    BROKEN.has(error.errcode & 0xff))
-
-/** A damaged file can bring nothing back for sure, so a new one takes its place. */
-function openOrReplace(path: string): DatabaseSync {
-  try {
-    return openFile(path)
-  } catch (error) {
-    if (!isBroken(error)) throw error
-    rmSync(path)
-    rmSync(`${path}-journal`, { force: true })
-    return openFile(path)
-  }
-}
+    ) STRICT;`
 
 export function openCleanStore(options: {
   path: string
@@ -189,33 +103,13 @@ export function openCleanStore(options: {
   now: () => Date
 }): CleanStore {
   const { vault, now } = options
-  const db = openOrReplace(options.path)
+  const db = openSealedFile(options.path, TABLES)
 
   const count = () =>
     Number(db.prepare("SELECT count(*) AS n FROM saved").get()?.["n"] ?? 0)
 
-  let sealingKey: Promise<Buffer> | undefined
-  const readKey = async (): Promise<Buffer> => {
-    let secret = await vault.get(KEY)
-    if (secret === undefined) {
-      // A key that is missing for a moment must not cost the owner what it sealed. If it is gone
-      // for good, the texts run out by themselves and a new key is made then.
-      if (count() > 0) throw new Error("the sealing key is missing")
-      secret = randomBytes(32).toString("hex")
-      await vault.set(KEY, secret)
-    }
-    if (!/^[0-9a-f]{64}$/.test(secret))
-      throw new Error("the sealing key is not usable")
-    return Buffer.from(secret, "hex")
-  }
-  // One read at a time, and a failed one is tried again on the next call.
-  const key = (): Promise<Buffer> => {
-    sealingKey ??= readKey().catch((error: unknown) => {
-      sealingKey = undefined
-      throw error
-    })
-    return sealingKey
-  }
+  // When the key is gone for good, the texts run out by themselves and a new one is made then.
+  const key = sealingKey(vault, KEY, () => count() > 0)
 
   const drop = (letters: string, savedAt: string, deletedAt: string) => {
     db.prepare("DELETE FROM saved WHERE letters = ?").run(letters)
@@ -255,11 +149,9 @@ export function openCleanStore(options: {
       const letters = text(row, "letters")
       const savedAt = text(row, "saved_at")
       const expiresAt = text(row, "expires_at")
-      const sealed = row["sealed"]
-      const items =
-        sealed instanceof Uint8Array
-          ? unseal(sealing, boundTo(letters, savedAt, expiresAt), sealed)
-          : undefined
+      const items = itemsIn(
+        unseal(sealing, boundTo(letters, savedAt, expiresAt), row["sealed"])
+      )
       // A row this key did not seal is left for its day to come; reading never deletes.
       if (items !== undefined)
         out.push({

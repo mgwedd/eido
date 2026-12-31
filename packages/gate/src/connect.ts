@@ -24,7 +24,7 @@ import { GMAIL_CONNECTOR } from "./internal/gmail-writers"
 import { APNS_KEY, isApnsKey } from "./internal/push-apns"
 import { APPLE_CONNECTOR } from "./internal/apple/apple-routes"
 import { THINGS_CONNECTOR } from "./internal/things/things-routes"
-import { MESSAGES_CONNECTOR } from "./internal/messages/routes"
+import { MESSAGES_CONNECTOR } from "./internal/messages/destinations"
 import type { Vault } from "./internal/vault/vault"
 import {
   createVault,

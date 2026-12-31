@@ -4,9 +4,9 @@ import { parseHeadroomSetting } from "@eido/schemas"
 import type { HeadroomSetting } from "@eido/schemas"
 import { hostHeader } from "../http"
 
-// The optional local Headroom proxy (`headroom proxy`, ADR 0012 decisions 6 and 7). A bucket
-// with `headroomProxy: true` has its vendor request sent to Headroom on loopback instead of to
-// the vendor host. Headroom compresses it and forwards it with the same key header, so the key
+// The optional local Headroom proxy (`headroom proxy`, ADR 0012 decisions 6 and 7). With
+// `EIDO_HEADROOM_URL` or `EIDO_HEADROOM_SOCKET` set, a vendor request goes to Headroom on loopback
+// instead of to the vendor host. Headroom compresses it and forwards it with the same key header, so the key
 // and the prompt text pass through a local process outside the gate. The gate talks plain HTTP
 // to it, over loopback TCP or a Unix socket, and nothing else: no MCP, no dependency.
 
@@ -19,7 +19,7 @@ export type HeadroomAddress = HeadroomSetting
 
 export const headroomAddress = parseHeadroomSetting
 
-/** Nothing answered: refused, no such socket, or reset before a reply. The gate then goes direct. */
+/** Nothing took the request: refused, or no such socket. The gate then goes direct. */
 export class HeadroomUnreachable extends Error {
   constructor() {
     super("Headroom did not answer")
@@ -27,7 +27,15 @@ export class HeadroomUnreachable extends Error {
   }
 }
 
-/** Headroom accepted the request and then did not answer in time. */
+/** Headroom may have passed the request on, and what came back is no reply. */
+export class HeadroomBroken extends Error {
+  constructor() {
+    super("Headroom gave no whole reply")
+    this.name = "HeadroomBroken"
+  }
+}
+
+/** Headroom accepted the request and did not answer before the caller's signal ended it. */
 export class HeadroomTimeout extends Error {
   constructor() {
     super("Headroom did not reply in time")
@@ -37,17 +45,16 @@ export class HeadroomTimeout extends Error {
 
 export type HttpResult = { status: number; text: string }
 
-/** A reply larger than this is cut off and read as unreachable: no vendor reply is this large. */
+/** A reply larger than this is cut off and is none: no vendor reply is this large. */
 const MAX_REPLY_BYTES = 2 * 1024 * 1024
 
+/** What a connection that was never made fails with. */
 const UNREACHABLE_CODES = new Set([
   "ECONNREFUSED",
   "ENOENT",
-  "ECONNRESET",
   "EACCES",
   "EHOSTUNREACH",
   "ENETUNREACH",
-  "EPIPE",
 ])
 
 function errorCode(error: unknown): string | undefined {
@@ -69,7 +76,7 @@ function classify(error: unknown): Error {
       (error.name === "AbortError" || error.name === "TimeoutError"))
   )
     return new HeadroomTimeout()
-  return new HeadroomUnreachable()
+  return new HeadroomBroken()
 }
 
 /** One HTTP exchange with Headroom. `host` is the loopback name Headroom's own guard requires. */
@@ -80,7 +87,7 @@ export function headroomExchange(
     path: string
     headers?: Readonly<Record<string, string>>
     body?: string
-    timeoutMs: number
+    signal: AbortSignal
   }
 ): Promise<HttpResult> {
   return new Promise((resolve, reject) => {
@@ -98,7 +105,7 @@ export function headroomExchange(
       method: options.method,
       path: options.path,
       headers,
-      signal: AbortSignal.timeout(options.timeoutMs),
+      signal: options.signal,
       ...(address.kind === "unix"
         ? { socketPath: address.socketPath }
         : { host: address.host, port: address.port }),
@@ -110,7 +117,7 @@ export function headroomExchange(
         size += chunk.length
         if (size > MAX_REPLY_BYTES) {
           response.destroy()
-          reject(new HeadroomUnreachable())
+          reject(new HeadroomBroken())
           return
         }
         chunks.push(chunk)
@@ -171,7 +178,7 @@ export async function resolveMarkers(
   address: HeadroomAddress,
   text: string,
   sent: readonly string[],
-  timeoutMs: number
+  signal: AbortSignal
 ): Promise<Resolution> {
   if (OTHER_MARKER.test(text)) return { ok: false }
   const hashes = new Set<string>()
@@ -189,7 +196,7 @@ export async function resolveMarkers(
       result = await headroomExchange(address, {
         method: "GET",
         path: `/v1/retrieve/${hash}`,
-        timeoutMs,
+        signal,
       })
     } catch {
       return { ok: false }

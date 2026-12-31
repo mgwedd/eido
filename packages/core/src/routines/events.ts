@@ -20,7 +20,7 @@ import { parseAddress } from "../propose/draft-recipients"
 import { hasRun, inGap, readWatch } from "./store"
 import type { Watch } from "./store"
 
-// What starts a routine that waits for mail or for a bill (ADR 0026). A mail counts only for who sent
+// What starts a routine that waits for mail or for a bill (ADR 0028). A mail counts only for who sent
 // it, which the host that received it has to vouch for, and what it answers. What it says is never
 // read here, so no text can start a routine, and mail that is older than the routine, or than eido's
 // first look at that mailbox, starts none. A bill has an amount, and one that came by mail is held

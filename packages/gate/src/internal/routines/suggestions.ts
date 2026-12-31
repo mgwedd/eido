@@ -7,7 +7,7 @@ import { canonicalize, payloadHash } from "../canonical"
 import { atomically } from "../transaction"
 import { wordsProblem } from "./words"
 
-// Routines a remote assistant suggested (ADR 0026). A suggestion is only something to show the
+// Routines a remote assistant suggested (ADR 0028). A suggestion is only something to show the
 // owner: no run, list or check reads it, and turning it on is the owner's own tap on a list that
 // holds it.
 

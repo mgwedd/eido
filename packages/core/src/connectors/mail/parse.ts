@@ -1,5 +1,6 @@
 import { addressParser } from "postal-mime"
 import type { Address, Header, PostalMimeOptions } from "postal-mime"
+import { hidesText, htmlHidesText } from "./hidden-text"
 import { htmlToText, stripInvisible } from "./html-text"
 import { attachmentLines, headerLines } from "./message-lines"
 import type { Mailbox, ParsedAttachment, ParsedMessage } from "./message"
@@ -120,6 +121,10 @@ export async function parseMessage(
     protonOrigin: valuesOf("x-pm-origin"),
     ...(email.html === undefined ? {} : { html: email.html }),
     text: stripInvisible(text).trim(),
+    hiddenText:
+      hidesText(email.subject ?? "") ||
+      hidesText(text) ||
+      htmlHidesText(email.html ?? ""),
     attachments: email.attachments.map((a, index) => ({
       filename: a.filename ?? `attachment-${index + 1}`,
       mime: a.mimeType,

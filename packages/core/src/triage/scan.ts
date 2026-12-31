@@ -78,12 +78,15 @@ function ledgerEvents(
     }
   }
 
-  // Replies owed and waiting-on: one event per open reply obligation and anchor message.
+  // Replies owed and waiting-on: one event per open reply obligation and anchor message. An owed
+  // text without a due date is an old one, which waits in the catch-up list and is no news.
   const replies = db
     .prepare(
       `SELECT o.id, o.direction, o.anchor_message_id, ${HAS_AMOUNT} AS money, t.occurred_at
-       FROM obligations o LEFT JOIN document_text t ON t.sha256 = o.doc_id
+       FROM obligations o JOIN documents d ON d.sha256 = o.doc_id
+       LEFT JOIN document_text t ON t.sha256 = o.doc_id
        WHERE o.status = 'open' AND o.direction IS NOT NULL
+         AND NOT (d.source = 'messages' AND o.due_at IS NULL)
        ORDER BY o.id`
     )
     .all()

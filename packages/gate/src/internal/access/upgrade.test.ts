@@ -119,10 +119,21 @@ function beforeTheUpdate(): void {
     DROP TABLE routine_intents;
     DROP TABLE routine_alerts; DROP TABLE routine_suggestions;
     DROP TABLE approved_payloads; DROP TABLE altered_resends; DROP TRIGGER approved_payloads_done;
-    DROP TRIGGER altered_resends_decided;
-    DROP INDEX audit_log_target; DROP INDEX audit_log_control;
-    DROP TABLE request_keys; DROP INDEX intents_edited_from; ALTER TABLE intents DROP COLUMN event_start;
-    ALTER TABLE intents DROP COLUMN party; PRAGMA user_version = 32;`)
+    DROP TRIGGER altered_resends_decided; DROP INDEX intents_wording;
+    ALTER TABLE intents DROP COLUMN wording; ALTER TABLE intents DROP COLUMN written;
+    ALTER TABLE intents DROP COLUMN filled_in;
+    DROP INDEX audit_log_sending_check; DROP INDEX audit_log_target; DROP INDEX audit_log_control;
+    DROP TABLE request_keys; DROP INDEX intents_edited_from; DROP TABLE assistant_bookmarks; DROP TABLE assistant_shown;
+    DROP TABLE assistant_change_key; DROP TABLE outages; DROP TABLE gate_awake; ALTER TABLE intents DROP COLUMN event_start;
+    DROP TABLE mail_sort_items; DROP TABLE mail_sort_runs; DROP TABLE mail_sort_lists;
+    ALTER TABLE intents DROP COLUMN party; DROP TABLE outside_models;
+    ALTER TABLE inference_remote_calls DROP COLUMN party;
+    ALTER TABLE inference_remote_calls DROP COLUMN rules;
+    ALTER TABLE inference_remote_calls DROP COLUMN items;
+    ALTER TABLE inference_remote_calls DROP COLUMN hidden;
+    DROP INDEX inference_remote_calls_started;
+    ALTER TABLE inference_remote_calls DROP COLUMN started_seq;
+    DROP TABLE inference_ended_dismissed; PRAGMA user_version = 32;`)
   db.close()
 }
 
@@ -178,6 +189,9 @@ describe("a database from a newer eido", () => {
   it("is refused before anything is written to it", () => {
     gate.stop()
     const newer = new DatabaseSync(gate.dbPath)
+    const own = Number(
+      newer.prepare("PRAGMA user_version").get()?.["user_version"]
+    )
     newer.exec("PRAGMA user_version = 99")
     newer.close()
     expect(() => openControlDb(gate.dbPath)).toThrow(ControlDbTooNew)
@@ -185,7 +199,7 @@ describe("a database from a newer eido", () => {
     expect(after.prepare("PRAGMA user_version").get()).toEqual({
       user_version: 99,
     })
-    after.exec("PRAGMA user_version = 39")
+    after.exec(`PRAGMA user_version = ${String(own)}`)
     after.close()
     gate.start()
   })

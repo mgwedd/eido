@@ -1,12 +1,14 @@
 // The owner's end of the Messages reader's socket (ADR 0017, decisions 2 and 14): one request per
-// connection, a 4-byte big-endian length then UTF-8 JSON, the answer framed the same way. Doctor
-// uses it for the `doctor` op, which the reader admits for the owner's uid. This file only moves
-// bytes; what the answer means is doctor's.
+// connection, a 4-byte big-endian length then UTF-8 JSON, the answer framed the same way. The stack
+// doctor uses it for the `doctor` op and the install for `ask_contacts` too, both of which the reader
+// admits for the owner's uid. This file only moves bytes; what an answer means is the caller's.
 import { connect } from "node:net"
 
-/** The reader's reply frames carry counts for `doctor`; anything larger is not its answer. */
+/** Both answers are a few counts and states; anything larger is not the reader's. */
 const MAX_REPLY_BYTES = 64 * 1024
 const TIMEOUT_MS = 5_000
+/** The reader waits 20 seconds for the owner to answer the macOS prompt. */
+const ASK_TIMEOUT_MS = 30_000
 
 export type ReaderReply =
   /** The reader answered with a well-formed frame holding JSON: not yet checked against a schema. */
@@ -28,10 +30,21 @@ export function encodeFrame(value: unknown): Buffer {
   return Buffer.concat([head, body])
 }
 
-/** Sends `{"op":"doctor"}` and reads the one framed reply. Never rejects. */
-export function queryReaderDoctor(
+/** Asks whether the reader can read, with row counts. Never rejects. */
+export const queryReaderDoctor = (
   socketPath: string,
   timeoutMs: number = TIMEOUT_MS
+): Promise<ReaderReply> => queryReader(socketPath, "doctor", timeoutMs)
+
+/** Has macOS ask the owner for Contacts access, unless it already did. Never rejects. */
+export const askReaderContacts = (socketPath: string): Promise<ReaderReply> =>
+  queryReader(socketPath, "ask_contacts", ASK_TIMEOUT_MS)
+
+/** Sends one request and reads the one framed reply. */
+function queryReader(
+  socketPath: string,
+  op: "doctor" | "ask_contacts",
+  timeoutMs: number
 ): Promise<ReaderReply> {
   return new Promise<ReaderReply>((resolve) => {
     const chunks: Buffer[] = []
@@ -65,7 +78,7 @@ export function queryReaderDoctor(
       finish({ kind: "down", detail: "no answer" })
     })
     socket.once("connect", () => {
-      socket.write(encodeFrame({ op: "doctor" }))
+      socket.write(encodeFrame({ op }))
     })
     socket.on("data", (chunk: Buffer) => {
       received += chunk.length

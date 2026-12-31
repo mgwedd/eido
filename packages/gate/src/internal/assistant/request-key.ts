@@ -1,7 +1,6 @@
-import { datesShown } from "@eido/schemas"
 import { remoteIntentStatus } from "../intents"
 import type { RemoteStatus } from "../intents"
-import { readStep } from "../decisions/places"
+import { readStep, stepDated } from "../decisions/places"
 import { stepRules } from "../decisions/step-rules"
 import { callHash, findRequestKey } from "../request-keys"
 import type { RequestKey } from "../request-keys"
@@ -48,6 +47,11 @@ export function withRequestKey(
   }
 }
 
+/** The key a client gave, or an error it can act on. */
+export function requestKeyText(raw: Args): string {
+  return requiredText(raw, "request_key", KEY)
+}
+
 /** Takes the key off a call: what is left is the tool's own arguments. */
 export function readRequestKey(
   tool: string,
@@ -55,7 +59,7 @@ export function readRequestKey(
 ): { requestKey: RequestKey; args: Args } {
   const args = { ...raw }
   delete args["request_key"]
-  const key = requiredText(raw, "request_key", KEY)
+  const key = requestKeyText(raw)
   return { requestKey: { key, call: callHash({ tool, args }) }, args }
 }
 
@@ -80,7 +84,10 @@ export function proposalStatus(
 ): RemoteStatus | undefined {
   const { db, party, now } = context
   return remoteIntentStatus(db, proposalId, party, now(), (intent) =>
-    datesShown(readStep(stepRules(db, context.access()), party, intent))
+    stepDated(
+      readStep(stepRules(db, context.access()), party, intent),
+      intent.kind
+    )
   )
 }
 

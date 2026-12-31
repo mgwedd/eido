@@ -18,7 +18,7 @@ import { parseMailAccount } from "@/lib/queue/mail-account"
 import { same } from "@/lib/routines/edit"
 import { tracedFetch } from "@/lib/traced-fetch"
 
-// The card's side of the routes for routines (ADR 0026). The gate keeps the list, and takes a new
+// The card's side of the routes for routines (ADR 0028). The gate keeps the list, and takes a new
 // one over the hash of the one it replaces. Core says when each runs, tries one and drafts one.
 
 const GATE_PATH = "/routines"

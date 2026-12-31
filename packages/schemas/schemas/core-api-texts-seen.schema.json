@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiTextsSeen",
+  "description": "How far a conversation went when GET /texts/waiting was made. POST /texts/clear takes it back as it was given, so that a text the list did not show yet still waits.",
+  "type": "object",
+  "properties": {
+    "at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When its newest text was sent, by anyone."
+    },
+    "rowid": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The last message on the Mac that was read by then, in the order they reached it."
+    }
+  },
+  "required": ["at", "rowid"],
+  "additionalProperties": false
+}

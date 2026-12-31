@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   HeadroomTimeout,
+  HeadroomBroken,
   HeadroomUnreachable,
   MAX_RETRIEVALS,
   headroomExchange,
@@ -50,7 +51,7 @@ describe("headroomExchange", () => {
       path: "/v1/messages",
       headers: { "x-test": "lorem" },
       body: "lorem-body-é",
-      timeoutMs: 5000,
+      signal: AbortSignal.timeout(5000),
     })
     expect(result).toEqual({ status: 201, text: "lorem-answer" })
     expect(server.seen).toHaveLength(1)
@@ -81,7 +82,7 @@ describe("headroomExchange", () => {
     )
     const result = await headroomExchange(
       { kind: "unix", socketPath },
-      { method: "GET", path: "/health", timeoutMs: 5000 }
+      { method: "GET", path: "/health", signal: AbortSignal.timeout(5000) }
     )
     expect(result).toEqual({ status: 200, text: "over-socket" })
     expect(hosts).toEqual(["localhost"])
@@ -92,7 +93,7 @@ describe("headroomExchange", () => {
       headroomExchange(await closedPort(), {
         method: "GET",
         path: "/",
-        timeoutMs: 5000,
+        signal: AbortSignal.timeout(5000),
       })
     ).rejects.toBeInstanceOf(HeadroomUnreachable)
   }, 30_000)
@@ -101,7 +102,7 @@ describe("headroomExchange", () => {
     await expect(
       headroomExchange(
         { kind: "unix", socketPath: join(tmpdir(), "eido-no-such.sock") },
-        { method: "GET", path: "/", timeoutMs: 5000 }
+        { method: "GET", path: "/", signal: AbortSignal.timeout(5000) }
       )
     ).rejects.toBeInstanceOf(HeadroomUnreachable)
   }, 30_000)
@@ -112,12 +113,24 @@ describe("headroomExchange", () => {
       headroomExchange(server.address, {
         method: "GET",
         path: "/",
-        timeoutMs: 200,
+        signal: AbortSignal.timeout(200),
       })
     ).rejects.toBeInstanceOf(HeadroomTimeout)
   }, 30_000)
 
-  it("cuts off a reply larger than 2 MiB and reports it as unreachable", async () => {
+  it("reports a connection that broke once it was made as no reply, not as unreachable", async () => {
+    const server = await fake(() => "reset")
+    await expect(
+      headroomExchange(server.address, {
+        method: "POST",
+        path: "/",
+        body: "{}",
+        signal: AbortSignal.timeout(5000),
+      })
+    ).rejects.toBeInstanceOf(HeadroomBroken)
+  }, 30_000)
+
+  it("cuts off a reply larger than 2 MiB and says that it was no whole reply", async () => {
     const server = await fake(() => ({
       status: 200,
       body: "x".repeat(2 * 1024 * 1024 + 1),
@@ -126,9 +139,9 @@ describe("headroomExchange", () => {
       headroomExchange(server.address, {
         method: "GET",
         path: "/",
-        timeoutMs: 5000,
+        signal: AbortSignal.timeout(5000),
       })
-    ).rejects.toBeInstanceOf(HeadroomUnreachable)
+    ).rejects.toBeInstanceOf(HeadroomBroken)
   }, 30_000)
 
   it("returns an error status as a result, not an exception", async () => {
@@ -137,7 +150,7 @@ describe("headroomExchange", () => {
       headroomExchange(server.address, {
         method: "GET",
         path: "/",
-        timeoutMs: 5000,
+        signal: AbortSignal.timeout(5000),
       })
     ).resolves.toEqual({ status: 500, text: "nope" })
   }, 30_000)
@@ -162,7 +175,12 @@ describe("resolveMarkers", () => {
   it("leaves text without a marker as it is, with no request", async () => {
     const server = await fake(retrieval({}))
     expect(
-      await resolveMarkers(server.address, "plain reply", SENT, 5000)
+      await resolveMarkers(
+        server.address,
+        "plain reply",
+        SENT,
+        AbortSignal.timeout(5000)
+      )
     ).toEqual({ ok: true, text: "plain reply", retrievals: 0 })
     expect(server.seen).toEqual([])
   }, 30_000)
@@ -173,7 +191,7 @@ describe("resolveMarkers", () => {
         { kind: "unix", socketPath: "/nonexistent.sock" },
         "plain reply",
         SENT,
-        5000
+        AbortSignal.timeout(5000)
       )
     ).toEqual({ ok: true, text: "plain reply", retrievals: 0 })
   })
@@ -184,7 +202,7 @@ describe("resolveMarkers", () => {
       server.address,
       `a <<ccr:${HASH},text,22>> b <<ccr:${HASH},text,22>> c`,
       SENT,
-      5000
+      AbortSignal.timeout(5000)
     )
     expect(result).toEqual({
       ok: true,
@@ -203,7 +221,7 @@ describe("resolveMarkers", () => {
       server.address,
       `<<ccr:${HASH}>> and <<ccr:${OTHER},json,9>>`,
       [`${ORIGINAL} then ${second}`],
-      5000
+      AbortSignal.timeout(5000)
     )
     expect(result).toEqual({
       ok: true,
@@ -221,7 +239,7 @@ describe("resolveMarkers", () => {
         server.address,
         `x <<ccr:${HASH},text,3>>`,
         SENT,
-        5000
+        AbortSignal.timeout(5000)
       )
     ).toEqual({ ok: false })
   }, 30_000)
@@ -235,7 +253,7 @@ describe("resolveMarkers", () => {
         server.address,
         `<<ccr:${HASH}>> <<ccr:${OTHER}>>`,
         SENT,
-        5000
+        AbortSignal.timeout(5000)
       )
     ).toEqual({ ok: false })
   }, 30_000)
@@ -251,7 +269,12 @@ describe("resolveMarkers", () => {
     async (_name, answer) => {
       const server = await fake(() => answer)
       expect(
-        await resolveMarkers(server.address, `<<ccr:${HASH}>>`, SENT, 5000)
+        await resolveMarkers(
+          server.address,
+          `<<ccr:${HASH}>>`,
+          SENT,
+          AbortSignal.timeout(5000)
+        )
       ).toEqual({ ok: false })
     },
     30_000
@@ -259,7 +282,12 @@ describe("resolveMarkers", () => {
 
   it("is unresolved when Headroom cannot be reached", async () => {
     expect(
-      await resolveMarkers(await closedPort(), `<<ccr:${HASH}>>`, SENT, 5000)
+      await resolveMarkers(
+        await closedPort(),
+        `<<ccr:${HASH}>>`,
+        SENT,
+        AbortSignal.timeout(5000)
+      )
     ).toEqual({ ok: false })
   }, 30_000)
 
@@ -269,7 +297,7 @@ describe("resolveMarkers", () => {
         { kind: "unix", socketPath: "/nonexistent.sock" },
         `<<ccr:${HASH}>>`,
         SENT,
-        5000
+        AbortSignal.timeout(5000)
       )
     ).toEqual({ ok: false })
   })
@@ -281,7 +309,7 @@ describe("resolveMarkers", () => {
         server.address,
         `[20 items compressed. Retrieve more: hash=${HASH}]`,
         SENT,
-        5000
+        AbortSignal.timeout(5000)
       )
     ).toEqual({ ok: false })
     expect(server.seen).toEqual([])
@@ -297,7 +325,7 @@ describe("resolveMarkers", () => {
         server.address,
         hashes.map((hash) => `<<ccr:${hash}>>`).join(" "),
         SENT,
-        5000
+        AbortSignal.timeout(5000)
       )
     ).toEqual({ ok: false })
     expect(server.seen).toEqual([])
@@ -306,7 +334,14 @@ describe("resolveMarkers", () => {
   it("ignores text that only looks like a marker", async () => {
     const server = await fake(retrieval({}))
     const text = "<<ccr:xyz>> and <<ccr:0123>>"
-    expect(await resolveMarkers(server.address, text, SENT, 5000)).toEqual({
+    expect(
+      await resolveMarkers(
+        server.address,
+        text,
+        SENT,
+        AbortSignal.timeout(5000)
+      )
+    ).toEqual({
       ok: true,
       text,
       retrievals: 0,

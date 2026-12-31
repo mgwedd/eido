@@ -5,7 +5,7 @@ import { payloadHash } from "../canonical"
 import { ControlStateError, withControlView } from "../control-checkpoint"
 import { NarrowingUnverified, storedNarrowing } from "../narrowing"
 
-// The owner's routines as the gate holds them (ADR 0026): the whole list and since when each counts,
+// The owner's routines as the gate holds them (ADR 0028): the whole list and since when each counts,
 // in one row the protected record covers (save.ts). Until the owner saves a list, eido's own first
 // routines are in force. A stored one that does not verify counts for nothing: the owner sees the
 // first routines in its place, and core is given none.

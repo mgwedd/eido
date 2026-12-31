@@ -4,8 +4,10 @@
 // command line says with `--gate-is-owner`. `pnpm install:messages-reader` loads it.
 import { posix } from "node:path"
 import {
+  validateMessagesReaderContacts,
   validateMessagesReaderDoctor,
   validateMessagesReaderResponse,
+  type MessagesReaderContacts,
 } from "@eido/schemas"
 import {
   MESSAGES_READER_LABEL,
@@ -43,6 +45,15 @@ export function loginReaderPlist(
     outLog: paths.outLog,
     errLog: paths.errLog,
   })
+}
+
+/** Whether the agent installed now is the one this checkout would write. */
+export function readerAgentIsCurrent(
+  deps: EventKitAgentDeps,
+  stackDir: string
+): boolean {
+  const paths = loginReaderPaths(stackDir, deps.home)
+  return deps.files.read(paths.plist) === loginReaderPlist(paths, deps.uid)
 }
 
 /**
@@ -88,4 +99,21 @@ export function readerAccess(reply: ReaderReply): ReaderAccess {
   const doctor = validateMessagesReaderDoctor(envelope.value.result)
   if (!doctor.ok) return "schema_mismatch"
   return doctor.value.fullDiskAccess ? "ready" : "no_full_disk_access"
+}
+
+/**
+ * The reader's Contacts permission from a `doctor` or `ask_contacts` answer. Undefined when the
+ * answer has none: a failure, or a reader older than the field.
+ */
+export function readerContacts(
+  reply: ReaderReply
+): MessagesReaderContacts["contacts"] | undefined {
+  if (reply.kind !== "reply") return undefined
+  const envelope = validateMessagesReaderResponse(reply.body)
+  if (!envelope.ok || !envelope.value.ok) return undefined
+  const { result } = envelope.value
+  const doctor = validateMessagesReaderDoctor(result)
+  if (doctor.ok) return doctor.value.contacts
+  const asked = validateMessagesReaderContacts(result)
+  return asked.ok ? asked.value.contacts : undefined
 }

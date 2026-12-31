@@ -28,7 +28,7 @@ import {
 } from "./table"
 import { wordsProblem } from "./words"
 
-// The routes of the routines (ADR 0026). The owner's session reads and changes them; the data plane
+// The routes of the routines (ADR 0028). The owner's session reads and changes them; the data plane
 // reads the ones in force and asks for one step of a run at a time. Nothing it can send stores,
 // changes or starts a routine.
 

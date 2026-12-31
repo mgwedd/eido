@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { Intent } from "@eido/schemas"
+import type { GateMessagesAllowlist, Intent } from "@eido/schemas"
+import { openConversations } from "./assistant/rules.test-support"
 import { PROTON_CONNECTOR } from "./bridge/config"
 import { BRIDGE_WRITERS } from "./bridge/writers"
 import {
@@ -23,6 +24,7 @@ import {
   CHAT_B,
   fakeMessagesReader,
   textMessage,
+  writtenTo,
 } from "./messages/fake-messages-reader.test-support"
 import {
   MAIL_OPS,
@@ -177,12 +179,16 @@ describe("messagesConversation", () => {
     sentAt,
     fromMe,
   })
-  const ask = (messages: ReturnType<typeof said>[], allowed = [CHAT_A]) => {
-    const reader = fakeMessagesReader({ tail: () => messages })
-    return {
-      reader,
-      moved: messagesConversation(reader, () => allowed)(text, SINCE),
-    }
+  const ask = (
+    messages: ReturnType<typeof said>[],
+    open: GateMessagesAllowlist = { conversations: [CHAT_A] }
+  ) => {
+    openConversations(s.db, open)
+    const reader = fakeMessagesReader({
+      conversations: () => writtenTo(CHAT_A),
+      tail: () => messages,
+    })
+    return { reader, moved: messagesConversation(s.db, reader)(text, SINCE) }
   }
 
   it.each([
@@ -202,26 +208,40 @@ describe("messagesConversation", () => {
     ])
   })
 
-  it("never reads a conversation that is not on the allowlist", async () => {
-    const asked = ask([said(LATER)], [CHAT_B])
-    expect(await asked.moved).toBe(false)
-    expect(asked.reader.calls).toEqual([])
+  it("reads one that the owner's rule opens", async () => {
+    const asked = ask([said(LATER)], {
+      conversations: [],
+      everyoneWrittenTo: true,
+    })
+    expect(await asked.moved).toBe(true)
   })
 
-  it("throws when the reader does not answer or the allowlist cannot be verified", async () => {
+  it.each<[string, GateMessagesAllowlist]>([
+    ["the owner did not open", { conversations: [CHAT_B] }],
+    [
+      "the owner took out of the rule",
+      { conversations: [], everyoneWrittenTo: true, except: [CHAT_A] },
+    ],
+  ])("never reads a conversation that %s", async (_case, open) => {
+    const asked = ask([said(LATER)], open)
+    expect(await asked.moved).toBe(false)
+    expect(asked.reader.calls.map(({ op }) => op)).not.toContain("tail")
+  })
+
+  it("throws when the reader does not answer or the choice cannot be verified", async () => {
+    openConversations(s.db, { conversations: [CHAT_A] })
     const down = fakeMessagesReader({
       tail: () => {
         throw new Error("down")
       },
     })
+    await expect(messagesConversation(s.db, down)(text, SINCE)).rejects.toThrow(
+      "down"
+    )
+    s.db.exec("UPDATE approved_messages_conversations SET payload_json = '{}'")
     await expect(
-      messagesConversation(down, () => [CHAT_A])(text, SINCE)
-    ).rejects.toThrow("down")
-    await expect(
-      messagesConversation(down, () => {
-        throw new Error("unsigned")
-      })(text, SINCE)
-    ).rejects.toThrow("unsigned")
+      messagesConversation(s.db, fakeMessagesReader())(text, SINCE)
+    ).rejects.toThrow("the signed choice is in doubt")
   })
 })
 

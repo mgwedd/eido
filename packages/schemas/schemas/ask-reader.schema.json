@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AskReader",
+  "description": "An AI outside eido that was sent items for a question (ADR 0012), and how many.",
+  "type": "object",
+  "properties": {
+    "party": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    },
+    "items": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 20,
+      "description": "How many items it was sent."
+    }
+  },
+  "required": ["party", "items"],
+  "additionalProperties": false
+}

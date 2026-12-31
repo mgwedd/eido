@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiAskReaders",
+  "description": "Body of GET /ask/readers on the core API (ADR 0012): what core alone knows of the AIs outside eido it can ask. The gate says which providers have a key and a model.",
+  "type": "object",
+  "properties": {
+    "apple": {
+      "type": "boolean",
+      "description": "Eido Helper is set up to pass a question to Apple's model. Without it that model is never asked, whatever the rules open to it."
+    }
+  },
+  "required": ["apple"],
+  "additionalProperties": false
+}

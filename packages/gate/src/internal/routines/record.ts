@@ -14,7 +14,7 @@ import type { RequestKey } from "../request-keys"
 import { proposedBehind, stepsHash } from "./behind"
 import type { Proposed } from "./behind"
 
-// What routines proposed (ADR 0026): one row for each step of a run that became an intent. It is
+// What routines proposed (ADR 0028): one row for each step of a run that became an intent. It is
 // what makes a step propose once, what an approval's card is told about the routine behind it, and
 // what a routine still has waiting when it runs again, changes or goes.
 

@@ -1,5 +1,5 @@
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite"
-import { holdsPassword, secretsOf } from "@eido/schemas"
+import { HIDDEN, holdsPassword, secretsOf } from "@eido/schemas"
 import type {
   PasswordNotice,
   PasswordNoticeAnswer,
@@ -7,7 +7,7 @@ import type {
 } from "@eido/schemas"
 import { writeQueueFor } from "../db/write-queue"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
-import { HIDDEN, MAX_TEXT, cutToWords, partsOf, withoutSecrets } from "./text"
+import { MAX_TEXT, cutToWords, partsOf, withoutSecrets } from "./text"
 
 // Notices when someone wrote a password down in a mail, a text or a note (ADR 0023), for one calm
 // reminder that a password manager is a safer place. Only which item it was and when are kept:

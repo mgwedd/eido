@@ -1,9 +1,11 @@
 import {
+  HIDDEN,
   datesShown,
   plainView,
   searchWords,
   secretsOf,
   seeZone,
+  sensitiveText,
   summaryCap,
   validateGateAssistantLookFacts,
   validateGateAssistantLookTexts,
@@ -14,6 +16,7 @@ import {
 import type {
   AccessDecision,
   AccessItem,
+  AccessSegment,
   GateAssistantLookFacts,
   GateAssistantLookTexts,
 } from "@eido/schemas"
@@ -21,11 +24,22 @@ import { containsAddress } from "../address"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
 import { decideItem } from "../decisions/places"
+import { choiceInForce } from "../messages/scope"
 import { sensitiveWords } from "../sensitivity"
-import { cutToWords } from "./answers"
-import { onlyKeys, optionalInteger, oneOf, optionalText } from "./args"
+import { apartNow, cutToWords, rulesHeld } from "./answers"
+import {
+  ArgumentError,
+  onlyKeys,
+  oneOf,
+  optionalBoolean,
+  optionalInteger,
+  optionalText,
+} from "./args"
 import type { Args } from "./args"
-import { datedFirst, datesIn, factsOf, HIDDEN } from "./shown"
+import { ownMail, withoutStandIns } from "./own"
+import type { OwnMail } from "./own"
+import { givenLater, payee, peopleOn, whoOn } from "./people"
+import { datedFirst, datesIn, factsOf, wholeStandIns } from "./shown"
 import { NOT_FOR_YOU } from "./types"
 import type { AssistantContext, ToolResult } from "./types"
 import { WorkUnavailable } from "./work"
@@ -41,9 +55,11 @@ import type { WorkJob } from "./work"
 // again.
 
 export const LOOK_AREAS = ["email", "texts", "money", "docs"] as const
-type LookArea = (typeof LOOK_AREAS)[number]
-type Fact = GateAssistantLookFacts["items"][number]
-type Text = GateAssistantLookTexts["items"][number]
+export type LookArea = (typeof LOOK_AREAS)[number]
+export type Fact = GateAssistantLookFacts["items"][number]
+export type Text = GateAssistantLookTexts["items"][number]
+/** Where core knows who waits for the owner's reply. */
+const OWED_AREAS: readonly LookArea[] = ["email", "texts"]
 
 export const LOOK_PER_HOUR = 60
 export const LOOK_MOST = 20
@@ -65,11 +81,13 @@ export const MOST_SCANNED = 300
 const PAGING_MS = 12_000
 /** One item's text, and all of an answer's, in characters. */
 export const TEXT_MOST = 8_000
-const ANSWER_MOST = 60_000
+export const ANSWER_MOST = 60_000
+/** The most items one `look_texts` job may name. */
+export const TEXTS_PER_JOB = 20
 /** Core answers each job in 8 s; all of a call's end under the relay's 60 s. */
 export const FACTS_TIMEOUT_MS = 12_000
 export const TEXTS_TIMEOUT_MS = 20_000
-const CALL_MS = 50_000
+export const CALL_MS = 50_000
 
 export const LOOK_INPUT_SCHEMA = {
   type: "object",
@@ -90,6 +108,12 @@ export const LOOK_INPUT_SCHEMA = {
       description:
         "How far back. Where the owner hides dates from you, it makes no difference",
     },
+    owed: {
+      type: "boolean",
+      default: false,
+      description:
+        "Only what someone still waits for the owner's reply to. For email and texts",
+    },
     limit: {
       type: "integer",
       minimum: 1,
@@ -101,9 +125,15 @@ export const LOOK_INPUT_SCHEMA = {
   additionalProperties: false,
 }
 
-const UNAVAILABLE = "eido cannot answer this right now"
+export const UNAVAILABLE = "eido cannot answer this right now"
 
-type Decided = { fact: Fact; level: AccessDecision; words: number }
+export type Decision = {
+  level: AccessDecision
+  /** Set for a mail of a thread the party wrote to, which it must not learn a name from. */
+  own?: OwnMail
+}
+export type Decided = Decision & { fact: Fact }
+type Found = Decided & { words: number }
 
 const PARTS = {
   who: "who",
@@ -113,9 +143,9 @@ const PARTS = {
 } as const
 
 /** Asks core, for no longer than the job may take or the call has left. */
-type AskCore = (job: WorkJob, timeoutMs: number) => Promise<unknown>
+export type AskCore = (job: WorkJob, timeoutMs: number) => Promise<unknown>
 
-function askCore(context: AssistantContext): AskCore {
+export function askCore(context: AssistantContext): AskCore {
   const ends = context.now() + CALL_MS
   return async (job, timeoutMs) => {
     const left = Math.min(timeoutMs, ends - context.now())
@@ -129,22 +159,61 @@ function askCore(context: AssistantContext): AskCore {
   }
 }
 
-function decideFact(
+/** What the party gets of an item; `when` it is from is known only once its texts are read. */
+export function decideFact(
   context: AssistantContext,
   area: LookArea,
-  fact: Fact
-): AccessDecision {
-  return decideItem(context.access().layers, context.party, {
+  fact: Fact,
+  when?: string
+): Decision {
+  const level = decideItem(context.access().layers, context.party, {
     area,
     id: fact.id,
     ...(fact.partOf === undefined ? {} : { partOf: fact.partOf }),
     facts: factsOf(fact),
     matches: fact.matches,
   })
+  const own = ownMail(context, fact.titled, level.hide, when)
+  return own === undefined
+    ? { level }
+    : { level: { ...level, hide: [...own.hide] }, own }
 }
+
+/**
+ * Whether the party may act on whoever the item is with. A step goes to a person, so a line has to
+ * name them, or everyone. One for this item alone, or for a kind of sender, which only core can
+ * tell here, holds a step back and never lets it go.
+ */
+export const mayAct = (
+  context: AssistantContext,
+  area: LookArea,
+  fact: Fact
+): boolean =>
+  decideFact(context, area, fact).level.act > 0 &&
+  decideItem(context.access().layers, context.party, {
+    area,
+    facts: { ...factsOf(fact), senderKinds: [] },
+    matches: fact.matches,
+  }).act > 0
+
+/** An id core made from the text itself, and never one that names anybody. */
+const PLAIN_ID = /^[0-9a-f]{64}$/
+
+/** Whether the item is a text to one person that the rules let the party propose an answer to. */
+const answerable = (
+  context: AssistantContext,
+  area: LookArea,
+  fact: Fact
+): boolean =>
+  area === "texts" &&
+  fact.addresses.length === 1 &&
+  (fact.others ?? []).length === 0 &&
+  PLAIN_ID.test(fact.id) &&
+  mayAct(context, area, fact)
 
 type Search = {
   area: LookArea
+  owed: boolean
   days: number
   about: string | undefined
   /** Stops once this many were let through; without it, all are gone through. */
@@ -171,11 +240,12 @@ const findable = (
 async function letThrough(
   context: AssistantContext,
   core: AskCore,
-  { area, days, about, enough, page }: Search
-): Promise<Decided[] | undefined> {
+  { area, owed, days, about, enough, page }: Search
+): Promise<Found[] | undefined> {
   const until = context.now() + PAGING_MS
   const seen = new Set<string>()
-  const found: Decided[] = []
+  const found: Found[] = []
+  const apart = area === "email" ? apartNow(context) : undefined
   for (let skip = 0; ;) {
     const facts = validateGateAssistantLookFacts(
       await core(
@@ -186,8 +256,10 @@ async function letThrough(
           days,
           limit: page,
           ...(skip === 0 ? {} : { skip }),
+          ...(owed ? { owed } : {}),
           party: context.party,
           layers: [...context.access().layers],
+          ...(apart === undefined ? {} : { apart }),
         },
         FACTS_TIMEOUT_MS
       )
@@ -198,10 +270,11 @@ async function letThrough(
       // An item that came in since the page before moves the others along.
       if (seen.has(fact.id)) continue
       seen.add(fact.id)
-      const level = decideFact(context, area, fact)
+      const decision = decideFact(context, area, fact)
+      const { level } = decision
       const { words = 0 } = fact
       if (level.see > 0 && (about === undefined || findable(fact, level)))
-        found.push({ fact, level, words })
+        found.push({ fact, ...decision, words })
     }
     skip += items.length
     if (
@@ -219,11 +292,13 @@ async function letThrough(
 
 /** What core read from the item itself, without what the model on the Mac wrote about it. */
 function withoutModelText(area: LookArea, text: Text): Text {
-  const { id, who, names, when, about, length } = text
+  const { id, who, names, people, when, about, length, sent } = text
   return {
     id,
+    ...(sent === undefined ? {} : { sent }),
     ...(who === undefined ? {} : { who }),
     ...(names === undefined ? {} : { names }),
+    ...(people === undefined ? {} : { people }),
     ...(when === undefined ? {} : { when }),
     // A text conversation has no subject, so its line is the model's.
     ...(about === undefined || area === "texts" ? {} : { about }),
@@ -243,41 +318,107 @@ function withoutAddresses(text: string): string {
 
 /** The words of a view that a search looks through: none of them stand for something hidden. */
 const plainWords = (value: unknown): string =>
-  typeof value === "string" ? value.replaceAll(HIDDEN, "\n") : ""
+  typeof value === "string"
+    ? withoutStandIns(value).replaceAll(HIDDEN, "\n")
+    : ""
+
+/** What stands for whom an item is from or with; undefined where a name the owner lists shows. */
+function whoAs(
+  context: AssistantContext,
+  area: LookArea,
+  text: Text,
+  plainly = false
+): readonly AccessSegment[] | undefined {
+  if (area !== "money") return whoOn(context, text.people ?? [], plainly)
+  const to = payee(context, text.who)
+  return to.length === 0 ? undefined : whoOn(context, to)
+}
+
+/** Core does not go by the title of a mail that may be the party's own. */
+export const isPrivate = (
+  { policy }: AssistantContext,
+  { fact, own }: Pick<Decided, "fact" | "own">
+): boolean =>
+  fact.sensitive ||
+  (own === undefined &&
+    sensitiveText(fact.titled ?? "", sensitiveWords(policy.sensitivity)))
 
 function itemView(
   context: AssistantContext,
-  { fact, level }: Pick<Decided, "fact" | "level">,
+  area: LookArea,
+  { fact, level, own, plainly }: Decided & { plainly: boolean },
   text: Text,
   words: readonly string[],
-  given: readonly string[]
+  { given, answers = "" }: { given: readonly string[]; answers?: string }
 ): Record<string, string | boolean> | undefined {
+  const { hide } = level
+  const standsFor = hide.includes("people")
+    ? whoAs(context, area, text, own?.whoPlainly ?? plainly)
+    : undefined
+  const names = [
+    ...(text.names ?? []),
+    ...(text.people ?? []).flatMap(({ name }) => name ?? []),
+    // Core leaves the words of it in the text, as it does those of a name.
+    ...(own === undefined || text.who === undefined ? [] : [text.who]),
+  ]
+  const owners = sensitiveWords(context.policy.sensitivity)
+  // A file that came with a mail is called by its own name, and not by the subject.
+  const about =
+    own === undefined || fact.partOf !== undefined
+      ? text.about
+      : own.about(owners.terms)
+  // The party knows what it wrote, so of the mail that was sent there is nothing to give.
+  const content = (value: string | undefined) =>
+    value === undefined || own === undefined
+      ? value
+      : text.sent === true
+        ? HIDDEN
+        : own.upToQuote(value)
+  const [every, summary] = [content(text.text), content(text.summary)]
   const item: AccessItem = {
     id: fact.id,
-    names: text.names ?? [],
-    sensitive: fact.sensitive,
+    names,
+    sensitive: isPrivate(context, { fact, own }),
     length: Math.min(fact.length, text.length ?? fact.length),
-    ...(text.who === undefined ? {} : { who: text.who }),
-    ...(Number.isFinite(Date.parse(text.when ?? ""))
-      ? { when: text.when }
-      : {}),
-    ...(text.about === undefined ? {} : { about: text.about }),
-    ...(text.text === undefined ? {} : { text: text.text }),
-    ...(text.summary === undefined ? {} : { summary: text.summary }),
+    // `whoAs` stands for it. That a mail is withheld must say nothing about the name behind that.
+    ...(text.who === undefined
+      ? {}
+      : { who: own === undefined ? text.who : "" }),
+    ...(standsFor === undefined ? {} : { whoAs: standsFor }),
+    ...(text.when === undefined ? {} : { when: text.when }),
+    ...(about === undefined ? {} : { about }),
+    ...(answers === "" ? {} : { answers }),
+    ...(every === undefined ? {} : { text: every }),
+    ...(summary === undefined ? {} : { summary }),
   }
   const view = viewItem(item, level, {
-    ...sensitiveWords(context.policy.sensitivity),
+    ...owners,
     given,
+    ...peopleOn(context, {
+      hide,
+      people: area === "money" ? payee(context, text.who) : text.people,
+      names,
+      plainly,
+    }),
   })
   if (view === undefined || view === "count") return undefined
   const plain = plainView(view)
-  // An id can be a phone number or an address, and no tool takes one from here.
-  delete plain["id"]
+  // An id can be a phone number or an address, and no tool takes one, but for a text the party may
+  // answer: `propose_text` names who it goes to by the item, which says nothing of them.
+  if (view.withheld === true || !answerable(context, area, fact))
+    delete plain["id"]
   // Core shortens the longest texts to fit its answer, after it found the words in the whole.
   const short = text.text !== undefined && text.text.length < fact.length
-  if (level.hide.includes("contact"))
+  if (hide.includes("contact"))
     for (const [key, value] of Object.entries(plain))
       if (typeof value === "string") plain[key] = withoutAddresses(value)
+  if (own !== undefined) {
+    // Read by itself, as every word in it is the party's: a name on the mail may stand in it.
+    if (view.about !== undefined && fact.partOf === undefined)
+      plain["about"] = own.about(owners.terms)
+    if (typeof plain["text"] === "string")
+      plain["text"] = own.withoutOwn(plain["text"])
+  }
   if (
     words.length > 0 &&
     (view.withheld === true ||
@@ -290,7 +431,7 @@ function itemView(
     return undefined
   for (const [key, value] of Object.entries(plain))
     if (typeof value === "string" && value.length > TEXT_MOST) {
-      plain[key] = cutToWords(value, TEXT_MOST)
+      plain[key] = wholeStandIns(cutToWords(value, TEXT_MOST))
       plain["cut"] = true
     }
   if (
@@ -302,22 +443,49 @@ function itemView(
   return plain
 }
 
-/** Every password one of these items gives away, for hiding it in all of them. */
-const passwordsIn = (texts: Iterable<Text>): string[] =>
-  [...texts].flatMap(({ about = "", text, summary }) =>
-    secretsOf([{ text: about }, { text: text ?? summary ?? "", under: about }])
-  )
+/**
+ * Every password one of these items gives away, for hiding it in all of them; `answers` is what an
+ * item is an answer to. In one of the party's own a name can stand where a password would, and to
+ * hide that elsewhere would say whose it is.
+ */
+export const passwordsIn = (
+  items: Iterable<Decided>,
+  texts: ReadonlyMap<string, Text>,
+  answers: (item: Decided) => string = () => ""
+): string[] =>
+  [...items].flatMap((item) => {
+    const { about = "", text, summary } = texts.get(item.fact.id) ?? { id: "" }
+    return item.own === undefined
+      ? secretsOf([
+          { text: about },
+          {
+            text: text ?? summary ?? "",
+            under: `${about}\n${answers(item)}`.trim(),
+          },
+        ])
+      : []
+  })
 
-/** What core reads of these items, only the parts the rules let through. */
-async function textsOf(
+/**
+ * What core reads of these items, only the parts the rules let through. `all` are those of the whole
+ * answer, when that takes more than one job: a password one of them gives away is hidden in every
+ * one, but for those of the party's own, as in `passwordsIn`. Undefined when it gave no answer, or
+ * started again meanwhile and does not know what it reported.
+ */
+export async function textsOf(
   core: AskCore,
-  items: readonly Decided[]
+  items: readonly Decided[],
+  all: readonly Decided[] = items
 ): Promise<ReadonlyMap<string, Text> | undefined> {
+  const asked = new Set(items.map(({ fact }) => fact.id))
+  const beside = all.flatMap(({ fact: { id, version }, own }) =>
+    asked.has(id) || own !== undefined ? [] : [{ id, version }]
+  )
   const texts = validateGateAssistantLookTexts(
     await core(
       {
         kind: "look_texts",
-        items: items.map(({ fact, level }) => {
+        items: items.map(({ fact, level, own }) => {
           const zone = seeZone(level.see)
           return {
             id: fact.id,
@@ -326,22 +494,92 @@ async function textsOf(
               zone === "nothing" || zone === "count" ? PARTS.who : PARTS[zone],
             cap: summaryCap(level.see, fact.length),
             hide: [...level.hide],
+            ...(own === undefined ? {} : { own: true }),
           }
         }),
+        ...(beside.length === 0 ? {} : { beside }),
       },
       TEXTS_TIMEOUT_MS
     )
   )
-  return texts.ok
+  return texts.ok && !texts.value.items.some(({ unknown }) => unknown === true)
     ? new Map(texts.value.items.map((text) => [text.id, text]))
     : undefined
+}
+
+/**
+ * An item as the party gets it by what is decided `now`. What the model wrote was hidden from as the
+ * rules were when it was `asked`, so it is left out once they hide more. `same` tells whether the
+ * rules are still those the call began with, `plainly` that hidden people get no stand-in, and
+ * `answers` is what the item is an answer to.
+ */
+export function viewNow(
+  context: AssistantContext,
+  area: LookArea,
+  {
+    fact,
+    asked,
+    now,
+  }: { fact: Fact; asked: Pick<AccessDecision, "hide">; now: Decision },
+  found: Text,
+  words: readonly string[],
+  {
+    given,
+    same,
+    plainly,
+    answers,
+  }: {
+    given: readonly string[]
+    same: () => boolean
+    plainly: boolean
+    answers?: string
+  }
+): Record<string, string | boolean> | undefined {
+  // A name in it is a password too, left there because people were to be hidden.
+  const left = found.left === true
+  if (left && !same()) return undefined
+  const hide = [...(left ? asked : now.level).hide]
+  return itemView(
+    context,
+    area,
+    { ...now, fact, level: { ...now.level, hide }, plainly },
+    hide.every((kind) => asked.hide.includes(kind))
+      ? found
+      : withoutModelText(area, found),
+    words,
+    { given, ...(answers === undefined ? {} : { answers }) }
+  )
+}
+
+/**
+ * The item as the party gets it, decided again: the owner may have closed it while core was writing.
+ * `given` are the passwords to hide in it, `words` those a search has to find in it. `same` tells
+ * whether the rules are still those the call began with.
+ */
+export function givenView(
+  context: AssistantContext,
+  area: LookArea,
+  { fact, level: asked }: Decided,
+  found: Text,
+  given: readonly string[],
+  { same, words = [] }: { same: () => boolean; words?: readonly string[] }
+): Record<string, string | boolean> | undefined {
+  const now = decideFact(context, area, fact, found.when)
+  return now.level.see <= 10
+    ? undefined
+    : viewNow(context, area, { fact, asked, now }, found, words, {
+        given,
+        same,
+        // A stand-in would say who somebody is whose name shows in other mail.
+        plainly: now.own !== undefined || !now.level.hide.includes("people"),
+      })
 }
 
 export async function look(
   args: Args,
   context: AssistantContext
 ): Promise<ToolResult> {
-  onlyKeys(args, ["area", "about", "days", "limit"])
+  onlyKeys(args, ["area", "about", "days", "limit", "owed"])
   const area = oneOf(args, "area", LOOK_AREAS, undefined)
   const about = optionalText(args, "about", {
     min: 1,
@@ -351,21 +589,34 @@ export async function look(
   })
   const days = optionalInteger(args, "days", 1, MOST_DAYS) ?? DEFAULT_DAYS
   const limit = optionalInteger(args, "limit", 1, LOOK_MOST) ?? DEFAULT_LIMIT
+  const owed = optionalBoolean(args, "owed") ?? false
+  if (owed && !OWED_AREAS.includes(area))
+    throw new ArgumentError(`owed is only for ${OWED_AREAS.join(" and ")}`)
   if (widest(context.access().layers, area, context.party).see === 0)
     return NOT_FOR_YOU
+  const away: ToolResult = { outcome: "failed", message: UNAVAILABLE }
+  // Which conversations are open, for texts.
+  const choice = (): string | undefined =>
+    area === "texts" ? choiceInForce(context.db) : ""
+  const chosen = choice()
+  if (chosen === undefined) return away
   const dates = datesIn(context, area)
   const words = searchWords(about)
   const core = askCore(context)
+  const later = givenLater(context.people)
+  const views: AssistantContext = { ...context, people: later.people }
   const search = words.length > 0 ? about : undefined
+  const same = rulesHeld(context)
   const matched = await letThrough(context, core, {
     area,
+    owed,
     about: search,
     days: dates === "all" ? days : MOST_DAYS,
     // Its order says when an item without a date was, unless every one is without.
     enough: search !== undefined || dates === "some" ? undefined : limit + 1,
     page: search !== undefined || limit > DEFAULT_LIMIT ? LARGE_PAGE : PAGE,
   })
-  if (matched === undefined) return { outcome: "failed", message: UNAVAILABLE }
+  if (matched === undefined) return away
   const waiting =
     dates === "some"
       ? datedFirst(
@@ -391,21 +642,14 @@ export async function look(
     // gives away is hidden in all of them, and only core has seen it.
     const answer = [...kept.map(({ item }) => item), ...readable]
     const texts = await textsOf(core, answer)
-    if (texts === undefined) return { outcome: "failed", message: UNAVAILABLE }
-    const given = passwordsIn(texts.values())
+    if (texts === undefined) return away
+    const given = passwordsIn(answer, texts)
     kept = []
     let length = 0
     for (const item of answer) {
-      const { fact, level: asked } = item
-      const found = texts.get(fact.id)
-      // Decided again: the owner may have closed it while core was writing.
-      const level = decideFact(context, area, fact)
-      if (found === undefined || level.see <= 10) continue
-      // What the model wrote was hidden from as the rules were when it was asked.
-      const text = level.hide.every((hide) => asked.hide.includes(hide))
-        ? found
-        : withoutModelText(area, found)
-      const view = itemView(context, { fact, level }, text, words, given)
+      const found = texts.get(item.fact.id)
+      const view =
+        found && givenView(views, area, item, found, given, { same, words })
       if (view === undefined) continue
       length += JSON.stringify(view).length
       if (length > ANSWER_MOST) {
@@ -415,7 +659,16 @@ export async function look(
       kept.push({ item, view })
     }
   }
-  const items = kept.map(({ view }) => view)
+  // What core read may be of a conversation the owner closed meanwhile.
+  if (choice() !== chosen) return away
+  const items = kept.map(({ view }) =>
+    Object.fromEntries(
+      Object.entries(view).map(([key, value]) => [
+        key,
+        typeof value === "string" ? later.settle(value) : value,
+      ])
+    )
+  )
   append(context.db, {
     actor: "gate",
     action: `assistant.looked.${area}`,

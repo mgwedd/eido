@@ -14,6 +14,14 @@ const WINDOWS = [INBOX_STATE_DAYS, 14, 7, 3, 1] as const
 
 const encoder = new TextEncoder()
 
+/** The id the index stores for a Message-ID header: the same parser reads both. */
+export async function sourceRef(messageId: string): Promise<string> {
+  const parsed = await parseMessage(
+    encoder.encode(`Message-ID: ${messageId}\r\n\r\n`)
+  )
+  return parsed.messageId ?? messageId
+}
+
 /**
  * Reads what a mailbox's messages that the gate gives an id, its Message-ID header or the fallback,
  * are stored under: that id as the same parser reads it, or as `sharedRef` has it. One in the sent
@@ -34,10 +42,7 @@ function refReader(
   )
   const mailbox = mailboxId.trim().toLowerCase()
   return async (messageId) => {
-    const parsed = await parseMessage(
-      encoder.encode(`Message-ID: ${messageId}\r\n\r\n`)
-    )
-    const id = parsed.messageId ?? messageId
+    const id = await sourceRef(messageId)
     const mails = stored.all(id, mailbox)
     const received = mails.filter((row) => row["sent"] === 0)
     const refs = (received.length > 0 ? received : mails).map((row) =>

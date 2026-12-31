@@ -583,6 +583,38 @@ describe("startAssistantAgent", () => {
     await agent.stop()
     expect(Date.now() - started).toBeLessThan(1000)
   })
+
+  it("says when the relay answers and when it stops, once for each, and not because it stops itself", async () => {
+    const down = () => {
+      throw new TypeError("fetch failed")
+    }
+    const quiet = () => new Response(null, { status: 204 })
+    const refused = () => new Response(null, { status: 401 })
+    // A relay that refuses the token was reached, but no call gets through: nothing changes.
+    const fake = relay([
+      down,
+      down,
+      refused,
+      quiet,
+      quiet,
+      down,
+      refused,
+      quiet,
+    ])
+    const links: boolean[] = []
+    const agent = startAssistantAgent({
+      setting: { host: "127.0.0.1", port: 23927 },
+      token: () => Promise.resolve("tok-123"),
+      handle: () => Promise.resolve(undefined),
+      onLink: (up) => links.push(up),
+      log: () => undefined,
+      fetch: fake.fetchImpl,
+      sleep: noSleep,
+    })
+    await settle()
+    await agent.stop()
+    expect(links).toEqual([false, true, false, true])
+  }, 30_000)
 })
 
 describe("an answer the relay did not take", () => {

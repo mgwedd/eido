@@ -27,6 +27,9 @@ export const QWEN_SIZE = 22134528992
 export const OSS_SHA =
   "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901"
 export const OSS_SIZE = 12109566624
+export const E4B_SHA =
+  "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee"
+export const E4B_SIZE = 5154941280
 export const ASSET_SHA =
   "791eb0200a7c846ca925b6274fc21f0f21f537fda2924cc5a47402655816f56e"
 export const HOME = "/Users/u"
@@ -34,15 +37,18 @@ export const ROOT = `${HOME}/Library/Application Support/eido-dev`
 export const MODEL = `${ROOT}/models/gemma-4-26B_q4_0-it.gguf`
 export const QWEN = `${ROOT}/models/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf`
 export const OSS = `${ROOT}/models/gpt-oss-20b-MXFP4.gguf`
+export const E4B = `${ROOT}/models/gemma-4-E4B_q4_0-it.gguf`
 export const BIN = `${ROOT}/llama.cpp/b11149/llama-server`
 export const SETTINGS = `${ROOT}/stack.env`
 export const PROFILES = `${ROOT}/profiles.lock`
 export const RECORD = `${ROOT}/verified-profiles`
 export const PLIST = `${HOME}/Library/LaunchAgents/com.eido.llama-server.plist`
+export const SMALL_PLIST = `${HOME}/Library/LaunchAgents/com.eido.llama-server-small.plist`
 export const VERSION = "version: 0.5.0-dev (build 11149, commit d2e54583c)\n"
 export const REFERENCE = "<|turn>user\nThanks.<turn|>\n<|turn>model\n"
 export const QWEN_PASS = `qwen3.6-35b-a3b ${QWEN_SHA} b11149\n`
 export const PRINT = "launchctl print gui/501/com.eido.llama-server"
+export const SMALL_PRINT = `${PRINT}-small`
 export const OK: RunResult = { code: 0, stdout: "", stderr: "" }
 export const WIN: Platform = { os: "win32", arch: "x64" }
 
@@ -88,6 +94,8 @@ export type Options = {
   env?: Record<string, string>
   platform?: Platform
   uid?: number
+  /** The machine's memory in bytes; 36 GB unless given. */
+  totalMemory?: number
   /** The st_mode the settings store sees for an existing file. */
   settingsMode?: number
 }
@@ -96,8 +104,13 @@ export const SIZES: Record<string, number> = {
   [MODEL]: SIZE,
   [QWEN]: QWEN_SIZE,
   [OSS]: OSS_SIZE,
+  [E4B]: E4B_SIZE,
 }
-export const SHAS: Record<string, string> = { [QWEN]: QWEN_SHA, [OSS]: OSS_SHA }
+export const SHAS: Record<string, string> = {
+  [QWEN]: QWEN_SHA,
+  [OSS]: OSS_SHA,
+  [E4B]: E4B_SHA,
+}
 
 const norm = (p: string) => p.replace(/\\/g, "/")
 
@@ -181,7 +194,7 @@ export function harness(o: Options = {}) {
     },
     fetch: (url, init) => {
       const path = new URL(url).pathname
-      requests.push(init === undefined ? url : `${url} ${init.body}`)
+      requests.push(init?.body === undefined ? url : `${url} ${init.body}`)
       const entry = http[path]
       const answer = Array.isArray(entry)
         ? entry.length > 1
@@ -236,6 +249,7 @@ export function harness(o: Options = {}) {
     home: HOME,
     platform: o.platform ?? { os: "darwin", arch: "arm64" },
     uid: o.uid ?? 501,
+    totalMemory: o.totalMemory ?? 36 * 1024 ** 3,
     node: "/opt/node",
     launcher: "/repo/infra/llama/bin.ts",
     defaultLockPath: "/repo/infra/model.lock",

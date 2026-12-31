@@ -1,5 +1,5 @@
 /**
- * What core keeps of the owner's routines (ADR 0026).
+ * What core keeps of the owner's routines (ADR 0028).
  * `routine_list`: the last list the gate gave, so the morning brief comes while the gate is down.
  * `routine_runs`: one row per run, written before anything of it happens, so that no restart makes
  *     a second one. `routine_json` is the routine as it was then. `done_at` is when its last step

@@ -2,7 +2,6 @@ import {
   FORBIDDEN_SETTINGS_TOOLS,
   isForbiddenSettingsTool,
   type GateFileRootsRequest,
-  type GateInferenceRoutes,
   type GateSettingsTools,
 } from "@eido/schemas"
 
@@ -40,13 +39,6 @@ export type Ceremony =
       target: "settings-tools"
       route: "/permissions/tools/prepare"
       payload: GateSettingsTools
-      replaces: string
-    }
-  | {
-      purpose: "policy.set"
-      target: "inference-routes"
-      route: "/inference/routes/prepare"
-      payload: GateInferenceRoutes
       replaces: string
     }
   | {

@@ -27,7 +27,7 @@ import type { ProposalRequest, ProposalResult } from "../propose/propose"
 import type { StepResult } from "./store"
 import type { RoutineModel, WriteTargets } from "./types"
 
-// What one step of a routine does with the model on the Mac (ADR 0026). `ask` only searches and
+// What one step of a routine does with the model on the Mac (ADR 0028). `ask` only searches and
 // answers: it is given nothing that could change anything. `write` ends in the gate, which makes
 // what the model wrote wait for the owner.
 
@@ -149,12 +149,12 @@ function withoutPasswords(
       title: String(row?.["title"] ?? ""),
       text: String(row?.["body"] ?? ""),
     }
-    const shown = itemWithoutSecrets(kept, undefined, given)
+    const shown = itemWithoutSecrets(kept, undefined, { given })
     return {
       item: (whole) =>
         whole.title === kept.title && whole.text === kept.text
           ? shown
-          : itemWithoutSecrets(whole, undefined, given),
+          : itemWithoutSecrets(whole, undefined, { given }),
       person: (who) => who,
       when: true,
     }

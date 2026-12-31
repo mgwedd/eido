@@ -36,7 +36,7 @@ The steps below set up the whole stack on the Mac that will host Eido. Run them 
 - Node 24 and pnpm 10, as in the quickstart.
 - A new password for the gate keychain, saved in your password manager. Step 3 asks for it.
 - The phone that will hold your passkey, on the same tailnet.
-- 12 to 22 GB of free disk for the model, depending on the profile you pick.
+- About 6 GB of free disk for the default model, a 5.2 GB file. The larger ones are 12 to 22 GB.
 
 ### Core stack
 

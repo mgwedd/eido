@@ -4,7 +4,17 @@ import { ACCESS_AREAS } from "@eido/schemas"
 import type { AccessArea, SensitiveWords } from "@eido/schemas"
 import { queuedModelClient } from "../extraction/ingest"
 import { SENSITIVE_TERMS } from "../propose/sensitivity"
-import { dropSummaries, pruneAccess, readSummary, summarized } from "./cache"
+import { writeQueueFor } from "../db/write-queue"
+import {
+  dropReplies,
+  dropSummaries,
+  pruneAccess,
+  readSummary,
+  summarized,
+} from "./cache"
+import { awaitedItems, keyOf, placeOf, settleItem } from "./feed"
+import { NOBODY_LISTED, listedOn } from "./listed"
+import type { Listed } from "./listed"
 import { judgeUnit, judgedUnit, summarizeUnit } from "./model"
 import type { AccessModel } from "./model"
 import {
@@ -15,11 +25,12 @@ import {
   summaryKey,
   topicsIn,
   unitNamesSensitive,
+  wordsOf,
 } from "./rules"
 import type { AccessLayers } from "./rules"
 import { SENSITIVE_TOPIC, matchesOf } from "./topics"
 import type { AccessTopic, Sure } from "./topics"
-import type { SummaryWanted } from "./summary"
+import type { HiddenFrom, SummaryWanted } from "./summary"
 import { breathe } from "./text"
 import { unitKey } from "./units"
 import type { AccessUnit, UnitReader, UnitRef } from "./units"
@@ -75,6 +86,8 @@ export interface Ahead {
    * ships with.
    */
   words: () => SensitiveWords
+  /** The people on an item whose names the rules let everyone see. Before any came, nobody. */
+  listed: (unit: AccessUnit) => Listed
   /** Whether the rules give anyone anything in an area. Before any came, they give nothing. */
   opensArea: (area: AccessArea) => boolean
   /** Puts an item first: somebody asked for it and it was not ready. */
@@ -94,6 +107,8 @@ export function createAhead(deps: AheadDeps): Ahead {
   const abort = new AbortController()
   const { signal } = abort
   const wanted = new Map<string, Wanted>()
+  /** What was asked of an item and the model gave nothing for: tried again when it is due. */
+  const lacking = new Map<string, Wanted>()
   const failing = new Map<string, { failures: number; retryAt: number }>()
   /** Files and mails with everything ready under these rules. Only who their sender is changes. */
   const done = new Set<string>()
@@ -106,6 +121,8 @@ export function createAhead(deps: AheadDeps): Ahead {
   let dropping: Promise<void> = Promise.resolve()
   /** The model last heard of, by whose judgements a summary may have to go. */
   let modelId: string | undefined
+
+  const listed = (unit: AccessUnit): Listed => listedOn(layers ?? [], unit)
 
   /** Prepares one item: whether the model was asked, and whether nothing is missing now. */
   async function prepare(
@@ -137,12 +154,18 @@ export function createAhead(deps: AheadDeps): Ahead {
         wantedNow.set(summaryKey(one), one)
       return [...wantedNow.values()]
     }
+    const shown = listed(unit)
+    const hiddenFrom = (from: Omit<SummaryWanted, "length">): HiddenFrom => ({
+      ...from,
+      ...words,
+      listed: from.bare === undefined ? shown : NOBODY_LISTED,
+    })
     const unwritten = (): SummaryWanted[] =>
       unit.text === ""
         ? []
         : summariesNow().filter(
-            ({ length, hide }) =>
-              readSummary(db, unit, length, { hide, ...words }, model.modelId)
+            ({ length, ...from }) =>
+              readSummary(db, unit, length, hiddenFrom(from), model.modelId)
                 ?.cap !== length
           )
     if (!missing(judged) && unwritten().length === 0)
@@ -157,10 +180,10 @@ export function createAhead(deps: AheadDeps): Ahead {
       judged = await judgeUnit(asking, unit, asked)
       whole = !missing(judged)
     }
-    for (const { length, hide } of unwritten()) {
+    for (const { length, ...from } of unwritten()) {
       await breathe()
       whole =
-        (await summarizeUnit(asking, unit, length, { hide, ...words })) !==
+        (await summarizeUnit(asking, unit, length, hiddenFrom(from))) !==
           undefined && whole
     }
     if (whole) failing.delete(key)
@@ -206,6 +229,7 @@ export function createAhead(deps: AheadDeps): Ahead {
    * model is there. Where only a judgement could tell, it is asked for first.
    */
   async function dropNow(judge: boolean): Promise<void> {
+    await dropReplies(db, now())
     const rules = layers
     if (rules === undefined) return
     for (const { item, version, sha256 } of summarized(db)) {
@@ -242,6 +266,13 @@ export function createAhead(deps: AheadDeps): Ahead {
     return dropping
   }
 
+  /** A caller that was given the item as it was gets it again with what was made. */
+  async function settle(unit: AccessUnit): Promise<void> {
+    const { area } = unit
+    if (area !== "calendar")
+      await writeQueueFor(db).run(() => settleItem(db, area, keyOf(unit), true))
+  }
+
   async function run(): Promise<void> {
     // Again before each run: one may have been written while the rules changed.
     await dropClosed(modelId !== undefined)
@@ -262,12 +293,18 @@ export function createAhead(deps: AheadDeps): Ahead {
       await breathe()
       signal.throwIfAborted()
       const unit = reader.read(ref)
+      if (unit === undefined) return true
       await breathe()
-      const result =
-        unit === undefined ? undefined : await prepare(unit, first, model)
-      if (result?.asked === true) asked += 1
-      if (ref.kind === "document" && result?.whole === true)
-        done.add(ref.sha256)
+      const key = unitKey(unit)
+      const wants = first ?? lacking.get(key)
+      const { asked: used, whole } = await prepare(unit, wants, model)
+      if (used) asked += 1
+      if (whole) {
+        lacking.delete(key)
+        await settle(unit)
+        if (ref.kind === "document") done.add(ref.sha256)
+      } else if (wants !== undefined && lacking.size < MAX_WANTED)
+        lacking.set(key, wants)
       return asked < ITEMS_PER_RUN
     }
     for (const [key, first] of [...wanted]) {
@@ -275,6 +312,13 @@ export function createAhead(deps: AheadDeps): Ahead {
       // Closed since somebody asked for it.
       if (rules === undefined || !opensArea(rules, first.area)) continue
       if (!(await next(first.ref, first))) break
+    }
+    // What an earlier core promised too: a caller still waits for these.
+    for (const { area, key } of awaitedItems(db)) {
+      if (asked >= ITEMS_PER_RUN) break
+      const ref = placeOf(db, area, key)
+      if (ref !== undefined && reader.placed(ref) !== undefined) await next(ref)
+      else await writeQueueFor(db).run(() => settleItem(db, area, key, false))
     }
     if (rules !== undefined) {
       // An area closed to everyone is not looked in at all.
@@ -333,13 +377,7 @@ export function createAhead(deps: AheadDeps): Ahead {
 
   return {
     learn(access) {
-      if ("terms" in access)
-        words = {
-          terms: Object.fromEntries(
-            access.terms.map((one) => [one.subject, one.words])
-          ),
-          flags: access.patterns ?? [],
-        }
+      if ("terms" in access) words = wordsOf(access)
       const told = JSON.stringify([access.layers, words])
       if (told === known) return
       known = told
@@ -348,6 +386,7 @@ export function createAhead(deps: AheadDeps): Ahead {
       schedule()
     },
     words: () => words,
+    listed,
     opensArea: (area) => layers !== undefined && opensArea(layers, area),
     want(unit, topics, summary) {
       want(unit, topics, summary)

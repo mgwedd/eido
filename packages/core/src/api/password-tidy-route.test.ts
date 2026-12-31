@@ -252,7 +252,7 @@ describe("one item of the password notice", () => {
       { id: "proton", source: "proton", inbox: "read" }
     )
     await syncTexts(db, fixture.property.id, [
-      text("t1", "2030-01-06T09:00:00.000Z", `gate passcode: ${SECRET}`),
+      text("t1", "2030-01-06T09:00:00.000Z", `gate password: ${SECRET}`),
     ])
     await find()
     const { items } = await notice()

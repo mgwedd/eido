@@ -3,6 +3,8 @@ import { act, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { AccessEditor } from "../components/access/access-editor"
+import { NameForm } from "../components/inbox/change-sentence"
+import { KeyForm } from "../components/inference-key-form"
 import { ProtonDriveView } from "../components/proton-drive-view"
 import { QueueEditForm } from "../components/queue-edit-sheet"
 import { UnsavedWorkProvider } from "../components/things/context"
@@ -89,6 +91,23 @@ test("an edited proposal, until it is as it was", async () => {
   expect(unsaved.size).toBe(0)
 })
 
+test("a name being typed for a group of mail, until it is as it was", async () => {
+  await show(
+    <NameForm
+      label="Group name"
+      initial="Receipts"
+      problem={() => undefined}
+      onSave={() => undefined}
+      onCancel={() => undefined}
+    />
+  )
+  expect(unsaved.size).toBe(0)
+  type("input", "Bills")
+  expect(unsaved.size).toBe(1)
+  type("input", "Receipts")
+  expect(unsaved.size).toBe(0)
+})
+
 test("changed access rules, until the editor is gone", async () => {
   await show(
     <AccessEditor
@@ -146,5 +165,25 @@ test("a changed routine and a sentence for a new one, until each is let go of", 
   type("textarea", "Every Friday, look up what waits")
   expect(unsaved.size).toBe(1)
   press("All routines")
+  expect(unsaved.size).toBe(0)
+})
+
+test("a provider's key, until it was sent and the field is empty again", async () => {
+  await show(
+    <KeyForm
+      vendor="openai"
+      busy={false}
+      problemId={undefined}
+      onSign={() => Promise.resolve()}
+      onCancel={() => undefined}
+    />
+  )
+  expect(unsaved.size).toBe(0)
+  type('input[type="password"]', "example-key-0000")
+  expect(unsaved.size).toBe(1)
+  await act(async () => {
+    container.querySelector("form")?.requestSubmit()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
   expect(unsaved.size).toBe(0)
 })

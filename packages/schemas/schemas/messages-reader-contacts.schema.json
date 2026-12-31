@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MessagesReaderContacts",
+  "description": "Result of the reader's ask_contacts op: the Contacts permission after macOS asked the owner, or as it already was.",
+  "type": "object",
+  "properties": {
+    "contacts": {
+      "type": "string",
+      "enum": ["granted", "denied", "not_asked"]
+    }
+  },
+  "required": ["contacts"],
+  "additionalProperties": false
+}

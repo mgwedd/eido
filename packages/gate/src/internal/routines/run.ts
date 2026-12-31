@@ -35,7 +35,8 @@ import { foresee, intentStatus, latestOf, propose } from "../intents"
 import type { ProposeInput } from "../intents"
 import type { MailSender } from "../mail-senders"
 import type { MessagesReader } from "../messages/reader-client"
-import { messagesSendRefusal } from "../messages/refusal"
+import { checkProposedSend } from "../messages/proposal"
+import type { MessagesSendCheck } from "../messages/proposal"
 import { isExecuting } from "../phone/approvals"
 import type { ForbiddenReason, Policy } from "../policy"
 import { mayHaveRun } from "../restored"
@@ -53,7 +54,7 @@ import {
 import { verifiedRoutines } from "./table"
 import { emailOf, todoOf } from "./words"
 
-// One step of one run of a routine (ADR 0026). Core says which routine, which run and which step,
+// One step of one run of a routine (ADR 0028). Core says which routine, which run and which step,
 // and the gate looks up the rest in the list the owner saved. So core can ask only for what is
 // there, on a day it is there for, and once. The change itself goes through `propose` like any of
 // eido's own: a routine has no access of its own.
@@ -267,8 +268,8 @@ async function inputOf(
     if (request.intent === undefined)
       return refused("invalid", "this step needs the change that was written")
     const { intent, sensitivity } = request
-    const messagesRefusal = await textRefusal(gate, intent)
-    return messagesRefusal === "unavailable"
+    const messages = await textCheck(gate, intent)
+    return messages === "unavailable"
       ? refused("connection", "the Messages reader is not available")
       : {
           ok: true,
@@ -278,7 +279,7 @@ async function inputOf(
             origin: "proactive",
             waits: true,
             ...(sensitivity === undefined ? {} : { sensitivity }),
-            ...(messagesRefusal === undefined ? {} : { messagesRefusal }),
+            ...(messages === undefined ? {} : { messages }),
           },
         }
   }
@@ -303,17 +304,17 @@ async function inputOf(
   return { ok: true, input: { ...about, intent, origin: "task", waits: true } }
 }
 
-/** Why the conversation of a text cannot be sent to, or `unavailable` when nobody can say. */
-async function textRefusal(gate: RoutineRunState, intent: unknown) {
+/** What the gate finds out about a text before it stores it, or `unavailable` when nobody can say. */
+async function textCheck(
+  gate: RoutineRunState,
+  intent: unknown
+): Promise<MessagesSendCheck | "unavailable" | undefined> {
   const checked = validateIntent(intent)
   if (!checked.ok || checked.value.kind !== "messages.send") return undefined
   try {
     return gate.messages === undefined
       ? "unavailable"
-      : messagesSendRefusal(
-          checked.value.args,
-          await gate.messages.conversations()
-        )
+      : await checkProposedSend(gate.db, gate.messages, checked.value.args)
   } catch {
     return "unavailable"
   }

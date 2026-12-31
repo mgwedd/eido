@@ -71,9 +71,15 @@ const idOf = (reply: { structuredContent: Record<string, unknown> }) =>
 describe("what a client is told", () => {
   it("asks every proposing tool for a key, and says when to use it again", async () => {
     const tools = await connect().list()
-    // A suggested routine is no proposal, and the same one is never kept twice.
+    const group = tools.find(({ name }) => name === "propose_group")
+    expect(group?.annotations["idempotentHint"]).toBe(true)
+    expect(JSON.stringify(group?.inputSchema)).toContain('"request_key"')
     const proposing = tools.filter(
-      ({ name }) => name.startsWith("propose_") && name !== "propose_routine"
+      // A suggested routine is no proposal, and the same one is never kept twice.
+      ({ name }) =>
+        name.startsWith("propose_") &&
+        name !== "propose_group" &&
+        name !== "propose_routine"
     )
     const names = proposing.map(({ name }) => name)
     expect(proposing.length).toBeGreaterThan(3)
