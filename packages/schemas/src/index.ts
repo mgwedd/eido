@@ -655,7 +655,7 @@ export {
   areasInWords,
   hideInWords,
   levelWords,
-  shortLevelWords,
+  seeShort,
   possibleAreas,
   repliesSentence,
   ruleSentence,

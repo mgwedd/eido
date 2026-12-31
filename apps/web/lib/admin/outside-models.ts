@@ -41,7 +41,7 @@ export function readsWords(
   const whole = open.filter(
     (area) => decide([rules], { area, groups: [] }, party).see >= LEAST_TO_ASK
   )
-  if (whole.length === ACCESS_AREAS.length) return "All six areas"
+  if (whole.length === ACCESS_AREAS.length) return "All seven areas"
   const parts = open.filter((area) => !whole.includes(area))
   const words = [
     ...(whole.length === 0 ? [] : [inWords(whole)]),

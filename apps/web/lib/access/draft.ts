@@ -17,12 +17,13 @@ import {
   isModelParty,
   itemThing,
   joinReading,
+  LEAST_TO_ASK,
   levelWords,
-  shortLevelWords,
   mostAct,
   noWider,
   parseThing,
   possibleAreas,
+  seeZone,
   SENDER_KINDS,
   type AccessAct,
   type AccessArea,
@@ -44,7 +45,7 @@ import {
 // Editing the access rules (ADR 0023). Every question about who gets what goes to the shared
 // `decide` and `accessChanges`; this only changes the document they read and names what they found.
 
-/** One line of the graph: a thing and a party. */
+/** One cell of the table: a thing and a party. */
 export type AccessPair = { thing: string; party: string }
 
 /** Every party eido knows, then any other the rules draw a line to. */
@@ -69,11 +70,11 @@ export function partiesOf(
 }
 
 /**
- * The parties the graph draws. An AI model eido can ask is on it once a rule or the dial gives it
+ * The parties that have a column. An AI model eido can ask has one once a rule or the dial gives it
  * something, in force or in the draft, or once it is picked: five that get nothing would only be in
  * the way. Every list to pick a party from still has them all.
  */
-export const graphParties = (
+export const shownParties = (
   parties: readonly AccessParty[],
   layers: readonly GateAccessRules[],
   selected: string
@@ -542,21 +543,44 @@ export function stillGives(rules: GateAccessRules, pair: AccessPair): Still[] {
   })
 }
 
-/** What a line starts with when it is drawn from nothing: who and when, all else hidden. */
-const DRAWN = 15
+/**
+ * Whether who and when is all that gets through and both are hidden, so that the words promise what
+ * nobody gets.
+ */
+export const hidesBoth = ({
+  see,
+  hide,
+}: Pick<AccessDecision, "see" | "hide">): boolean =>
+  seeZone(see) === "who" && hide.includes("people") && hide.includes("when")
 
-export function drawLine(
+/**
+ * Sets how much gets through, from what is on screen. Where no more than a count did, everything is
+ * hidden and that was nobody's choice: names and dates then come with the words that promise them.
+ */
+export function setSee(
   rules: GateAccessRules,
   pair: AccessPair,
+  see: number,
   area: AccessArea
 ): GateAccessRules {
-  const party = partiesOf(rules).find((known) => known.id === pair.party)
   const level = levelAt(rules, placeOf(rules, pair.thing, area), pair.party)
-  return party?.reads !== true ||
-    level.see > 0 ||
-    readLimit(rules, pair, area) !== undefined
-    ? rules
-    : setReading(rules, pair, { see: DRAWN, hide: ACCESS_HIDES }, area)
+  const own = lineOf(rules, pair)?.hide
+  const starts =
+    level.see < LEAST_TO_ASK &&
+    see >= LEAST_TO_ASK &&
+    // A rule that hides some and not others is what the owner picked, also while it gives nothing.
+    (own === undefined || own.length === ACCESS_HIDES.length)
+  return setReading(
+    rules,
+    pair,
+    {
+      see,
+      hide: starts
+        ? level.hide.filter((kind) => kind !== "people" && kind !== "when")
+        : level.hide,
+    },
+    area
+  )
 }
 
 /** Adds a group, or puts it in the place of the one with its id. */
@@ -718,15 +742,6 @@ export const levelText = (
       ? "Changes nothing"
       : actShort(level.act)
 
-/** The same where a node is small. What it leaves out, its line draws and its label says. */
-export const shortLevelText = (
-  party: AccessParty,
-  level: AccessDecision
-): string =>
-  party.reads || level.act > 0
-    ? shortLevelWords({ ...level, see: party.reads ? level.see : 0 })
-    : "Changes nothing"
-
 /** Whether two results look and work the same. */
 export const sameLevel = (a: AccessDecision, b: AccessDecision): boolean =>
   a.act === b.act &&
@@ -759,7 +774,7 @@ const linesByThing = (
 }
 
 /**
- * The few of them the graph has room for: the one selected, then what the draft changes, then the
+ * The few of them the table has room for: the one selected, then what the draft changes, then the
  * ones with a line. The rest are in the list.
  */
 export function shownExtras(
