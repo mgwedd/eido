@@ -17,6 +17,7 @@ import { accessView, passwordNotice, tryAnswer } from "./fixtures/access"
 import { listeningView } from "./fixtures/assistant-listening"
 import { chainOk, entry, intentRow } from "./fixtures/activity"
 import { modelList } from "./fixtures/admin-model"
+import { memory } from "./fixtures/memories"
 import { doctorMixed, running, stackAvailable } from "./fixtures/admin-status"
 import { listOf, mainListed } from "./fixtures/ask-threads"
 import { existingCollections, member } from "./fixtures/collections"
@@ -43,6 +44,7 @@ import {
   owner,
 } from "./fixtures/profile"
 import { batchPrepared, batchQueue } from "./fixtures/queue-batch"
+import { routineRuns, routinesView } from "./fixtures/routines"
 import {
   activePasskey,
   backupFresh,
@@ -211,12 +213,18 @@ const ANSWERS: Answers = {
     }))
   ),
   "/api/core/access/try": tryAnswer(),
+  "/api/gate/routines": routinesView(),
+  "/api/core/routines": routineRuns,
   "/api/core/profile": { profile: owner },
   "/api/core/entity-assignments": {
     assignments: [gmailToPersonal, calendarToRental],
   },
   "/api/core/default-entity": { entityId: null },
   "/api/core/connectors/accounts": { accounts: [gmailAccount] },
+  "/api/core/memories": {
+    memories: many(8, (index) => memory(index, `Likes ${String(index)}`)),
+    most: 100,
+  },
   "/api/gate/admin/models": modelList,
   "/api/gate/admin/stack": stackAvailable(running),
   "/api/gate/inference/capabilities": capabilities,
@@ -296,6 +304,7 @@ const SHOWS: Readonly<
   chats: { shows: "Main chat" },
   inbox: { shows: "4,812 to clear", full: "People" },
   access: { shows: "Main dial" },
+  routines: { shows: "Note to the landlord" },
   clean: { shows: "Find the details" },
   names: { shows: "[Person KQR0]" },
   connections: { shows: "of 10 connected" },
@@ -310,6 +319,7 @@ const SHOWS: Readonly<
   passwords: { shows: "Garden papers" },
   drive: { shows: "Boat papers" },
   you: { shows: "Sam Example" },
+  memories: { shows: "Likes 0" },
   model: { shows: "Gemma 4 26B A4B" },
   devices: { shows: "iPhone app" },
   look: { shows: "Dark" },
@@ -421,6 +431,7 @@ const MORE: readonly [ThingKind, string][] = [
   ["names", "2 more"],
   ["connections", "2 more"],
   ["you", "Addresses and businesses"],
+  ["memories", "3 more"],
   ["model", "All models on your Mac"],
   ["devices", "Alerts, recovery and revoked keys"],
   ["look", "23 more shortcuts"],

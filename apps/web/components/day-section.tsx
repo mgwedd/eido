@@ -7,7 +7,7 @@ import { ChevronDown, ChevronRight } from "lucide-react"
 import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { cn } from "@eido/ui/lib/utils"
-import { Dot, ThingRow } from "@/components/things/marks"
+import { MarkColumn, ThingRow } from "@/components/things/marks"
 import { ProblemLine } from "@/components/trace-lines"
 
 /** One part of a thing at full size, under a quiet heading. */
@@ -141,7 +141,7 @@ export function OpenRow({
       href={href}
       className="block rounded-md underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
     >
-      <ThingRow mark={<Dot mark={mark} />} title={title} detail={detail}>
+      <ThingRow mark={<MarkColumn mark={mark} />} title={title} detail={detail}>
         <ChevronRight
           aria-hidden
           className="size-4 shrink-0 text-muted-foreground"

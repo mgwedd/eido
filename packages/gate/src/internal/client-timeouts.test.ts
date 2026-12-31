@@ -4,6 +4,7 @@ import {
   createFileClient,
   createIntentClient,
   createMessagesClient,
+  createRoutineClient,
   createThingsClient,
 } from "./client"
 import { NAMES_TIMEOUT_MS, READER_TIMEOUT_MS } from "./messages/reader-client"
@@ -57,6 +58,14 @@ describe("gate client default timeouts", () => {
     )
     expect(armed).toBeGreaterThan(3 * BRIDGE_SCRIPT_TIMEOUT_MS)
     expect(armed).toBeGreaterThan(2 * FILE_BRIDGE_TIMEOUT_MS)
+  })
+
+  test("the routine client waits longer than a to-do that is added without asking", async () => {
+    const client = createRoutineClient({ socketPath })
+    const armed = await armedTimeout(() =>
+      client.propose("rent-note", { slot: "2027-02-01", step: 0 })
+    )
+    expect(armed).toBeGreaterThan(BRIDGE_SCRIPT_TIMEOUT_MS)
   })
 
   test("the Messages client waits longer than the gate's reader wait", async () => {

@@ -21,6 +21,13 @@ struct PushEventTests {
         #expect(event?.id == "0b6f")
     }
 
+    @Test("a routine's alert is read as its category", arguments: [
+        ("routine_result", PushCategory.routineResult), ("routine_not_run", PushCategory.routineNotRun),
+    ])
+    func readsRoutineAlert(_ category: String, _ expected: PushCategory) {
+        #expect(PushEvent(userInfo: gatePayload(category: category))?.category == expected)
+    }
+
     @Test("a pending approval's push names the approval by its id, read exactly as the gate sent it")
     func readsApprovalId() {
         let approval = "3f2a9c1e-7b4d-4e8a-9f06-1c2d3e4f5a6b"

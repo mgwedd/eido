@@ -1,11 +1,15 @@
 import type { DatabaseSync } from "node:sqlite"
-import type { GateAssistantChanges } from "@eido/schemas"
+import type { AccessArea, GateAssistantChanges } from "@eido/schemas"
 import type { AccessUnit, UnitRef } from "./units"
 
 // Reads the list of changed items that the index's triggers keep (migration v29, #1477). A key
 // names an item for good, whatever version of it is stored.
 
 export type ChangeArea = GateAssistantChanges["areas"][number]["area"]
+
+/** An area that `changes_since` follows: nothing tells of a calendar entry or a memory that changed. */
+export const isFollowed = (area: AccessArea): area is ChangeArea =>
+  area !== "calendar" && area !== "memories"
 
 export interface ChangeRow {
   seq: number

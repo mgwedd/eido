@@ -5,6 +5,7 @@ import type {
   AskFound,
   AskReader,
   CoreApiAskResponse,
+  CoreApiRoutineDraft,
 } from "@eido/schemas"
 import type { Period, SearchHit } from "../index/search"
 import type { InferenceQueue } from "../inference/queue"
@@ -14,6 +15,8 @@ import type { SettingsToolkit, TurnPosture } from "../mcp"
 import type { EntryView } from "../context/assemble"
 import type { ModelClient } from "../inference/types"
 import type { ProposalOutcome } from "../api/proposal-route"
+import type { PromptMemories } from "../memory/prompt"
+import type { Remember } from "../memory/types"
 
 /** Who is asking (ADR 0010). The assistant role is offered read tools only and gets no proposal. */
 export type AskRole = "owner" | "assistant"
@@ -39,6 +42,40 @@ export type AskCitation = SchemaAskCitation
 export type AskCoverage = SchemaAskCoverage
 export type AskResult = CoreApiAskResponse
 
+/** What a chat reply is written with. */
+export interface ChatMemories extends PromptMemories {
+  /**
+   * This turn kept or changed a memory, or its words were kept already, so the reply may say so.
+   * Unset, a reply that claims it is replaced.
+   */
+  kept?: true
+}
+
+/**
+ * What the owner told eido about how they like things, for one turn of theirs (ADR 0027). `ask`
+ * drops it for the assistant role and for anything run for a reader outside the Mac.
+ */
+export interface AskMemory extends ChatMemories {
+  /**
+   * Saves what this message says (`createRemember`). Unset, nothing is ever saved: nobody saw the
+   * message being typed.
+   */
+  remember?: Remember
+  /**
+   * Set by `voiceTurn` alone. The owner speaks: a read-only turn of theirs runs as the assistant
+   * role and still reads them, and none saves one.
+   */
+  spoken?: true
+  /**
+   * Set by a routine's question alone. It is the owner's own sentence, so it reads them, though
+   * what it may draw on is handed to it, and it saves and forgets none: only what the owner types
+   * in the chat counts.
+   */
+  routine?: true
+  /** The owner's message without what it only asks to be kept (`Captured`). */
+  rest?: string
+}
+
 /** The kind of conversation a chat route carries. */
 export type ChatTopic =
   "greeting" | "thanks" | "capabilities" | "followup" | "general"
@@ -50,13 +87,21 @@ export type ChatTopic =
 export type AskChatHandler = (
   question: string,
   topic: ChatTopic,
-  client: ModelClient
+  client: ModelClient,
+  /** Given on an owner's turn: what the reply is written with (`ChatDeps.memory`). */
+  memory?: ChatMemories
 ) => Promise<AskResult>
 
-/** Proposes intents for the owner's request text (`createProposer`, with no picks), until `signal` aborts. */
+/**
+ * Proposes intents for the owner's request text (`createProposer`, with no picks), until `signal`
+ * aborts. `memory` is what a draft may be shaped by (`ProposeDeps.memory`), and `queue` the turn's
+ * own, which keeps the proposer's calls on this Mac when the turn must stay there.
+ */
 export type AskProposer = (
   text: string,
-  signal?: AbortSignal
+  signal: AbortSignal | undefined,
+  memory: PromptMemories | undefined,
+  queue: InferenceQueue
 ) => Promise<ProposalOutcome>
 
 /** What the router sees of the conversation so far; both parts are optional context. */
@@ -78,19 +123,31 @@ export interface AskRoutingDeps {
    */
   propose?: AskProposer
   /**
-   * The conversation so far, for the router only (#1293): recent raw turns and the stored digest.
-   * It goes into the local `ask.route` call and nowhere else.
+   * The routine that the owner's sentence comes to (ADR 0028), for the card in the chat; nothing is
+   * saved. Asked only for an owner's sentence that may ask for one (`asksForRoutine`), before the
+   * routing. Unset, or when the sentence says none, the turn is routed as any other.
    */
-  history?: RouteHistory
+  routine?: (text: string, signal?: AbortSignal) => Promise<CoreApiRoutineDraft>
+  /**
+   * The conversation so far, for the router only (#1293): recent raw turns and the stored digest.
+   * It goes into the local `ask.route` call and nowhere else. Read when the prompt is built, since
+   * the owner may have a turn left out meanwhile.
+   */
+  history?: () => RouteHistory
 }
 
 /** One open document as the model may read it for a reader outside the Mac (ADR 0023). */
 export type SourceView = EntryView
 
-/** What a question from outside the Mac may draw on (ADR 0023). */
+/**
+ * What a question may draw on when it is not the whole index as it is: one from outside the Mac
+ * (ADR 0023), or one of the owner's routines, which reads no password (ADR 0028).
+ */
 export interface AskAccess {
   /** The document sources open to this reader at all. */
   sources: readonly string[]
+  /** The document the question is about: read first, whatever the search finds. */
+  about?: string
   /**
    * The best `enough` documents for a plan's words and period, going by what this reader is given
    * of each, its date too, and by nothing else. Says nothing of what was left out.
@@ -227,8 +284,11 @@ export interface AskDeps {
    * raw passages. Unset, a broad question reads whole members as before.
    */
   digest?: Pick<DigestService, "getDigest">
-  /** Compacted turns from this Ask conversation, included to resolve follow-up questions. */
-  conversation?: readonly Turn[]
+  /**
+   * Compacted turns from this Ask conversation, included to resolve follow-up questions. Read when
+   * a prompt is built, since the owner may have a turn left out meanwhile.
+   */
+  conversation?: () => readonly Turn[]
   /** Maps a document source to its stable tag in this conversation. */
   allocateSourceTag?: (sourceRef: string) => Promise<string>
   /** Configured note root IDs that local notes search and coverage check (default `["notes"]`). */
@@ -242,6 +302,11 @@ export interface AskDeps {
    * (`isSettingsQuestion`) runs in settings mode instead of searching the index.
    */
   settings?: AskSettingsDeps
+  /**
+   * What the owner told eido about how they like things. It is read by the answer, chat and
+   * proposal steps, never by the plan or the route step.
+   */
+  memory?: AskMemory
   /**
    * Stops the turn: a queued job is dropped, a running model call is cut off, nothing more is
    * proposed, and `ask` rejects with the signal's reason. A turn whose proposal the gate had
@@ -294,11 +359,13 @@ export interface AskDeps {
    */
   onMaterial?: (text: string, documents: readonly string[]) => void
   /**
-   * Set for a question from outside the Mac: only documents this opens are searched, read, counted
-   * or cited. The pack is then always focused, since the broad one pulls in documents around a
-   * hit, and no digest is read, since a digest mixes a whole thread.
+   * Set for a question from outside the Mac or from a routine: only documents this opens are
+   * searched, read, counted or cited. The pack is then always focused, since the broad one pulls
+   * in documents around a hit, and no digest is read, since a digest mixes a whole thread.
    */
   access?: AskAccess
+  /** False for a try with `access`: no record of what was read is kept. */
+  store?: boolean
   /**
    * The collection this conversation is bound to (#1303). Set, the search, its counts and the
    * citations cover only the collection's live members, and the direct notes lookup is skipped.

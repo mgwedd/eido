@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { CoreApiMailList, CoreApiMailSender } from "@eido/schemas"
-import { addDays, localParts } from "../brief/local-time"
+import { addDays, localParts } from "@eido/schemas"
 import { ownerAddresses } from "../connectors/mail/sent"
 import { personSender } from "../obligations/replies"
 import type { MailHeaders } from "../obligations/replies"

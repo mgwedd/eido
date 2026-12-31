@@ -102,6 +102,8 @@ describe("thingAskedFor", () => {
     ["my money", "money"],
     ["my password manager", "pass"],
     ["Password manager", "pass"],
+    ["Memories", "memories"],
+    ["what do you know about me?", "memories"],
     ["Hidden names", "names"],
     ["Who is hidden?", "names"],
     ["stand-ins", "names"],
@@ -127,6 +129,7 @@ describe("the Everything list", () => {
     expect(kinds("passkeys devices")).toEqual(["devices"])
     expect(kinds("queue")).toEqual(["waiting"])
     expect(kinds("spending")).toEqual(["money"])
+    expect(kinds("preferences")).toEqual(["memories"])
     expect(kinds("newsletters")).toEqual(["inbox"])
     expect(kinds("zzz")).toEqual([])
   })

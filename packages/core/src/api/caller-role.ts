@@ -261,6 +261,32 @@ const ROUTE_PERMISSIONS: readonly {
     path: /^\/password-notice$/,
     anyOf: ["approval:decide"],
   },
+  // The routines are the owner's: what each found, a try over their own material, and a sentence
+  // turned into one (ADR 0028). None of them saves or changes a routine.
+  { methods: ["GET"], path: /^\/routines$/, anyOf: ["approval:decide"] },
+  {
+    methods: ["POST"],
+    path: /^\/routines\/(try|draft)$/,
+    anyOf: ["approval:decide"],
+  },
+  // Memories are what the owner said about themselves, and they shape every answer (ADR 0027).
+  // Reading them is as much the owner's as writing them, so the assistant role gets neither.
+  {
+    methods: ["GET", "POST", "PATCH", "DELETE"],
+    path: /^\/memories(\/[^/]+)?$/,
+    anyOf: ["approval:decide"],
+  },
+  {
+    methods: ["POST"],
+    path: /^\/memories\/[^/]+\/undo$/,
+    anyOf: ["approval:decide"],
+  },
+  // So is the chat they were said in.
+  {
+    methods: ["GET"],
+    path: /^\/conversations(\/[^/]*)?$/,
+    anyOf: ["approval:decide"],
+  },
   // Only proposes; the owner still approves it at the gate.
   {
     methods: ["POST"],

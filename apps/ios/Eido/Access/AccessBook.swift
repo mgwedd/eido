@@ -2,7 +2,7 @@ import Foundation
 
 /// A part of the owner's life that eido holds. To-dos include Apple Reminders.
 enum AccessArea: String, CaseIterable, Sendable {
-    case email, texts, money, docs, calendar, todos
+    case email, texts, money, docs, calendar, todos, memories
 
     /// The area as a rule names it.
     var thing: String { "area:\(rawValue)" }
@@ -284,7 +284,9 @@ struct AccessDial: Equatable, Sendable {
     /// Edition 2 adds one thing: at Relay, Apple's model reads every word, never a sensitive subject.
     private static let second: [AccessDial] = first.enumerated().map { index, stop in
         guard index == first.count - 1 else { return stop }
-        let row = Dictionary(uniqueKeysWithValues: AccessArea.allCases.map { ($0, level(100, some, 0)) })
+        // No setting opens memories (ADR 0027).
+        let areas = AccessArea.allCases.filter { $0 != .memories }
+        let row = Dictionary(uniqueKeysWithValues: areas.map { ($0, level(100, some, 0)) })
         return AccessDial(name: stop.name, says: stop.says, parties: stop.parties.merging(["apple": row]) { $1 })
     }
 
@@ -327,6 +329,8 @@ enum AccessKinds {
     static func mostAct(_ party: String, _ area: AccessArea) -> Int {
         if AccessParty.isModel(party) { return 0 }
         return switch (party, area) {
+        // No change is made in this area.
+        case (_, .memories): 0
         case ("eido", .money): 0
         case ("eido", .texts): 1
         case ("eido", _): 2

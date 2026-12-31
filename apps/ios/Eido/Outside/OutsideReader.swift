@@ -63,6 +63,7 @@ struct OutsideGift: Equatable, Identifiable, Sendable {
         case "docs": look = ("Documents", "doc.text")
         case "calendar": look = ("Calendar", "calendar")
         case "todos": look = ("To-dos", "checklist")
+        case "memories": look = ("Memories", "lightbulb")
         // An area this app does not know yet is still named.
         default: look = (share.area.capitalized, "square.dashed")
         }

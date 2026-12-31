@@ -256,6 +256,7 @@ describe("offeredTools", () => {
     expect(names(["proposals"])).toEqual([
       "proposal_status",
       "propose_things_todo",
+      "propose_routine",
       "propose_things_schedule",
       "propose_things_complete",
       "propose_things_update",
@@ -325,6 +326,9 @@ describe("offeredTools", () => {
       undefined
     )
     expect(named(all, ["status", "calendar_busy", "proposals"])).toBe(undefined)
+    // It never tells of a memory that changed.
+    expect(named([["memories", 100]], ["look"])).toBe(undefined)
+    expect(named([["memories", 100], ...all], ["look"])).toBe("email, money.")
   })
 
   it("offers questions only where eido can answer from what is open, and names those areas", () => {

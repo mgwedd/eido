@@ -35,6 +35,10 @@ import {
   validateCoreApiDefaultEntityRequest,
   validateCoreApiMailArchiveRequest,
   validateCoreApiMailSenderRequest,
+  validateCoreApiMemoryChange,
+  validateCoreApiMemoryDelete,
+  validateCoreApiMemoryRequest,
+  validateCoreApiMemoryUndo,
   validateCoreApiTextsClearRequest,
   validateCoreApiReplyDraftRequest,
   validateCoreApiProposalRequest,
@@ -136,7 +140,7 @@ import type { SimpleFinAccountsDeps } from "./simplefin-accounts-route"
 import { CONFIRM_CARD_PATH } from "./confirm-card-route"
 import type { ConfirmCardResolver } from "./confirm-card-route"
 import { PROPOSALS_PATH } from "./proposal-route"
-import type { ProposalOutcome, Proposer } from "./proposal-route"
+import type { ProposalOutcome, ProposalPicks } from "./proposal-route"
 import {
   PREPARED_REPLIES_PATH,
   preparedRepliesRoute,
@@ -172,9 +176,29 @@ import {
   conversationCreateRoute,
   conversationListRoute,
 } from "./collections-route"
+import {
+  MEMORIES_PATH,
+  MEMORY_PATH,
+  MEMORY_UNDO_PATH,
+  memoryChangeRoute,
+  memoryCreateRoute,
+  memoryDeleteRoute,
+  memoryUndoRoute,
+  memoryListRoute,
+} from "./memories-route"
+import type { MemoryRouteResult } from "./memories-route"
+import type { MemoryStore } from "../memory/types"
 import { isCollectionArchived } from "../collections/collections"
 import type { CollectionDeps } from "../collections/collections"
 import type { FileFoldersDeps } from "./file-folders-route"
+import {
+  ROUTINES_PATH,
+  ROUTINE_DRAFT_PATH,
+  ROUTINE_TRY_PATH,
+  routineDraftRoute,
+  routineTryRoute,
+} from "./routines-route"
+import type { RoutineRoutes } from "../routines/index"
 import {
   CLEAN_NAMES_BODY_BYTES,
   CLEAN_NAMES_PATH,
@@ -234,7 +258,15 @@ export interface ApiDeps {
        * accepted a change it proposed: that one ends and is stored as any other.
        */
       signal: AbortSignal
-      /** The thread this question continues: `"ask"` (the default thread) or one from `POST /conversations`. */
+      /**
+       * Set when a composer saw the whole question being typed (`CoreApiAskRequest.typed`). No
+       * memory is saved from any other.
+       */
+      typed?: true
+      /**
+       * The thread this question continues: `"ask"` (the default thread) or one from
+       * `POST /conversations`. Only the owner's continues it; any other stands alone.
+       */
       conversationId: string
       /**
        * The owner spoke the question and hears the answer, so no AI outside eido is asked, and a change
@@ -259,10 +291,15 @@ export interface ApiDeps {
    */
   draftReply?: ReplyDrafter
   /**
-   * Proposes intents for the owner's request text (`createProposer`). When absent (no model
-   * configured), `/proposals` is not served.
+   * Proposes intents for the request text (`createProposer`). Only the owner's own request is
+   * shaped by their memories, so the caller's role goes along, and whether it was said aloud. When absent (no model configured),
+   * `/proposals` is not served.
    */
-  proposeFromText?: Proposer
+  proposeFromText?: (
+    text: string,
+    picks: ProposalPicks,
+    caller: { spoken: boolean; role: "owner" | "assistant" }
+  ) => Promise<ProposalOutcome>
   /**
    * Opens the confirm card for a deferred extraction line (`createConfirmCardResolver`). When
    * absent, `/extractions/confirm-card` is not served.
@@ -286,8 +323,12 @@ export interface ApiDeps {
     request: AccessTryRequest,
     signal: AbortSignal
   ) => Promise<AccessTryAnswer>
+  /** The owner's routines (ADR 0028). When absent, `/routines` is not served. */
+  routines?: RoutineRoutes
   /** The Mail page (#1425): its list, threads, sender marks and archive proposals. When absent, `/mail` is not served. */
   mail?: MailDeps
+  /** What the owner told eido about how they like things (ADR 0027). When absent, `/memories` is not served. */
+  memories?: MemoryStore
   /** The text conversations that wait for the owner. When absent, `/texts/waiting` and `/texts/clear` are not served. */
   texts?: TextsDeps
   /** The catch-up: the whole inbox in groups, and clearing them. When absent, `/catch-up` is not served. */
@@ -301,7 +342,8 @@ export interface ApiDeps {
   /**
    * Who is calling, or why they are refused (ADR 0010). The listener always sets it
    * (`listenCoreApi`); without it the handler answers everyone as the owner, which is for a test of
-   * one route.
+   * one route. The assistant role is offered read settings tools only (ADR 0015), and no memory or
+   * earlier turn of the owner's.
    */
   admit?: Admission
   /** Whether the gate is older than core and cannot be asked about sessions, for the health check. */
@@ -359,7 +401,7 @@ export const HEALTH_PATH = "/healthz"
 /** Largest request body core reads. Profile and entity writes are a few KB at most. */
 export const MAX_BODY_BYTES = 64 * 1024
 
-/** A whole set of access rules, 300 groups and 1,000 lines, is the largest thing the bench sends. */
+/** For what is tried before it is saved: a whole set of access rules, or a routine with its texts. */
 export const MAX_TRY_BYTES = 1024 * 1024
 
 class HttpError extends Error {
@@ -841,6 +883,14 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           fields: [{ field: "askId", message: "names another question" }],
         })
       const { ask } = deps
+      const from = {
+        role,
+        conversationId,
+        spoken,
+        ...(validation.value.typed === true ? { typed: true as const } : {}),
+        ...(outside === undefined ? {} : { outside }),
+        ...(askId === undefined ? {} : { askId }),
+      }
       // Stop ends the first one, whose answer a repeat waits for.
       const stopping = stops.begin(earlier === undefined ? askId : undefined)
       const answered = (
@@ -848,15 +898,9 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         hears: Partial<Pick<AskDeps, "onText" | "onFound">> = {}
       ): Promise<AskResult> => {
         if (earlier !== undefined) return earlier.finally(stopping.end)
-        const answer = ask(question, {
-          role,
-          conversationId,
-          spoken,
-          signal,
-          ...(outside === undefined ? {} : { outside }),
-          ...(askId === undefined ? {} : { askId }),
-          ...hears,
-        }).finally(stopping.end)
+        const answer = ask(question, { ...from, ...hears, signal }).finally(
+          stopping.end
+        )
         if (askId !== undefined) once.remember(askId, asked, answer)
         return answer
       }
@@ -963,6 +1007,31 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       }
     }
 
+    if (path === ROUTINES_PATH && deps.routines !== undefined) {
+      if (method !== "GET") return notAllowed("GET")
+      return json(await deps.routines.state())
+    }
+
+    if (
+      (path === ROUTINE_TRY_PATH || path === ROUTINE_DRAFT_PATH) &&
+      deps.routines !== undefined
+    ) {
+      if (method !== "POST") return notAllowed("POST")
+      const route =
+        path === ROUTINE_TRY_PATH ? routineTryRoute : routineDraftRoute
+      const result = await route(
+        deps.routines,
+        await readJson(request, MAX_TRY_BYTES),
+        request.signal
+      )
+      if (result.ok) return json(result.body)
+      if (result.code === "busy")
+        return failure("busy", "the model is not ready")
+      return failure("invalid", "invalid input", {
+        fields: toFieldErrors(result.issues),
+      })
+    }
+
     if (path === PASSWORD_NOTICE_PATH && deps.documents !== undefined) {
       if (method === "GET") {
         const id = url.searchParams.get("id")
@@ -1022,7 +1091,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       }
       let result: ReplyDraftResult
       try {
-        result = await deps.draftReply(validation.value)
+        result = await deps.draftReply(validation.value, role)
       } catch (error) {
         if (error instanceof GateUnavailableError) throw error
         return failure("busy", "drafting is temporarily unavailable")
@@ -1065,7 +1134,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         outcome = await deps.proposeFromText(
           text,
           { ...(connector === undefined ? {} : { connector }), ...picks },
-          { spoken }
+          { spoken, role }
         )
       } catch (error) {
         if (error instanceof GateUnavailableError) throw error
@@ -1260,6 +1329,66 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           method === "PUT" ? "add" : "remove",
           validation.value
         )
+      }
+      if (result.ok) return json(result.body, result.status)
+      return failure(
+        result.code,
+        result.message,
+        result.fields ? { fields: result.fields } : {}
+      )
+    }
+
+    const memoryUndo = MEMORY_UNDO_PATH.exec(path)
+    if (memoryUndo !== null && deps.memories !== undefined) {
+      if (method !== "POST") return notAllowed("POST")
+      const validation = validateCoreApiMemoryUndo(await readJson(request))
+      if (!validation.ok) {
+        return failure("invalid", "invalid input", {
+          fields: toFieldErrors(validation.errors),
+        })
+      }
+      const refused = await memoryUndoRoute(
+        deps.memories,
+        memoryUndo[1] ?? "",
+        validation.value
+      )
+      if (refused !== undefined) return failure(refused.code, refused.message)
+      return new Response(null, {
+        status: 204,
+        headers: { "cache-control": "no-store" },
+      })
+    }
+
+    const memoryMatch = MEMORY_PATH.exec(path)
+    if (
+      (path === MEMORIES_PATH || memoryMatch !== null) &&
+      deps.memories !== undefined
+    ) {
+      const { memories } = deps
+      const id = memoryMatch?.[1]
+      const refuse = (errors: readonly string[]): Response =>
+        failure("invalid", "invalid input", { fields: toFieldErrors(errors) })
+      let result: MemoryRouteResult
+      if (id === undefined) {
+        if (method === "GET") return json(memoryListRoute(memories))
+        if (method !== "POST") return notAllowed("GET", "POST")
+        const asked = validateCoreApiMemoryRequest(await readJson(request))
+        if (!asked.ok) return refuse(asked.errors)
+        result = await memoryCreateRoute(memories, asked.value)
+      } else if (method === "DELETE") {
+        const asked = validateCoreApiMemoryDelete(await readJson(request))
+        if (!asked.ok) return refuse(asked.errors)
+        const refused = await memoryDeleteRoute(memories, id, asked.value)
+        if (refused !== undefined) return failure(refused.code, refused.message)
+        return new Response(null, {
+          status: 204,
+          headers: { "cache-control": "no-store" },
+        })
+      } else {
+        if (method !== "PATCH") return notAllowed("PATCH", "DELETE")
+        const asked = validateCoreApiMemoryChange(await readJson(request))
+        if (!asked.ok) return refuse(asked.errors)
+        result = await memoryChangeRoute(memories, id, asked.value)
       }
       if (result.ok) return json(result.body, result.status)
       return failure(

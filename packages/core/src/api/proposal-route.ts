@@ -6,6 +6,7 @@ import type { CoreApiProposalResponse } from "@eido/schemas"
 import type { AppleCalendarSelection } from "../connectors/apple-calendar/config"
 import { abortable } from "../inference/abortable"
 import type { InferenceQueue } from "../inference/queue"
+import type { PromptMemories } from "../memory/prompt"
 import type { ProposalLimiter } from "../propose/limiter"
 import { proposeIntents } from "../propose/propose"
 import type { ProposalResult, ProposedIntent } from "../propose/propose"
@@ -79,6 +80,8 @@ export interface ProposerOptions {
    * request ends with those intents; with none it rejects with the signal's reason.
    */
   signal?: AbortSignal
+  /** Given for the owner's own request alone (`ProposeDeps.memory`). */
+  memory?: PromptMemories
 }
 
 export type Proposer = (
@@ -101,7 +104,7 @@ function untilStopped(
 }
 
 export function createProposer(deps: ProposalRouteDeps): Proposer {
-  return async (text, picks = {}, { spoken = false, signal } = {}) => {
+  return async (text, picks = {}, { spoken = false, signal, memory } = {}) => {
     const { connector, appleCalendar, appleReminderList, thingsList } = picks
     if (connector !== undefined) {
       const choices = (await deps.emailConnectors?.()) ?? []
@@ -136,6 +139,7 @@ export function createProposer(deps: ProposalRouteDeps): Proposer {
         ...(deps.emailConnectors === undefined
           ? {}
           : { emailConnectors: deps.emailConnectors }),
+        ...(memory === undefined ? {} : { memory }),
         ...(deps.now === undefined ? {} : { now: deps.now }),
         timezone: await deps.timezone(),
         onProposed: (intent) => accepted.push(intent),

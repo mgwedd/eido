@@ -11,12 +11,15 @@ enum AccessWords {
         case .docs: "Documents"
         case .calendar: "Calendar"
         case .todos: "To-dos"
+        case .memories: "Memories"
         }
     }
 
     /// Every area, or these by name: "email and documents".
     static func areas(_ areas: [AccessArea]) -> String {
         if areas.count == AccessArea.allCases.count { return "anything" }
+        // Where a new topic starts out.
+        if areas.count == AccessArea.allCases.count - 1, !areas.contains(.memories) { return "anything but memories" }
         return list(areas.map { $0 == .calendar ? "the calendar" : area($0).lowercased() })
     }
 
@@ -48,6 +51,7 @@ enum AccessWords {
         case .docs: "doc.text"
         case .calendar: "calendar"
         case .todos: "checkmark.circle"
+        case .memories: "lightbulb"
         }
     }
 
@@ -99,6 +103,8 @@ enum AccessWords {
         switch area {
         case .texts?: "who, when and the gist"
         case .docs?, .calendar?, .todos?: "who, when and the title"
+        // The owner said it themselves, and the model on the Mac writes the words.
+        case .memories?: "the date and a few words"
         default: "who, when and the subject"
         }
     }
@@ -553,6 +559,7 @@ enum AccessLeftovers {
         "propose_things_cancel": "cancelling to-dos", "propose_things_project": "adding projects",
         "propose_reminder": "adding reminders", "propose_reminder_complete": "completing reminders",
         "propose_calendar_event": "adding events", "propose_calendar_event_update": "changing events",
+        "propose_routine": "suggesting routines",
     ]
 }
 

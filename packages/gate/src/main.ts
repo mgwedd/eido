@@ -114,6 +114,7 @@ import { readReviewedManifest } from "./internal/repin"
 import {
   createPushNotifier,
   type ExecutionNotRun,
+  type RoutineAlert,
 } from "./internal/push-notify"
 import {
   generateVapidPrivateKey,
@@ -1280,6 +1281,20 @@ export async function runGate(
             onUnreachable: (host) => log("proton_drive_unreachable", { host }),
           })
     const driveReader = drive
+    // The accounts an email of a routine or of the assistant can be sent from now.
+    const senders = () =>
+      mailSenders({
+        db: gate.db,
+        ...(gmailOptions === undefined ? {} : { gmail: gmailOptions.vault }),
+        ...(config.bridge === undefined
+          ? {}
+          : {
+              proton: {
+                address: config.bridge.config.username,
+                vault: openVault(config.bridge.vault),
+              },
+            }),
+      })
     // Without this table hidden people are only hidden, so a file it can't open stops nothing.
     if (secretVault !== undefined)
       try {
@@ -1363,7 +1378,10 @@ export async function runGate(
       reviewedManifest: (connector: string) =>
         readReviewedManifest(config.dataDir, connector),
       ...(supervisor === undefined ? {} : { supervisor }),
+      mailSenders: senders,
       notifyPending: notifier?.notifyPending,
+      notifyRoutine: async (about: RoutineAlert) =>
+        notifier?.notifyRoutine(about),
       ...(push === undefined
         ? {}
         : {
@@ -1544,21 +1562,8 @@ export async function runGate(
               ? {}
               : { notifyPending: current.notifyPending }),
             execute: executeAlone,
-            mailSenders: () =>
-              mailSenders({
-                db: current.db,
-                ...(gmailOptions === undefined
-                  ? {}
-                  : { gmail: gmailOptions.vault }),
-                ...(config.bridge === undefined
-                  ? {}
-                  : {
-                      proton: {
-                        address: config.bridge.config.username,
-                        vault: openVault(config.bridge.vault),
-                      },
-                    }),
-              }),
+            mailSenders: senders,
+            surfaces: ceiling,
             ...(current.messages === undefined
               ? {}
               : { messages: current.messages }),

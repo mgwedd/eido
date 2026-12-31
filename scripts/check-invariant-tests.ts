@@ -3,6 +3,22 @@ import { join, relative, sep } from "node:path"
 
 export const REQUIRED_TESTS: [path: string, name: string][] = [
   [
+    "packages/core/src/main.inference.test.ts",
+    "invariant: a question that says a memory asks no outside AI",
+  ],
+  [
+    "packages/core/src/ask/ask.memories.test.ts",
+    "invariant: a message that saves something asks no AI outside eido",
+  ],
+  [
+    "packages/core/src/main.ask.test.ts",
+    "invariant: is said to be kept, with nothing quoted from a text that went meanwhile",
+  ],
+  [
+    "packages/gate/src/internal/assistant/changes.test.ts",
+    "invariant: never asks core what changed among the owner's memories",
+  ],
+  [
     "packages/gate/src/internal/approvals.test.ts",
     "invariant: approval replay and a second assertion are refused",
   ],
@@ -173,6 +189,79 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
   [
     "packages/core/src/access/ahead.test.ts",
     "invariant: writes one summary for each set of kinds hidden from someone, and never one of them for another",
+  ],
+  // The owner's routines (ADR 0028)
+  [
+    "packages/core/src/routines/events.test.ts",
+    "invariant: a routine starts only for a sender eido can vouch for",
+  ],
+  [
+    "packages/core/src/routines/events.test.ts",
+    "invariant: mail from anyone else, or while the routine is paused, starts none",
+  ],
+  [
+    "packages/core/src/routines/events.test.ts",
+    "invariant: old mail starts nothing",
+  ],
+  [
+    "packages/core/src/routines/events.test.ts",
+    "invariant: another mail with the same Message-ID does not hold a mail back",
+  ],
+  [
+    "packages/core/src/routines/events.test.ts",
+    "invariant: a bill counts only from the owner's files or a sender eido can vouch for",
+  ],
+  [
+    "packages/core/src/routines/draft.test.ts",
+    "invariant: a name that a mail gave itself says nothing",
+  ],
+  [
+    "packages/core/src/connectors/mail/sender-vouched.test.ts",
+    "invariant: nobody is vouched for",
+  ],
+  [
+    "packages/core/src/routines/crash.test.ts",
+    "invariant: a run cut off at any point happens once, and all of it",
+  ],
+  [
+    "packages/core/src/routines/limit.test.ts",
+    "invariant: mail that came while a routine had ended starts nothing when it goes on",
+  ],
+  [
+    "packages/core/src/main.test.ts",
+    "invariant: a step that goes wrong is logged by what kind of error it was, and never in its words",
+  ],
+  [
+    "packages/core/src/main.test.ts",
+    "invariant: a routine’s run saves and changes no memory, and what it made goes with the one it was written with",
+  ],
+  [
+    "packages/core/src/routines/steps.test.ts",
+    "invariant: no text creates, changes or starts a routine",
+  ],
+  [
+    "packages/core/src/routines/steps.test.ts",
+    "invariant: no password reaches the model or the answer",
+  ],
+  [
+    "packages/core/src/routines/draft.test.ts",
+    "invariant: people and dates come from the owner's sentence",
+  ],
+  [
+    "packages/core/src/routines/draft.test.ts",
+    "invariant: is not told by a stranger who takes the name, nor by a forged mail",
+  ],
+  [
+    "packages/core/src/routines/try.test.ts",
+    "invariant: a draft reads the owner's sentence and no mail",
+  ],
+  [
+    "packages/core/src/routines/try.test.ts",
+    "invariant: a try and a draft leave the database as it was, byte for byte",
+  ],
+  [
+    "packages/core/src/ask/routine.test.ts",
+    "invariant: is no card for the assistant role, and none for a secret",
   ],
   [
     "packages/gate/src/internal/assistant/look.test.ts",
@@ -490,6 +579,39 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
     "packages/gate/src/internal/altered-approval.test.ts",
     "invariant: a tap never approves what was altered and put up again, nor an edit of it",
   ],
+  // What a routine may do by itself (ADR 0028).
+  [
+    "packages/gate/src/internal/routines/table.test.ts",
+    "invariant: a list changed behind the gate counts for nothing",
+  ],
+  [
+    "packages/gate/src/internal/routines/run.test.ts",
+    "invariant: core cannot change the owner's words of an email or to-do step",
+  ],
+  [
+    "packages/gate/src/internal/routines/run.test.ts",
+    "invariant: nothing a routine proposes by email ever runs unasked, under any access rules",
+  ],
+  [
+    "packages/gate/src/internal/routines/run.test.ts",
+    "invariant: a routine's email is handed to the gate as one that waits",
+  ],
+  [
+    "packages/gate/src/internal/routines/run.test.ts",
+    "invariant: approving one run's email approves no other run's",
+  ],
+  [
+    "packages/gate/src/internal/routines/run.test.ts",
+    "invariant: a data-plane call can neither store, change nor start a routine that is not in force",
+  ],
+  [
+    "packages/gate/src/internal/routines/run.test.ts",
+    "invariant: a step that was stored and never started runs only as its routine is now",
+  ],
+  [
+    "packages/gate/src/internal/assistant/routines.test.ts",
+    "invariant: a remote assistant's suggestion is never in force",
+  ],
   // What a closing ends, and what no search, window or order may tell.
   [
     "packages/gate/src/internal/access/carried-every.test.ts",
@@ -574,6 +696,23 @@ export const REQUIRED_TESTS: [path: string, name: string][] = [
   [
     "packages/gate/src/internal/things/things-undo.test.ts",
     "invariant: a change that would replace the owner's words is not made while they cannot be kept",
+  ],
+  // Memories come from the owner alone, and go to nobody without a line for them (ADR 0027).
+  [
+    "packages/core/src/ask/ask.memories.test.ts",
+    "invariant: in %s saves, changes and deletes no memory",
+  ],
+  [
+    "packages/core/src/ask/ask.memories.test.ts",
+    "invariant: %s gets no memory and saves none",
+  ],
+  [
+    "packages/core/src/ask/ask.memories.test.ts",
+    "invariant: what is only to be remembered is in no text for somebody else: %s",
+  ],
+  [
+    "packages/gate/src/internal/assistant/look.test.ts",
+    "invariant: gives nothing of the memories at any setting of the dial, until a line opens them",
   ],
   // What nobody can learn of the texts of a conversation or a person the owner closed.
   [

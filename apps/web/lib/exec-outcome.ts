@@ -39,6 +39,9 @@ export async function loadNotRun(signal: AbortSignal): Promise<NotRunLoad> {
 /** How long a write that did not go through asks for the owner on My day, after its last try. */
 const NEEDS_OWNER_MS = 7 * 24 * 60 * 60 * 1000
 
+export const stillAsks = (at: string, now: Date): boolean =>
+  now.getTime() - Date.parse(at) < NEEDS_OWNER_MS
+
 /**
  * The writes that still need the owner: one whose outcome only they can say, until they say it, and
  * any other for a week after its last try. A failed write has no button that ends it, so time does;
@@ -48,10 +51,7 @@ export function needsOwner(
   items: readonly NotRunItem[],
   now: Date
 ): NotRunItem[] {
-  return items.filter(
-    (item) =>
-      canSettle(item) || now.getTime() - Date.parse(item.at) < NEEDS_OWNER_MS
-  )
+  return items.filter((item) => canSettle(item) || stillAsks(item.at, now))
 }
 
 /** Whether the owner can say if it happened. The gate closed `changed_during_execution` itself. */

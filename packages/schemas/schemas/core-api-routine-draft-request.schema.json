@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiRoutineDraftRequest",
+  "description": "Body of POST /routines/draft: the owner's own sentence, for the model on the Mac to fill in the blanks of a routine. Nothing is saved.",
+  "type": "object",
+  "properties": {
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000,
+      "pattern": "\\S"
+    }
+  },
+  "required": ["text"],
+  "additionalProperties": false
+}

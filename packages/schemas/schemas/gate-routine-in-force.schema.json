@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateRoutineInForce",
+  "description": "A routine as the owner saved it, and since when this version counts: nothing from before then starts it.",
+  "type": "object",
+  "properties": {
+    "routine": {
+      "$ref": "gate-routine.schema.json"
+    },
+    "since": {
+      "type": "string",
+      "format": "date-time",
+      "minLength": 20,
+      "maxLength": 40
+    },
+    "endsSince": {
+      "type": "string",
+      "format": "date-time",
+      "minLength": 20,
+      "maxLength": 40,
+      "description": "Since when the end it has now counts: mail and runs from before then do not end it."
+    }
+  },
+  "required": ["routine", "since", "endsSince"],
+  "additionalProperties": false
+}

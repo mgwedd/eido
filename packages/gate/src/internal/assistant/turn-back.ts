@@ -10,7 +10,13 @@ import {
 import type { GateCleanItem, Intent, KnownPerson } from "@eido/schemas"
 import { MOST_NAME } from "../stand-ins/types"
 import type { ReaderPeople } from "../stand-ins/types"
-import { between, nameInText, realText, RECIPIENT_FIELDS } from "../written"
+import {
+  between,
+  nameInText,
+  onlyByStandIn,
+  realText,
+  RECIPIENT_FIELDS,
+} from "../written"
 import type { WrittenText } from "../written"
 import { ArgumentError, isRecord } from "./args"
 import type { Args } from "./args"
@@ -376,6 +382,188 @@ export function turnBack(
               ...addressed.written.flatMap(({ people: to = [] }) => to),
               ...filledIn,
             ]),
+          },
+        }),
+  }
+}
+
+/** A suggested routine's arguments with the people its stand-ins stand for. */
+export type RoutineTurnedBack = {
+  args: Args
+  /**
+   * The same with a made-up person where each stand-in stood. What is wrong with a routine is said
+   * of this one, so that no answer depends on who was named.
+   */
+  probe: Args
+  /** Set when there were stand-ins. */
+  byStandIn?: {
+    /** Tells what the routine does, as written, from the same one with the people written out. */
+    wording?: string
+    /** The addresses, in lower case, that only a stand-in named. */
+    addresses: readonly string[]
+    /** Whom eido filled in, each once, for the owner alone. */
+    filledIn: readonly KnownPerson[]
+  }
+}
+
+const inRoutine = () =>
+  new ArgumentError(
+    "eido puts no name in what a routine writes or asks: what it makes would show the name to you. Write it without the name; only the routine's name, a person's name and the recipients may hold a stand-in"
+  )
+
+/** The most a routine's name and a person's name take (`ROUTINE_INPUT_SCHEMA`). */
+const MOST_LABEL = 80
+
+/**
+ * As `turnBack`, for `propose_routine`. A stand-in goes only where nothing the routine makes would
+ * show the person to the party: its name, a person's name, whom its emails go to and whose mail it
+ * waits for. What it writes or asks on each run takes none.
+ */
+export function turnBackRoutine(
+  args: Args,
+  people: ReaderPeople | undefined
+): RoutineTurnedBack {
+  withoutControls(args)
+  const filledIn: KnownPerson[] = []
+  const addresses = new Set<string>()
+  let doesByStandIn = false
+  let made = 0
+  const madeUp = () => `person-${String(++made)}@stand-in.invalid`
+
+  const label = (value: unknown): [unknown, unknown] => {
+    if (typeof value !== "string") return [value, value]
+    const pieces = piecesOf(value, people)
+    if (pieces === undefined) return [value, value]
+    const length = pieces.reduce(
+      (all, piece) => all + ("name" in piece ? MOST_NAME : piece.text.length),
+      0
+    )
+    if (length > MOST_LABEL)
+      throw new ArgumentError(
+        `a name must be at most ${String(MOST_LABEL)} characters, and a stand-in counts as ${String(MOST_NAME)}`
+      )
+    filledIn.push(
+      ...pieces.flatMap((piece) => ("name" in piece ? piece.person : []))
+    )
+    return [
+      realText({ key: "name", parts: cutAtNames(pieces) }),
+      pieces.map((piece) => ("name" in piece ? ANYONE : piece.text)).join(""),
+    ]
+  }
+
+  const matched = (value: unknown): [unknown, unknown] => {
+    if (!Array.isArray(value)) return [value, value]
+    const real: unknown[] = []
+    const probe: unknown[] = []
+    const seen = new Set<string>()
+    for (const entry of value as readonly unknown[]) {
+      if (
+        typeof entry !== "string" ||
+        plainAddress(entry) !== undefined ||
+        lookalike(entry, people) === undefined
+      ) {
+        if (seen.has(String(entry).toLowerCase())) continue
+        seen.add(String(entry).toLowerCase())
+        real.push(entry)
+        probe.push(entry)
+        continue
+      }
+      const back = recipientsBack({ to: [entry] }, people)
+      const [address = ""] = back.args["to"] as readonly string[]
+      filledIn.push(...back.written.flatMap(({ people: to = [] }) => to))
+      doesByStandIn = true
+      probe.push(madeUp())
+      // Someone named twice is one, without a word about it.
+      if (seen.has(address.toLowerCase())) continue
+      seen.add(address.toLowerCase())
+      real.push(address.toLowerCase())
+    }
+    return [real, probe]
+  }
+
+  const peopleIn = (value: unknown): [unknown, unknown] => {
+    if (!isRecord(value)) return [value, value]
+    const name = label(value["name"])
+    const match = matched(value["match"])
+    return [0, 1].map((i) => ({
+      ...value,
+      ...("name" in value ? { name: name[i] } : {}),
+      ...("match" in value ? { match: match[i] } : {}),
+    })) as [unknown, unknown]
+  }
+
+  const timing = (value: unknown): [unknown, unknown] => {
+    if (!isRecord(value) || !("people" in value)) return [value, value]
+    const [real, probe] = peopleIn(value["people"])
+    return [
+      { ...value, people: real },
+      { ...value, people: probe },
+    ]
+  }
+
+  const stepOf = (step: unknown): [unknown, unknown] => {
+    if (!isRecord(step)) return [step, step]
+    const mail = step["do"] === "email"
+    for (const [key, value] of Object.entries(step))
+      if (
+        !(mail && RECIPIENT_FIELDS.includes(key)) &&
+        typeof value === "string" &&
+        lookalike(value, people) !== undefined
+      )
+        throw inRoutine()
+    if (!mail) return [step, step]
+    const back = recipientsBack(step, people)
+    const named = back.written.flatMap(({ people: to = [] }) => to)
+    if (named.length === 0) return [step, step]
+    filledIn.push(...named)
+    doesByStandIn = true
+    for (const address of onlyByStandIn(back.written)) addresses.add(address)
+    const standIns = back.written.filter(({ parts }) => parts.length > 1)
+    const stoodFor = new Map(
+      standIns.map(({ raw }) => [raw, madeUp()] as const)
+    )
+    const probe = Object.fromEntries(
+      Object.entries(step).map(([key, value]) => [
+        key,
+        RECIPIENT_FIELDS.includes(key) && Array.isArray(value)
+          ? value.map((entry: unknown) => stoodFor.get(String(entry)) ?? entry)
+          : value,
+      ])
+    )
+    return [back.args, probe]
+  }
+
+  const name = label(args["name"])
+  const when = timing(args["when"])
+  const ends = timing(args["ends"])
+  const steps = Array.isArray(args["steps"])
+    ? (args["steps"] as readonly unknown[]).map(stepOf)
+    : undefined
+  const [real, probe] = [0, 1].map((i) => ({
+    ...args,
+    ...("name" in args ? { name: name[i] } : {}),
+    ...("when" in args ? { when: when[i] } : {}),
+    ...("ends" in args ? { ends: ends[i] } : {}),
+    ...(steps === undefined ? {} : { steps: steps.map((step) => step[i]) }),
+  })) as [Args, Args]
+  return {
+    args: real,
+    probe,
+    ...(filledIn.length === 0
+      ? {}
+      : {
+          byStandIn: {
+            ...(doesByStandIn
+              ? {
+                  wording: known(people).wording({
+                    when: args["when"],
+                    steps: args["steps"],
+                    ends: args["ends"] ?? null,
+                  }),
+                }
+              : {}),
+            addresses: [...addresses],
+            filledIn: eachOnce(filledIn),
           },
         }),
   }

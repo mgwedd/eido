@@ -24,6 +24,10 @@
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
       "description": "The caller's own id for this question, a random UUID. POST /ask/stop names it to stop the question. Sent again with the same id, the question is answered with the first one's answer and proposes nothing more; it runs again only when the first one failed before anything was proposed."
     },
+    "typed": {
+      "const": true,
+      "description": "Set only by a composer that saw the whole question being typed into it: nothing pasted, dropped, filled in by the app or spoken. Without it, no memory is saved from the question (ADR 0027)."
+    },
     "spoken": {
       "type": "boolean",
       "description": "The owner spoke the question and hears the answer. A spoken answer has no place to say who read an item, so no AI outside eido is asked (ADR 0012), and a change proposed from it always waits for the owner, whatever their permissions let run by itself."

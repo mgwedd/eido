@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { INTENT_PROMPT_TEXT, INTENT_RESULT_JSON_SCHEMA } from "@eido/schemas"
 import type { Intent, JsonSchema } from "@eido/schemas"
-import { localDateTime } from "../brief/local-time"
+import { localDateTime } from "@eido/schemas"
 import { COMPACTION_LEGEND } from "../context/compact"
 import {
   APPLE_EVENT_CREATE_KIND,
@@ -15,12 +15,15 @@ import type { ContextPack } from "../context/pack-store"
 import { MATERIAL_RULES } from "../inference/fence"
 import type { PromptPart } from "../inference/fence"
 import type { InferenceRequest } from "../inference/types"
+import { connectorMessageId } from "../connectors/mail/source-ref"
 
 /** A pack member the model may name in an intent: the connector's message id and the raw message hash. */
 export interface ReferableMessage {
   tag: string
   messageId: string
   messageSha256: string
+  /** Another mail had this id first, so the id alone does not name this one. */
+  shared?: true
 }
 
 /** One reason a reply was refused: a code and a field path, never a value. */
@@ -119,11 +122,14 @@ export function referableMessages(
   return pack.members.flatMap((member) => {
     const found = row.get(member.sha256)
     if (found === undefined || found["attachment_of"] !== null) return []
+    const sourceRef = String(found["source_ref"])
+    const messageId = connectorMessageId(sourceRef, member.sha256)
     return [
       {
         tag: member.tag,
-        messageId: String(found["source_ref"]),
+        messageId,
         messageSha256: member.sha256,
+        ...(messageId === sourceRef ? {} : { shared: true as const }),
       },
     ]
   })
@@ -147,6 +153,8 @@ export interface PromptInput {
   reminders?: readonly PromptPart[]
   /** The rendered Apple targets block (`renderAppleTargetsBlock`); absent when no Apple create kind is offered. */
   appleTargets?: readonly PromptPart[]
+  /** What the owner told eido about how they like things (`memoryBlock`); absent or empty without any. */
+  memories?: string
 }
 
 /**
@@ -216,8 +224,8 @@ export function retryNote(failures: readonly ProposalFailure[]): string {
 /**
  * The stable prefix, then one user message: the ids the intents may use, the pack's material
  * blocks, the Todos, Events, Apple reminders and Apple targets blocks when there are any, then the
- * offered kinds, the owner's date and time and the owner's request, after the last block. A retry
- * passes the failures of the first reply, which adds the retry note at the end.
+ * offered kinds, the owner's memories, the owner's date and time and the owner's request, after the
+ * last block. A retry passes the failures of the first reply, which adds the retry note at the end.
  */
 export function buildProposalRequest(
   input: PromptInput,
@@ -234,6 +242,7 @@ export function buildProposalRequest(
           .join("\n")
   const task = [
     `Intent kinds offered for this request: ${input.kinds.length === 0 ? "(none)" : input.kinds.join(", ")}`,
+    ...(input.memories ? [input.memories] : []),
     nowLine(input.now, input.timezone),
     `Owner request:\n${input.request}`,
     ...(holdsMoment(input.kinds)
@@ -265,6 +274,7 @@ export function buildProposalRequest(
     kind: "propose.intents",
     system: PROPOSE_SYSTEM_PROMPT,
     messages: [{ role: "user", content }],
+    ...(input.memories ? { onMac: true } : {}),
     // Narrowing the grammar made other requests drift from "none" to a forced kind, so it applies
     // only when a Todos block is shown, where a to-do request otherwise gets an add_todo beside it.
     jsonSchema: {

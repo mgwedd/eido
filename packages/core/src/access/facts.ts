@@ -11,7 +11,7 @@ import type {
 import { writeQueueFor } from "../db/write-queue"
 import { queuedModelClient } from "../extraction/ingest"
 import type { WantedUnit } from "./ahead"
-import { awaitItem, keyOf, settleItem } from "./feed"
+import { awaitItem, keyOf, settleItem, isFollowed } from "./feed"
 import { judgeUnit, judgedUnit } from "./model"
 import type { AccessModel } from "./model"
 import { judgementsFor, topicsIn, unitNamesSensitive } from "./rules"
@@ -233,7 +233,7 @@ export function createFacts(
 
   const want: Facts["want"] = async (unit, topics, followed, summary) => {
     const { area } = unit
-    if (followed && area !== "calendar")
+    if (followed && isFollowed(area))
       await writeQueueFor(db).run(() => awaitItem(db, area, keyOf(unit)))
     deps.wanted(unit, topics, summary)
   }
@@ -293,7 +293,7 @@ export function createFacts(
     },
     async again(unit) {
       const { area } = unit
-      if (area === "calendar") return
+      if (!isFollowed(area)) return
       await writeQueueFor(db).run(() => {
         awaitItem(db, area, keyOf(unit))
         settleItem(db, area, keyOf(unit), true)

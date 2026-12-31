@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { CoreApiTodayEvents, GateConnectorHealth } from "@eido/schemas"
-import { addDays, isCalendarDate } from "../brief/local-time"
+import { addDays, isCalendarDate } from "@eido/schemas"
 import {
   APPLE_CALENDAR_CONNECTOR,
   appleCalendarCovers,

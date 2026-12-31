@@ -1,4 +1,4 @@
-import { addDays, localParts, momentAt } from "../brief/local-time"
+import { addDays, localParts, momentAt } from "@eido/schemas"
 
 /** The first instant at which the local date in `timezone` is `date`. */
 export const firstInstantOf = (date: string, timezone: string): number =>

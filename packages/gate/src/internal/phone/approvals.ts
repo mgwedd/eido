@@ -36,6 +36,7 @@ import type { EditResult } from "../intents"
 import { proposeDraftDiscard } from "../draft-discard"
 import { resolveUnknownOutcome } from "../resolve-unknown"
 import { worstOutcome } from "../push-notify"
+import { routineOf } from "../routines/record"
 import type { Clock } from "../sessions"
 import { aboutApproval } from "./about"
 import { sortActive } from "../mail-sort/runs"
@@ -93,6 +94,7 @@ export async function prepared(
   }
   const card = approvalCard(state.db, approval.intentId)
   if (card === undefined) return apiError(404, "not_found", "no such intent")
+  const routine = routineOf(state.db, approval.intentId)
   const lapse = lapseFor(state.db, approval.intentId)
   const body: GatePrepareApproval = {
     intentId: approval.intentId,
@@ -120,6 +122,7 @@ export async function prepared(
           ...(card.warnings.length === 0 ? {} : { warnings: card.warnings }),
         }),
     ...(card.injection === null ? {} : { injection: card.injection }),
+    ...(routine === undefined ? {} : { routine }),
     ...repliesMost(state.db, card.party, approval.payload),
     confirm: card.confirm,
     ...(about === undefined ? {} : { about }),

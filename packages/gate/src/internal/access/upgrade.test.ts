@@ -116,6 +116,8 @@ function beforeTheUpdate(): void {
   const db = new DatabaseSync(gate.dbPath)
   db.exec(`DROP TABLE control_narrowed; DROP TABLE access_suggestions_declined;
     DROP TABLE approved_access_rules; DROP TABLE tap_approvals;
+    DROP TABLE routine_intents;
+    DROP TABLE routine_alerts; DROP TABLE routine_suggestions;
     DROP TABLE approved_payloads; DROP TABLE altered_resends; DROP TRIGGER approved_payloads_done;
     DROP TRIGGER altered_resends_decided; DROP INDEX intents_wording;
     ALTER TABLE intents DROP COLUMN wording; ALTER TABLE intents DROP COLUMN written;

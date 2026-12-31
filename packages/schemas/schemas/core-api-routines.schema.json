@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiRoutines",
+  "description": "Response of GET /routines on core: when each routine runs next, whether it has ended, and its last runs.",
+  "type": "object",
+  "properties": {
+    "timezone": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "routines": {
+      "type": "array",
+      "maxItems": 40,
+      "items": {
+        "title": "CoreApiRoutineState",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          },
+          "next": {
+            "type": "string",
+            "format": "date-time",
+            "minLength": 20,
+            "maxLength": 40,
+            "description": "The next time it runs. Absent when it waits for mail, is paused or has ended."
+          },
+          "ended": {
+            "type": "string",
+            "enum": ["date", "runs", "mail"]
+          },
+          "runs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "history": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "$ref": "core-api-routine-run.schema.json"
+            }
+          }
+        },
+        "required": ["id", "runs", "history"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["timezone", "routines"],
+  "additionalProperties": false
+}

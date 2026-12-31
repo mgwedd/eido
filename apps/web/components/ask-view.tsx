@@ -115,6 +115,7 @@ import { badgeText, type QueueCount } from "@/lib/queue/badge"
 import { serviceWorkers } from "@/lib/service-worker"
 import { ASK_INPUT_ID, isDialogOpen } from "@/lib/shortcuts"
 import { saveTextDraft, useTextDraft } from "@/lib/text-draft"
+import { NO_WORDS, type Words } from "@/lib/typed-words"
 import {
   canOpen,
   openedThing,
@@ -294,7 +295,7 @@ type AskScreenProps = {
   offline?: boolean
   keyboardInset?: number
   inputRef?: React.RefObject<HTMLTextAreaElement | null>
-  onInput: (text: string) => void
+  onInput: React.ChangeEventHandler<HTMLTextAreaElement>
   onSubmit: () => void
   /** Asks a failed or dropped question again. */
   onRetry: () => void
@@ -515,7 +516,7 @@ export function AskScreen({
                   enterKeyHint="send"
                   autoComplete="off"
                   className="max-h-40 min-h-13 px-4 py-3.5 text-base md:text-base"
-                  onChange={(event) => onInput(event.target.value)}
+                  onChange={onInput}
                   onKeyDown={(event) => {
                     // An input method uses Enter and Esc to pick a word.
                     if (event.nativeEvent.isComposing) return
@@ -611,6 +612,14 @@ function readAddress(): { thing: OpenThing | null; thread: string | null } {
   }
 }
 
+/** The words of a question, to put back in the box or to ask again. */
+function askedWords(turn: TurnState): Words {
+  return {
+    text: turn.question,
+    typed: turn.status !== "ready" && turn.typed === true,
+  }
+}
+
 /** The bar and the dialog the header button opens, which needs the legend's opener around it. */
 function Everything(
   props: Omit<React.ComponentProps<typeof EverythingDialog>, "onLegend">
@@ -624,10 +633,11 @@ export function AskView() {
   const recount = useRefreshQueueCount()
   const workChanged = useWorkChanged()
   const settingsChanged = useSettingsChanged(() => undefined)
-  const { text: input, setText: setInput } = useTextDraft("ask")
-  const typed = React.useRef(input)
+  const inputRef = React.useRef<HTMLTextAreaElement>(null)
+  const { words: input, onInput, putWords } = useTextDraft("ask", inputRef)
+  const inBox = React.useRef(input)
   React.useEffect(() => {
-    typed.current = input
+    inBox.current = input
   }, [input])
   const [keyboardInset, setKeyboardInset] = React.useState(0)
   const [log, dispatch] = React.useReducer(chatLog, MAIN_THREAD_ID, emptyLog)
@@ -651,7 +661,6 @@ export function AskView() {
   /** What has the floor: a question, or a card being proposed or signed. Only it gives it back. */
   const lock = React.useRef<object>(undefined)
   const controllers = React.useRef(new Set<AbortController>())
-  const inputRef = React.useRef<HTMLTextAreaElement>(null)
   const threadId = log.thread
   // The thread list: undefined until core answers. A failed list leaves the main chat alone.
   const [threadList, setThreadList] = React.useState<readonly Thread[]>()
@@ -956,16 +965,16 @@ export function AskView() {
    * Sends words as they are to core. A question that is asked again takes the place of the first
    * and keeps its `askId`, so core makes a change it asked for once and answers with that one.
    */
-  async function submit(question: string, again?: TurnEntry) {
+  async function submit({ text, typed }: Words, again?: TurnEntry) {
+    const asked = text.trim()
     if (
       lock.current !== undefined ||
       offline ||
       thread.archived ||
-      question.trim() === ""
+      asked === ""
     )
       return
     const id = newId()
-    const asked = question.trim()
     const first = again?.asked ?? {
       askId: crypto.randomUUID(),
       askedAt: Date.now(),
@@ -981,13 +990,14 @@ export function AskView() {
     running.current = asking
     lock.current = asking
     // Asking an earlier question again leaves what is being typed.
-    if (question === input) setInput("")
+    if (text === input.text) putWords(NO_WORDS)
     if (again !== undefined) dispatch({ type: "drop-turn", id: again.id })
     const show = (turn: TurnState) =>
       dispatch({ type: "turn", id, asked: first, turn })
     let turn: Extract<TurnState, { status: "running" }> = {
       status: "running",
       question: asked,
+      typed,
     }
     const hear = (heard: Partial<typeof turn>) => {
       if (controller.signal.aborted || asking.stopped) return
@@ -996,20 +1006,21 @@ export function AskView() {
     }
     show(turn)
     const loaded = await loadAnswer(
-      question,
+      asked,
       controller.signal,
       {
         onFound: (found) => hear({ found }),
         onText: (delta) => hear({ text: (turn.text ?? "") + delta }),
       },
       threadId,
-      askId
+      askId,
+      typed
     )
     controllers.current.delete(controller)
     clearTimeout(asking.giveUp)
     if (asking.stopped) {
       if (controller.signal.aborted || loaded.status !== "ready") return
-      if (typed.current === asked) setInput("")
+      if (inBox.current.text === asked) putWords(NO_WORDS)
     } else if (lock.current === asking) {
       running.current = undefined
       lock.current = undefined
@@ -1021,13 +1032,24 @@ export function AskView() {
       if (proposalResult !== undefined) settle.current(asked, proposalResult)
     } else if (loaded.reason === "unauthenticated") {
       // Back in the box after signing in, before anything typed since.
-      saveTextDraft("ask", [asked, typed.current].filter(Boolean).join("\n"))
+      const since = inBox.current
+      saveTextDraft("ask", {
+        text: [asked, since.text].filter(Boolean).join("\n"),
+        typed: typed && since.typed,
+      })
       goToUnlock()
     } else if (loaded.reason === "network") {
       // Kept for a reload until core is known to have it; the box itself stays empty.
-      saveTextDraft("ask", asked)
-      show({ status: "dropped", question: asked, askedAt, check: "checking" })
-    } else show({ status: "error", question: asked, reason: loaded.reason })
+      saveTextDraft("ask", { text: asked, typed })
+      show({
+        status: "dropped",
+        question: asked,
+        typed,
+        askedAt,
+        check: "checking",
+      })
+    } else
+      show({ status: "error", question: asked, typed, reason: loaded.reason })
   }
 
   /**
@@ -1050,7 +1072,7 @@ export function AskView() {
       )
     )
       return
-    void submit(seed.question)
+    void submit({ text: seed.question, typed: false })
     dispatch({ type: "retry", id: newId(), request: seed.request })
   }
   // An answer arrives long after the render that asked for it: it is settled by the newest one.
@@ -1059,12 +1081,12 @@ export function AskView() {
     settle.current = onProposed
   })
 
-  /** What was typed and sent: words that name a thing open it, everything else goes to core. */
+  /** What was in the box and sent: words that name a thing open it, everything else goes to core. */
   function send() {
-    const kind = thingAskedFor(input)
+    const kind = thingAskedFor(input.text)
     if (kind === null || !canOpen(kind, devPanel)) return void submit(input)
-    setInput("")
-    open(kind, {}, { said: input.trim() })
+    putWords(NO_WORDS)
+    open(kind, {}, { said: input.text.trim() })
   }
 
   /**
@@ -1086,13 +1108,20 @@ export function AskView() {
     running.current = undefined
     lock.current = undefined
     const { question, text, found } = latest.turn
-    setInput(question)
+    const words = askedWords(latest.turn)
+    putWords(words)
     dispatch(
       text === undefined || text === ""
         ? { type: "drop-turn", id: latest.id }
         : {
             ...latest,
-            turn: { status: "stopped", question, text, found },
+            turn: {
+              status: "stopped",
+              question,
+              typed: words.typed,
+              text,
+              found,
+            },
           }
     )
     // Stop goes away with the keyboard on it, and its question is in the box again.
@@ -1216,7 +1245,7 @@ export function AskView() {
                 log={log}
                 thread={thread}
                 transcript={transcript}
-                input={input}
+                input={input.text}
                 actions={{
                   proposals:
                     latest === undefined ? {} : (proposals[latest.id] ?? {}),
@@ -1229,11 +1258,11 @@ export function AskView() {
                 offline={offline}
                 inputRef={inputRef}
                 keyboardInset={keyboardInset}
-                onInput={setInput}
+                onInput={onInput}
                 onSubmit={send}
                 onRetry={() => {
                   if (latest !== undefined)
-                    void submit(latest.turn.question, latest)
+                    void submit(askedWords(latest.turn), latest)
                 }}
                 onCheck={() => {
                   if (latest?.turn.status !== "dropped") return
@@ -1276,11 +1305,12 @@ export function AskView() {
             onOpenChange={setEverything}
             onOpen={open}
             onAsk={(question) => {
+              const words = { text: question, typed: false }
               leaveFull()
               inCard.current = false
               // A question already in flight keeps its turn: the words wait in the box.
-              if (busy || offline || thread.archived) setInput(question)
-              else void submit(question)
+              if (busy || offline || thread.archived) putWords(words)
+              else void submit(words)
             }}
           />
         </ChatProvider>

@@ -652,13 +652,22 @@ export function createLook(
           given
         )
         signal.throwIfAborted()
-        // Nor is what was closed while the model wrote.
-        return {
-          items: fit.filter(({ id }) => {
-            const area = areas.get(id)
-            return area === undefined || isOpen(deps, area)
-          }),
-        }
+        // Nothing waits from here on, so what goes out is what is stored as it goes: an item that
+        // was deleted or changed while the model wrote is not given as it was. Nor is what was
+        // closed meanwhile.
+        const current = fit.flatMap((item): Text[] => {
+          const area = areas.get(item.id)
+          if (area !== undefined && !isOpen(deps, area)) return []
+          const unit = given.get(item.id)?.unit
+          if (unit === undefined) return [item]
+          const { version } = reader.read(unit.ref) ?? {}
+          return version === undefined
+            ? []
+            : version === unit.version
+              ? [item]
+              : [{ id: item.id, later: true }]
+        })
+        return { items: current }
       }),
     target: ({ item, party, layers }, signal) =>
       within(deadlineMs, signal, async (deadline) => {

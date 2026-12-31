@@ -12,6 +12,7 @@ import {
 import type {
   AccessConfirm,
   AskSettingsProposal,
+  CoreApiRoutineDraft,
   GateFileRootsRequest,
 } from "@eido/schemas"
 import { Button, buttonVariants } from "@eido/ui/components/button"
@@ -31,13 +32,15 @@ import {
   TraceTitle,
 } from "@eido/ui/components/trace"
 import { ChangeRows } from "@/components/access/access-bar"
-import { AskReply } from "@/components/ask-turn"
+import { AskReply, MemoryNote, PlainReply } from "@/components/ask-turn"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { Remembered } from "@/components/memories/remembered"
 import {
   KeepAsTodo,
   ProposalReply,
   type OnProposed,
 } from "@/components/request-box"
+import { CARD_BOX, CardBody } from "@/components/thing-card"
 import { ReadProblem } from "@/components/day-section"
 import { UNREACHABLE } from "@/components/settings-parts"
 import { Dot, type Mark } from "@/components/things/marks"
@@ -493,6 +496,37 @@ function Running({
   )
 }
 
+const RoutineDraft = React.lazy(() =>
+  import("@/components/routines/routine-draft").then((module) => ({
+    default: module.RoutineDraft,
+  }))
+)
+
+/** The routine a sentence comes to. Later answers leave it: what the owner filled in stays. */
+function RoutineReply({
+  answer,
+  draft,
+}: {
+  answer: string
+  draft: CoreApiRoutineDraft
+}) {
+  return (
+    <PlainReply text={answer}>
+      <section
+        aria-label="Routine"
+        // As in any card, what it loads or tries is its own to announce.
+        aria-live="off"
+        // Its type is a card's, not the smaller one of what stands around an answer.
+        className={`@container flex min-w-0 flex-col gap-4 text-base ${CARD_BOX}`}
+      >
+        <CardBody>
+          <RoutineDraft draft={draft} />
+        </CardBody>
+      </section>
+    </PlainReply>
+  )
+}
+
 /** What the newest answer still offers; an earlier one is read only. */
 export type TurnActions = {
   proposals: Readonly<Record<number, ProposalState>>
@@ -635,7 +669,17 @@ export function TurnReply({
         </Message>
       )
     case "ready": {
-      const { proposalResult, route, status } = turn.result
+      const {
+        answer,
+        memoryNote,
+        proposalResult,
+        remembered,
+        route,
+        routine,
+        status,
+      } = turn.result
+      if (routine !== undefined)
+        return <RoutineReply answer={answer} draft={routine} />
       if (proposalResult !== undefined)
         return (
           <Message>
@@ -645,6 +689,12 @@ export function TurnReply({
                 response={proposalResult}
                 onProposed={onProposed}
               />
+              {memoryNote !== undefined && (
+                <p className="text-base leading-relaxed whitespace-pre-wrap">
+                  <MemoryNote text={memoryNote} />
+                </p>
+              )}
+              <Remembered items={remembered} />
             </MessageContent>
           </Message>
         )
@@ -654,6 +704,7 @@ export function TurnReply({
           signalCounts={signalCounts}
           noMatch={noMatch}
         >
+          <Remembered items={remembered} />
           {route === "propose" && status === "refused" && (
             <KeepAsTodo request={turn.question} onProposed={onProposed} />
           )}

@@ -140,7 +140,7 @@ export function proposed(
   box = w.box
 ): string {
   const connector = box.sorter.connector
-  const saved = saveList(w.db, listOf(box, groups, connector), new Date())
+  const saved = saveList(w.db, listOf(box, groups, connector), w.now.at)
   const result = propose(w.db, w.s.policy, {
     intent: {
       kind: "email.sort",

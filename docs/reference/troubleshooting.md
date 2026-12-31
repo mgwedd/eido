@@ -61,6 +61,18 @@ Start with `pnpm stack:doctor` (checks with a fix per failure, and what stopped)
 - Cause: a long list (every to-do in it takes about a dozen questions, and Things answers one at a time), a message or window in Things that waits for you, or macOS asking whether `node` may control Things.
 - Fix: look at the Mac's screen, then run `pnpm stack:gate connect things`. It reads the short list of areas and changes nothing in Things. `healthy` means that access works and Things answers, so a long list is the cause. `auth_failed` means macOS refused: turn on Things under `node` in System Settings, Privacy & Security, Automation. `timeout` means that even a short question gets no answer: quit and open Things. `not_open` means that Things is not running.
 
+## A step of a routine did not run
+
+What eido did names it, as `routine.refused.<why>`.
+
+- `rules`: your access rules do not let eido do it. Change the line for eido in "Who gets what".
+- `connection`: the connector it needs is off. Turn it on under Connections.
+- `account`: the account the email is sent from is not connected, is off, or its sign-in is gone.
+- `stopped`: the routine was paused, changed or deleted when the run got to this step.
+- `passed`: a later date had come, the bill was past due, or the routine had ended by then.
+- `limit`: mail or bills started it 20 times in a day. Core leaves what is more for the next day, so this is rare.
+- `failed` or `invalid`: the change was not one that can be made. For an email, the text would not read exactly as written; use simpler characters.
+
 ## Messages: the reader is missing or has no Full Disk Access
 
 - Symptom: `pnpm stack:doctor` reports the Messages reader as "not installed (optional)", "not running; log in as the owner and check ~/Library/Logs/eido-dev/messages-reader.err.log", "the socket refused this account", or "no Full Disk Access". The Messages connector reads nothing.

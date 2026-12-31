@@ -6,7 +6,7 @@ import {
 } from "../profile/migration"
 
 export const DEFAULT_DB_PATH = "eido-data.db"
-export const SCHEMA_VERSION = 34
+export const SCHEMA_VERSION = 35
 
 export const MIGRATIONS: readonly string[] = [
   // v1: documents, FTS5 index, name keys, sync cursors
@@ -938,6 +938,12 @@ CREATE TABLE catch_up_batches (
   seen TEXT,                         -- what the gate said then, to notice a stop or an undo
   ended_at TEXT
 );
+`,
+  // v35: `content_hash` is over what a Proton mail says and brings, whatever the hosts on its way
+  // wrote around that, to know the mail again: one stored before this is known by its title, text
+  // and date.
+  `
+ALTER TABLE mail_message_facts ADD COLUMN content_hash TEXT CHECK (length(content_hash) = 64);
 `,
 ]
 

@@ -57,6 +57,18 @@ class CardBoundary extends React.Component<
   }
 }
 
+/** What stands in a card: its code is fetched the first time it shows, and it breaks alone. */
+export function CardBody({ children }: { children: React.ReactNode }) {
+  return (
+    <CardBoundary>
+      <React.Suspense fallback={<CardSkeleton />}>{children}</React.Suspense>
+    </CardBoundary>
+  )
+}
+
+/** The box of a card in the conversation. */
+export const CARD_BOX = "rounded-2xl border bg-card p-4 text-card-foreground"
+
 /** The thing itself, once its code is here. */
 function CardContent({ card, size }: { card: CardEntry; size: ThingSize }) {
   const { state, retry } = useThingCode(card.kind)
@@ -194,7 +206,7 @@ export function ThingCard({
             "@container flex min-w-0 flex-col gap-3 outline-none",
             full
               ? "mx-auto w-full max-w-[1040px] px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))]"
-              : "rounded-2xl border bg-card p-4 text-card-foreground focus-visible:border-ring motion-safe:animate-in motion-safe:duration-150 motion-safe:fade-in-0"
+              : `${CARD_BOX} focus-visible:border-ring motion-safe:animate-in motion-safe:duration-150 motion-safe:fade-in-0`
           )}
           onFocusCapture={onTouch}
           onPointerDownCapture={onTouch}

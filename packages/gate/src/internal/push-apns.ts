@@ -29,6 +29,8 @@ export type ApnsCategory =
   | "recovery_started"
   | "execution_not_run"
   | "connector_stopped"
+  | "routine_result"
+  | "routine_not_run"
   | "many_changes"
 
 /**

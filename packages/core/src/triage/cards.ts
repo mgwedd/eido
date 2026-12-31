@@ -1,8 +1,11 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { IntentProposal } from "@eido/gate"
-import { validateGateIntentProposal, validateIntent } from "@eido/schemas"
+import {
+  validateGateIntentProposal,
+  validateIntent,
+  localParts,
+} from "@eido/schemas"
 import type { Intent } from "@eido/schemas"
-import { localParts } from "../brief/local-time"
 import { THINGS_CONNECTOR } from "../connectors/things/sync"
 import { loadStoredText } from "../extraction/stored-text"
 import { lookupOffset } from "../parsers/offsets"

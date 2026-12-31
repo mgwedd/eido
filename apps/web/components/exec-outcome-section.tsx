@@ -8,15 +8,15 @@ import { LAPSE_REASONS, isLapseReason } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { AlteredApproval } from "@/components/altered-approval"
 import { ReadProblem } from "@/components/day-section"
-import { useRefreshQueueCount } from "@/components/queue-count"
+import { Exact } from "@/components/exact"
 import { ProposeAgain } from "@/components/queue-lapsed"
 import { useOpenThing } from "@/components/things/context"
-import { Exact } from "@/components/exact"
 import { Dot, ThingRow } from "@/components/things/marks"
 import { ProblemLine, RunningLine } from "@/components/trace-lines"
 import { signedOut } from "@/hooks/use-read"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useThingsTodos } from "@/hooks/use-things-todos"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import { formatDayTime, intentHref } from "@/lib/activity"
 import { displayName } from "@/lib/connectors"
 import {
@@ -100,7 +100,7 @@ function NotRunItem({
   const [open, setOpen] = React.useState(startOpen)
   const panel = React.useId()
   const openThing = useOpenThing()
-  const refreshCount = useRefreshQueueCount()
+  const changed = useWorkChanged()
   // A retry's answer is the gate's newest word on the intent, ahead of the list being re-read.
   const outcome = ui?.phase === "answered" ? ui.execution : row.outcome
   const retrying = ui?.phase === "retrying"
@@ -200,7 +200,7 @@ function NotRunItem({
                 intentId={row.id}
                 title={title}
                 onProposed={(intent) => {
-                  refreshCount()
+                  changed()
                   onChanged()
                   openThing("waiting", { intent })
                 }}

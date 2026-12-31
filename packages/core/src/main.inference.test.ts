@@ -479,6 +479,25 @@ describe("a question over the data plane", () => {
     expect(gate.seen).not.toContain(OUTSIDE)
   })
 
+  it("invariant: a question that says a memory asks no outside AI", async () => {
+    gate = await startFakeGate(WIDE_OPEN)
+    const local = await startLocalModel([
+      ROUTE_SEARCH,
+      "The invoice was paid [M1].",
+    ])
+    model = local.model
+
+    const served = await servePlane(envFor(gate, local))
+    await plane?.memories?.save("I like tea", { origin: "list" })
+    const { answer } = await served.ask(undefined, {
+      question: `I like tea. ${QUESTION}`,
+    })
+    await served.close()
+
+    expect(answer).toMatchObject(ANSWERED)
+    expect(gate.seen).not.toContain(OUTSIDE)
+  })
+
   it("keeps in the conversation who was sent items and did not write the answer", async () => {
     gate = await startFakeGate(openTo("anthropic"), {
       ...ANSWERED_OUTSIDE,

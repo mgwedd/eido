@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AskRemembered",
+  "description": "A memory this turn saved from the owner's own words. before is what it said until now, when the turn changed one: undoing puts those words back. Without it the memory is new, and undoing deletes it.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "pattern": "\\S"
+    },
+    "before": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "pattern": "\\S"
+    },
+    "suggestsRule": {
+      "type": "boolean"
+    }
+  },
+  "required": ["id", "text", "suggestsRule"],
+  "additionalProperties": false
+}

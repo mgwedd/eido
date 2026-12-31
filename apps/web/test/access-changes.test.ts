@@ -569,6 +569,7 @@ describe("what was switched off before the rules", () => {
       "propose_reminder_complete",
       "propose_calendar_event",
       "propose_calendar_event_update",
+      "propose_routine",
     ].map(toolWords)
     expect(new Set(words).size).toBe(words.length)
     // "Switches on what you had off: seeing events, writing email."
@@ -660,5 +661,6 @@ test("every area has a name in a line", () => {
     "Documents for Claude",
     "Calendar for Claude",
     "To-dos for Claude",
+    "Memories for Claude",
   ])
 })

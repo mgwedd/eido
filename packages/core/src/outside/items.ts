@@ -13,7 +13,7 @@ import type {
   SensitiveWords,
 } from "@eido/schemas"
 import { factsOf } from "../access/facts"
-import { localDateTime } from "../brief/local-time"
+import { localDateTime } from "@eido/schemas"
 import { TOPIC_LINE, summaryLength } from "../access/summary"
 import { MAX_ABOUT, breathe } from "../access/text"
 import { ALL_DAY, wordsWithoutPlace } from "../access/units"

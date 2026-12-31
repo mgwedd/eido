@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { followSignOut, performSignOut } from "@/lib/auth/sign-out"
 import { clearUserCaches } from "@/lib/clear-user-caches"
-import { saveTextDraft } from "@/lib/text-draft"
+import { readTextDraft, saveTextDraft } from "@/lib/text-draft"
 import { TRANSACTIONS_CACHE_KEY } from "@/lib/transactions"
 
 describe("performSignOut", () => {
@@ -94,7 +94,7 @@ describe("signing out in another tab", () => {
   const elsewhere = (key: string, newValue: string | null) =>
     window.dispatchEvent(new StorageEvent("storage", { key, newValue }))
   beforeEach(() => {
-    saveTextDraft("ask", "half a question")
+    saveTextDraft("ask", { text: "half a question", typed: true })
     stop = followSignOut()
   })
   afterEach(() => {
@@ -111,7 +111,7 @@ describe("signing out in another tab", () => {
     await performSignOut()
     const key = Object.keys(window.localStorage)[0]
     if (key === undefined) throw new Error("The other tabs are not told")
-    saveTextDraft("ask", "half a question")
+    saveTextDraft("ask", { text: "half a question", typed: true })
     location.href = ""
     return [key, window.localStorage.getItem(key)]
   }
@@ -134,7 +134,7 @@ describe("signing out in another tab", () => {
     at("/")
     elsewhere("eido-not-paid", "[]")
     elsewhere("eido-signed-out", null)
-    expect(window.sessionStorage.getItem(TYPED)).toBe("half a question")
+    expect(readTextDraft("ask").text).toBe("half a question")
     expect(location.href).toBe("")
   })
 })

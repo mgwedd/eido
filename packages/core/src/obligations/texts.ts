@@ -1,4 +1,4 @@
-import { localParts } from "../brief/local-time"
+import { localParts } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
 import { MESSAGES_CONNECTOR } from "../connectors/messages/sync"
 import { threadSubjectId } from "../digest/thread"

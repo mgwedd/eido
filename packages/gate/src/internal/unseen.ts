@@ -5,10 +5,25 @@ const UNSEEN =
   /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/gu
 
 /** The text without its emoji, to look for what cannot be seen in the rest. */
-export const withoutEmoji = (text: string): string => text.replace(EMOJI, "")
+const withoutEmoji = (text: string): string => text.replace(EMOJI, "")
 
 /** Whether a text that holds no emoji has a character nobody can see, a line break included. */
-export const holdsUnseen = (text: string): boolean => text.search(UNSEEN) !== -1
+const holdsUnseen = (text: string): boolean => text.search(UNSEEN) !== -1
+
+/** Enough blank space to push text out of sight on a card. */
+const GAP = /(?:[^\S\n]*\n){6}|[^\S\n]{21}/u
+
+/** Enough stacked marks to draw over the text around them. */
+const STACKED = /\p{M}{4}/u
+
+/** Why the owner would not see a text on a card as it is sent, or undefined. */
+export function unseenProblem(text: string): string | undefined {
+  const plain = withoutEmoji(text)
+  if (holdsUnseen(plain.replaceAll("\n", "")))
+    return "holds a tab, a control character or an invisible one; use plain text"
+  if (STACKED.test(plain)) return "holds stacked marks; use plain text"
+  return GAP.test(plain) ? "holds a long run of blank space" : undefined
+}
 
 /** Joiners that letters of another script, such as Persian, need to read right. */
 const SCRIPT_JOINER =
