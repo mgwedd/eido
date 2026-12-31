@@ -168,6 +168,10 @@ struct ActivityIssue: Equatable, Sendable {
             Reason(text: "The conversation moved on, so it was let go. Nothing was done. Look at what came since, then ask for it again.")
         case "lapsed_approval_old":
             Reason(text: "It could not run within a day of your approval, so it was let go. Nothing was done. Ask for it again.")
+        case "lapsed_replaced":
+            Reason(text: "Its routine made a newer one, so this one was let go. Nothing was done.")
+        case "lapsed_routine_changed":
+            Reason(text: "You changed or deleted its routine, so it was let go. Nothing was done.")
         case "session_unavailable":
             Reason(text: "Your Mac was signed out, so nothing was sent. Sign in there, then retry.")
         case "connector_unavailable":

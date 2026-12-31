@@ -38,6 +38,8 @@ struct ThingView: View {
         case .clean: CleanCard(session: session, size: size)
         case .names: NamesCard(session: session, size: size)
         case .connections: ConnectionsCard(session: session, connector: ref.params["connector"], size: size)
+        case .routines: RoutinesCard(session: session, size: size)
+        case .memories: MemoriesCard(session: session, size: size)
         case .you: YouCard(session: session)
         case .devices: DevicesCard(session: session)
         case .look: LookCard(session: session)

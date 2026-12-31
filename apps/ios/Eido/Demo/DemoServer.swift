@@ -43,7 +43,7 @@ final class DemoServer: HTTPTransport, @unchecked Sendable {
         let parts: [(DemoRequest, inout DemoWorld) -> DemoReply?] = [
             DemoApprovals.answer, DemoDay.answer, DemoActivity.answer, DemoLibrary.answer,
             DemoAccess.answer, DemoClean.answer, DemoConnections.answer, DemoSettings.answer, DemoSetup.answer,
-            DemoUpdate.answer, DemoEditing.answer, DemoOutside.answer, DemoChat.answer,
+            DemoUpdate.answer, DemoEditing.answer, DemoOutside.answer, DemoKept.answer, DemoChat.answer,
         ]
         for part in parts {
             if let reply = part(request, &world) { return reply }
@@ -114,6 +114,7 @@ struct DemoWorld {
     var setup: DemoSetup.State
     var update: DemoUpdate.State
     var chat: DemoChat.State
+    var kept: DemoKept.State
 
     init(now: Date) {
         self.now = now
@@ -128,6 +129,7 @@ struct DemoWorld {
         setup = .init(now: now)
         update = .init(now: now)
         chat = .init(now: now)
+        kept = .init(now: now)
     }
 
     /// The date `hour:minute` on the day `offset` days from today, in this iPhone's time zone.

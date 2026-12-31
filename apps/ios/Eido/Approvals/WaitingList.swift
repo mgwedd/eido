@@ -23,6 +23,8 @@ struct WaitingItem: Decodable, Equatable, Identifiable, Sendable {
     let event: Event?
     /// `tap`, or `passkey` when only Face ID approves it.
     var confirm: String? = nil
+    /// The routine that proposed it.
+    var routine: IntentRoutine? = nil
 
     struct Event: Decodable, Equatable, Sendable {
         let start: String

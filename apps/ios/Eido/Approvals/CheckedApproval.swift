@@ -10,6 +10,30 @@ struct RepliesMost: Decodable, Equatable, Sendable {
     let hide: [String]
 }
 
+/// Schema `gate-intent-routine`: the routine that proposed a change, by the name the owner gave it.
+struct IntentRoutine: Decodable, Equatable, Sendable {
+    let id: String
+    let name: String
+    /// When the last one it proposed was carried out.
+    var last: String? = nil
+    /// The owner changed what this step does since then.
+    var changed: Bool? = nil
+
+    var line: String { "From your routine \(ApprovalText.line(name))" }
+
+    /// That this one is no longer the same as the last, or when that one went. The year only when it
+    /// is another.
+    func sinceLast(now: Date) -> String? {
+        if changed == true { return "You changed it since the last one went." }
+        guard let last, let date = ISODate.parse(last) else { return nil }
+        var style = Date.FormatStyle(locale: Locale(identifier: "en_US")).month(.wide).day()
+        if Calendar.current.component(.year, from: date) != Calendar.current.component(.year, from: now) {
+            style = style.year()
+        }
+        return "The last one went on \(date.formatted(style))."
+    }
+}
+
 /// A proposal the gate prepared for the owner to decide (`GatePrepareApproval`): the exact payload,
 /// its hash and a single-use nonce. Preparing again replaces the nonce.
 struct PreparedApproval: Decodable, Equatable, Sendable {
@@ -40,11 +64,13 @@ struct PreparedApproval: Decodable, Equatable, Sendable {
     /// The most the owner's rules let through of a reply, when the email asks to hear them and the
     /// rules allow less than all. Display-only.
     var repliesMost: RepliesMost? = nil
+    /// The routine that proposed it, from the gate's own record. Display-only.
+    var routine: IntentRoutine? = nil
 
     /// Whether the gate says the same beside the payload: what it is about, and what warns of it.
     func isTold(as other: PreparedApproval) -> Bool {
         about == other.about && warnings == other.warnings && injection == other.injection
-            && repliesMost == other.repliesMost
+            && repliesMost == other.repliesMost && routine == other.routine
     }
 }
 

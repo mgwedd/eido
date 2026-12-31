@@ -18,10 +18,20 @@ struct EntryView: View {
             case .answered(let answer):
                 if let request = entry.request {
                     ProposalReplyView(id: entry.id, request: request, session: session)
+                    // The answer's own words are not shown here, so what it says of memories is.
+                    if let note = answer.memoryNote {
+                        Text(verbatim: note).font(.subheadline).foregroundStyle(Palette.secondary)
+                    }
                 } else {
                     AnswerView(answer: answer, session: session)
                     SettingsProposalsView(proposals: answer.proposals ?? [], session: session)
                     FollowUpsView(entry: entry, answer: answer, session: session)
+                    if let routine = answer.routine {
+                        RoutineDraftView(entry: entry, draft: routine, session: session)
+                    }
+                }
+                if let remembered = answer.remembered {
+                    RememberedView(entry: entry, items: remembered, session: session)
                 }
             case .restored(let text, let readers):
                 AnswerText(text, session: session).textSelection(.enabled)

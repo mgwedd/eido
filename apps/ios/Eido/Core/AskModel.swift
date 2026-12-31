@@ -86,10 +86,22 @@ final class AskModel {
         var found: [AskFoundItem] = []
         /// The owner said it and did not type it. It stays so when it is asked again.
         var isSpoken = false
+        /// Every word of it was typed in the message box. Nothing is saved from any other.
+        var isTyped = false
+        /// Where taking back what it saved stands, by the memory's id.
+        var undos: [String: Undo] = [:]
+        /// The routine drafted from it was turned on.
+        var routineIsOn = false
     }
 
+    enum Undo: Equatable, Sendable { case undoing, undone, changed, failed }
+
     private(set) var entries: [Entry] = []
-    var draft = ""
+    var draft = "" {
+        didSet { typed.changed(from: oldValue, to: draft) }
+    }
+    /// Whether what is in the box was typed there.
+    private(set) var typed = TypedWords()
 
     private let core: CoreClient
     /// The AIs outside eido that the owner agreed to on this iPhone. Core asks no other.
@@ -117,6 +129,12 @@ final class AskModel {
         self.agreed = agreed
         self.lateAnswer = lateAnswer
         self.onRefused = onRefused
+    }
+
+    /// Puts words in the box that the owner did not type there.
+    func put(_ words: String) {
+        draft = words
+        typed.putByApp()
     }
 
     var isPending: Bool {
@@ -190,7 +208,8 @@ final class AskModel {
 
     func send() {
         guard canSend else { return }
-        let entry = Entry(question: trimmedDraft, state: .pending)
+        var entry = Entry(question: trimmedDraft, state: .pending)
+        entry.isTyped = typed.isTyped
         draft = ""
         entries.append(entry)
         run(entry.id)
@@ -290,7 +309,8 @@ final class AskModel {
             let state: State
             do {
                 let answer = try await core.ask(
-                    entry.question, conversationId: threadId, spoken: entry.isSpoken, askId: entry.askId,
+                    entry.question, conversationId: threadId, spoken: entry.isSpoken,
+                    typed: entry.isTyped, askId: entry.askId,
                     outside: outside,
                     onText: { [weak self] text in self?.append(text, to: id) },
                     onFound: { [weak self] items in self?.show(items, for: id) })
@@ -325,6 +345,36 @@ final class AskModel {
     private func show(_ items: [AskFoundItem], for id: Entry.ID) {
         guard let index = entries.firstIndex(where: { $0.id == id }), entries[index].state.isWorking else { return }
         entries[index].found = items
+    }
+
+    // MARK: What a turn saved
+
+    /// Takes back one memory an answer saved, once.
+    func takeBack(_ id: Entry.ID, _ item: AskRemembered) async {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        let before = entries[index].undos[item.id]
+        guard before == nil || before == .failed else { return }
+        entries[index].undos[item.id] = .undoing
+        let outcome: Undo
+        do {
+            switch try await core.takeBack(item) {
+            case .done: outcome = .undone
+            case .changed: outcome = .changed
+            case .refused:
+                _ = await onRefused()
+                outcome = .failed
+            case .failed: outcome = .failed
+            }
+        } catch {
+            outcome = .failed
+        }
+        guard let current = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[current].undos[item.id] = outcome
+    }
+
+    func routineTurnedOn(_ id: Entry.ID) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[index].routineIsOn = true
     }
 
     // MARK: Requests

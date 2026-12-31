@@ -78,6 +78,7 @@ enum WaitingQueue {
         }
         if let settled = todo?.settled { parts.append(settled) }
         if item.rationaleFrom == "gate" { parts.append("Claude asked") }
+        if let routine = item.routine { parts.append(routine.line) }
         if item.subtitle == nil, let wait = waited(since: item.createdAt, now: now) { parts.append(wait) }
         return parts.joined(separator: " \u{00B7} ")
     }

@@ -34,4 +34,4 @@ Only the owner reads the list and, since they were said there, the chats (ADR 00
 - **A turn that tells a memory in other words, or only a small part of a long one, is not found when the memory is deleted**, unless it was written with it.
 - **A plain statement about oneself costs one more step of the local model**, which decides whether it is something to keep.
 - **The cues are English.** A wish in another language is not noticed in the chat; it can be added in the list.
-- **The iPhone app does not say yet that a question was typed**, so nothing is saved from it.
+- **The iPhone app marks fewer questions as typed than the web does.** iOS does not say how text got into the box, so a change of more than one character at once counts as not typed: a paste or dictation, and also a correction or a suggestion from the keyboard. Nothing is saved from such a question; the list takes it.

@@ -179,6 +179,8 @@ enum ActivityHistoryWords {
         "lapsed_event_began": "The event has begun, so eido let it go",
         "lapsed_moved_on": "The conversation moved on, so eido let it go",
         "lapsed_approval_old": "It could not run within a day of your approval, so eido let it go",
+        "lapsed_replaced": "Its routine made a newer one, so eido let it go",
+        "lapsed_routine_changed": "You changed or deleted its routine, so eido let it go",
     ]
 
     private static func rejected(_ reason: String?, isYours: Bool, actor: String) -> String {

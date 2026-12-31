@@ -160,6 +160,7 @@ private struct ApprovalPane: View {
     private func whole(_ approval: CheckedApproval, _ content: ApprovalContent) -> some View {
         VStack(alignment: .leading, spacing: 22) {
             flag(approval)
+            if let routine = approval.prepared.routine { from(routine) }
             if let settled {
                 Text("\(settled). Turning this down clears it and changes nothing.")
                     .foregroundStyle(Palette.ink)
@@ -180,6 +181,17 @@ private struct ApprovalPane: View {
             }
             ApprovalOrigin(approval: approval, waited: waited, session: session)
         }
+    }
+
+    /// Which routine it is from, and what is to know of its last one.
+    private func from(_ routine: IntentRoutine) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button(routine.line) { session.chat.show(ThingRef(.routines)) }.buttonStyle(.quiet)
+            if let since = routine.sinceLast(now: Date()) {
+                Text(verbatim: since).font(.subheadline).foregroundStyle(Palette.muted)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// A payload that can't be laid out is still named, so turning it down is an informed choice.

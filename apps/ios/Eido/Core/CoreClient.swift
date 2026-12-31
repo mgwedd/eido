@@ -13,19 +13,20 @@ struct CoreClient: Sendable {
     /// A core that answers in plain JSON is read the same way, without any `onText` call. With a
     /// `conversationId` the question continues that thread; without one it continues core's
     /// default thread. `spoken` tells core that the owner asked out loud and hears the answer, so no AI
-    /// outside eido is asked. `askId` is the name `stopAsk` stops it by, and by which core knows a question
+    /// outside eido is asked. `typed` tells core that every word was typed in the message box, the only
+    /// words it saves a memory from. `askId` is the name `stopAsk` stops it by, and by which core knows a question
     /// that is sent again. `onFound` hears what a search found, before the first text. `outside` names the
     /// AIs outside eido that may be asked about it; with none it stays on the Mac.
     func ask(
-        _ question: String, conversationId: String? = nil, spoken: Bool = false, askId: String? = nil,
-        outside: [String] = [],
+        _ question: String, conversationId: String? = nil, spoken: Bool = false, typed: Bool = false,
+        askId: String? = nil, outside: [String] = [],
         onText: @MainActor (String) -> Void, onFound: @MainActor ([AskFoundItem]) -> Void = { _ in }
     ) async throws -> AskAnswer {
         let (isEventStream, pieces) = try await api.postEventStream(
             "/api/core/ask",
             body: AskRequest(
                 question: question, conversationId: conversationId, spoken: spoken ? true : nil, askId: askId,
-                outside: outside),
+                typed: typed && !spoken ? true : nil, outside: outside),
             timeout: 180)
         var reader = ServerSentEventReader()
         var whole = Data()
@@ -73,6 +74,22 @@ struct CoreClient: Sendable {
 
     private struct Delta: Decodable { let text: String }
     private struct Found: Decodable { let items: [AskFoundItem] }
+
+    enum TakenBack: Equatable, Sendable { case done, changed, refused, failed }
+
+    /// Takes back one memory a turn saved. One that is gone counts as taken back.
+    func takeBack(_ item: AskRemembered) async throws -> TakenBack {
+        struct Body: Encodable { let text: String; let before: String? }
+        let answer = try await api.exchange(
+            .post, "/api/core/memories/\(Self.encode(item.id))/undo",
+            body: try JSONEncoder().encode(Body(text: item.text, before: item.before)))
+        switch answer.status {
+        case 200..<300, 404: return .done
+        case 409: return .changed
+        case 401, 403: return .refused
+        default: return .failed
+        }
+    }
 
     /// Stops a question on the Mac, which goes on with one whose connection only closed. Core answers
     /// the same whether or not it still ran, and a stop that never arrives lets it end by itself.

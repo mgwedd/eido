@@ -26,6 +26,12 @@ struct AskAnswer: Decodable, Equatable, Sendable {
     var readBy: AskReader?
     /// The AIs outside eido that were sent items for the question and did not write the answer.
     var alsoAsked: [AskReader]?
+    /// The memories this turn saved, so that each can be taken back where it was made.
+    var remembered: [AskRemembered]?
+    /// What the answer says of memories, for where other words stand in place of the answer.
+    var memoryNote: String?
+    /// The routine the owner's sentence comes to. Nothing is saved until they turn it on.
+    var routine: RoutineDraft?
 
     /// Schema `ask-follow-up`. The intent is passed back to core untouched.
     struct FollowUp: Decodable, Equatable, Sendable {
@@ -114,6 +120,9 @@ struct AskRequest: Encodable, Sendable {
     /// This question's own name, a random UUID in lower case, by which it can be stopped. The same
     /// question sent again has the same one, and core then carries out nothing twice.
     let askId: String?
+    /// True when every word of the question was typed in the message box, left out otherwise. Core saves
+    /// a memory from no other question.
+    let typed: Bool?
     /// The AIs outside eido that the owner agreed to on this iPhone. Always sent, also when there are none:
     /// left out, the settings on the Mac alone would decide.
     let outside: [String]

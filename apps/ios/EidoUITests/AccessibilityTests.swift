@@ -32,6 +32,10 @@ final class AccessibilityTests: XCTestCase {
         try auditCards(["Hidden names"])
     }
 
+    func testKeptCards() throws {
+        try auditCards(["What eido remembers", "Routines"])
+    }
+
     /// The audit looks at every card that is still in the chat, so a long chat would run out of its time.
     private func auditCards(_ titles: [String], alsoChat: Bool = false) throws {
         let demo = try DemoApp.launch(.light)

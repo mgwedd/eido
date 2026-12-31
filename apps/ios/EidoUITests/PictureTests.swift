@@ -95,7 +95,8 @@ final class PictureTests: XCTestCase {
                               ("Money", "money"), ("Past chats", "chats"), ("You and your accounts", "you"),
                               ("Passkeys and devices", "devices"), ("Look and alerts", "look"),
                               ("Set up eido", "guide"), ("Update eido", "update"), ("Is eido healthy", "health"),
-                              ("Recovery", "recovery")] {
+                              ("Recovery", "recovery"),
+                              ("What eido remembers", "memories"), ("Routines", "routines")] {
             try demo.open(title)
             try keep(name, demo)
         }
