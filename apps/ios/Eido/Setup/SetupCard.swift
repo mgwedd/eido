@@ -214,22 +214,22 @@ private struct SetupList: View {
             title: feature.title, detail: feature.standing, opens: feature.hasOpenSteps,
             action: feature.hasOpenSteps ? { model.open(feature.id) } : nil
         ) {
-            MarkDot(mark: feature.mark)
+            MarkDot(mark: page.mark(of: feature))
         } trailing: {
             Tip(about: "About \(feature.title)", text: feature.tip)
         }
     }
 }
 
-extension SetupFeature {
-    var mark: SetupMark {
-        switch state {
-        case .on: .so
-        case .part: .waits
-        case .off: .off
-        }
+extension SetupPage {
+    /// Dashed only while a step of it waits for this person. What they left or never began stays quiet.
+    func mark(of feature: SetupFeature) -> SetupMark {
+        if forPerson.contains(where: { $0.feature.id == feature.id }) { return .waits }
+        return feature.state == .on ? .so : .off
     }
+}
 
+extension SetupFeature {
     /// "On", "Off", or how far it is: "1 of 3 steps done".
     var standing: String {
         switch state {

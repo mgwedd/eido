@@ -23,6 +23,8 @@ struct EidoParts: Decodable, Equatable, Sendable {
         var id: String { name }
         var isRunning: Bool { state == "running" }
         var isMoving: Bool { state == "starting" || state == "stopping" }
+        /// Never set up, so it did not stop: the setup asks for it.
+        var isMissing: Bool { state == "unavailable" }
 
         /// What the part does for the person.
         var title: String {
@@ -41,11 +43,15 @@ struct EidoParts: Decodable, Equatable, Sendable {
             case "starting": "Starting"
             case "stopping": "Stopping"
             case "stopped": "Stopped"
+            case "unavailable": "Not set up"
             default: "Not running"
             }
         }
 
-        var mark: SetupMark { isRunning ? .so : isMoving ? .busy : .stopped }
+        /// The Mac's own message is for its log; what to do about it is among the problems.
+        var detail: String { state == "stopped" && message != nil ? "Stopped. The last try did not work." : standing }
+
+        var mark: SetupMark { isRunning ? .so : isMoving ? .busy : isMissing ? .off : .stopped }
 
         /// What can be asked of the part as it is now. The gate and the web app can't be stopped: that
         /// would take the button away with them.
@@ -64,6 +70,17 @@ struct EidoParts: Decodable, Equatable, Sendable {
     var parts: [Part] {
         let all = jobs?.processes ?? []
         return Self.order.compactMap { name in all.first { $0.name == name } } + all.filter { !Self.order.contains($0.name) }
+    }
+
+    /// The mark over all of them: the one that needs the most.
+    static func mark(_ parts: [Part]) -> SetupMark {
+        let order: [SetupMark] = [.busy, .stopped, .off]
+        return order.first { mark in parts.contains { $0.mark == mark } } ?? .so
+    }
+
+    /// One is on its way or stopped, so the list stands open.
+    static func isMoving(orStopped parts: [Part]) -> Bool {
+        parts.contains { $0.mark == .busy || $0.mark == .stopped }
     }
 
     /// "All parts are running", or how many are not.

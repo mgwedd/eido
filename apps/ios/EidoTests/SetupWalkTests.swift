@@ -50,6 +50,19 @@ struct SetupWalkTests {
         #expect(walk.going(.done, in: page).going(.later, in: page).key == nil)
     }
 
+    @Test("a feature is marked as waiting only while a step of it waits for this person")
+    func marks() throws {
+        let page = try SetupAnswers.decoded(SetupAnswers.page(
+            features: [
+                SetupAnswers.feature("mac", "part", [SetupAnswers.step("a")]),
+                SetupAnswers.feature("texts", "part", [SetupAnswers.step("b", "done"), SetupAnswers.step("c")]),
+                SetupAnswers.feature("mail", "on", [SetupAnswers.step("d", "done")]),
+                SetupAnswers.feature("files", "on", [SetupAnswers.step("e", "changed")]),
+            ],
+            forYou: ["mac/a", "files/e"]))
+        #expect(page.features.map { page.mark(of: $0) } == [.waits, .off, .so, .waits])
+    }
+
     @Test("a feature opens at what changed, then what is to do, then the optional, and what was left last")
     func openSteps() throws {
         let page = try page(texts: [
