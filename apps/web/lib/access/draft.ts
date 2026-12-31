@@ -563,7 +563,12 @@ export function setSee(
   area: AccessArea
 ): GateAccessRules {
   const level = levelAt(rules, placeOf(rules, pair.thing, area), pair.party)
-  const starts = level.see < LEAST_TO_ASK && see >= LEAST_TO_ASK
+  const own = lineOf(rules, pair)?.hide
+  const starts =
+    level.see < LEAST_TO_ASK &&
+    see >= LEAST_TO_ASK &&
+    // A rule that hides some and not others is what the owner picked, also while it gives nothing.
+    (own === undefined || own.length === ACCESS_HIDES.length)
   return setReading(
     rules,
     pair,

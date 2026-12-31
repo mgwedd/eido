@@ -24,6 +24,7 @@ import {
   partiesOf,
   partsOf,
   placeOf,
+  readLimit,
   removeLine,
   saveGroup,
   setAct,
@@ -106,6 +107,30 @@ export const seeStops = (
     see,
     text: seeInWords(see, area),
   }))
+
+const STOPS = seeStops("email").map(({ see }) => see)
+
+/** How many stops there are, for a control that goes by their order. */
+export const LAST_STOP = STOPS.length - 1
+
+/** Where an amount stands among the stops, from 0. */
+export const stopIndex = (see: number): number => STOPS.indexOf(stopOf(see))
+
+/**
+ * The rules with a pair moved to a stop, from those a drag began at. Back where it began they are
+ * the same rules again, so that a slip of the finger leaves nothing behind.
+ */
+export function moveTo(
+  from: GateAccessRules,
+  at: ShownPair,
+  index: number
+): GateAccessRules {
+  const level = levelAt(from, placeOf(from, at.thing, at.area), at.party)
+  const stop = STOPS[Math.min(Math.max(index, 0), LAST_STOP)] ?? 0
+  if (stop === stopOf(level.see)) return from
+  const most = readLimit(from, at, at.area)?.see ?? 100
+  return setSee(from, at, Math.min(stop, most), at.area)
+}
 
 /** The stop an amount reads as. */
 export const stopOf = (see: number): number =>

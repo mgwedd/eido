@@ -31,6 +31,7 @@ import {
   CHIP,
   type EditRules,
 } from "@/components/access/access-controls"
+import { MenuRow, TickItems } from "@/components/access/access-menu"
 import { AccessSentence } from "@/components/access/access-sentence"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { InfoTip } from "@/components/info-tip"
@@ -61,6 +62,7 @@ type RuleProps = {
   party: AccessParty
   parties: readonly AccessParty[]
   onEdit: EditRules
+  onRelease: () => void
   onSelect: (selection: ShownPair) => void
   onFill: (filled: Filled) => void
   /** Adds a topic or a sender for a blank of the sentence, under the name typed there. */
@@ -340,19 +342,27 @@ export function RuleHead({
   )
 }
 
-/** What the party gets of an example, and the chips that set it. */
+/** What sets the rule, and what the party gets of an example with it. */
 function RuleDetails({
   compact,
   draft,
   selection,
   party,
   onEdit,
+  onRelease,
   onSelect,
   onTry,
 }: RuleProps & { compact: boolean }) {
   const { area } = placeOf(draft, selection.thing, selection.area)
   return (
     <>
+      <AccessControls
+        draft={draft}
+        selection={{ ...selection, area }}
+        party={party}
+        onEdit={onEdit}
+        onRelease={onRelease}
+      />
       {party.reads && !compact ? (
         <AccessBench
           // Another party's answer never shows under this one's name.
@@ -365,12 +375,6 @@ function RuleDetails({
           onArea={(next) => onSelect({ ...selection, area: next })}
         />
       ) : null}
-      <AccessControls
-        draft={draft}
-        selection={{ ...selection, area }}
-        party={party}
-        onEdit={onEdit}
-      />
     </>
   )
 }
@@ -387,7 +391,6 @@ export function RuleRest({
   onRemoveGroup: (group: GateAccessGroup) => void
 }) {
   const { draft, selection, compact, onEdit } = props
-  const id = React.useId()
   const group = compact ? undefined : groupOf(draft, selection.thing)
   const counts = group === undefined ? [] : groupAreas(group)
   const possible = group === undefined ? [] : possibleAreas(group)
@@ -397,33 +400,21 @@ export function RuleRest({
       {group === undefined ||
       // Someone who counts everywhere they can is narrowed in the sentence.
       (group.kind !== "topic" && counts.length === possible.length) ? null : (
-        <div className="flex flex-col gap-2">
-          <span id={`${id}-areas`} className="text-sm">
-            {group.kind === "topic" ? "Look for it in" : "Counts in"}
-          </span>
-          <div
-            role="group"
-            aria-labelledby={`${id}-areas`}
-            className="flex flex-wrap gap-1.5"
-          >
-            {possible.map((area) => {
-              const on = counts.includes(area)
-              return (
-                <Toggle
-                  key={area}
-                  variant="outline"
-                  pressed={on}
-                  // It has to be looked for somewhere.
-                  disabled={on && counts.length === 1}
-                  onPressedChange={() => onEdit(toggleArea(draft, group, area))}
-                  className={CHIP}
-                >
-                  {AREA_WORDS[area]}
-                </Toggle>
-              )
-            })}
-          </div>
-        </div>
+        <MenuRow
+          label={group.kind === "topic" ? "Looks in" : "Counts in"}
+          value={counts.map((area) => AREA_WORDS[area]).join(", ")}
+        >
+          <TickItems
+            options={possible.map((area) => ({
+              value: area,
+              text: AREA_WORDS[area],
+            }))}
+            picked={counts}
+            // It has to be looked for somewhere.
+            locked={counts.length === 1 ? counts : []}
+            onChange={(_, area) => onEdit(toggleArea(draft, group, area))}
+          />
+        </MenuRow>
       )}
       {group === undefined ? null : (
         <div className="flex flex-wrap gap-2">

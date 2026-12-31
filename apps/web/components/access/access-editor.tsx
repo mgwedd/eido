@@ -214,7 +214,7 @@ export type AccessEditorProps = {
 
 /**
  * Who gets what (ADR 0023): the one editor for the access rules. The table, the
- * sentence and the chips all show and change one draft. It reads and saves nothing by itself, so the same component
+ * sentence and the menus all show and change one draft. It reads and saves nothing by itself, so the same component
  * fits a page, a dialog and a chat message, and everything it says about access comes from the
  * shared rules the gate and core enforce.
  */
@@ -614,6 +614,7 @@ export function AccessEditor({
     party,
     parties,
     onEdit: edit,
+    onRelease: () => dispatch({ type: "release" }),
     onSelect: select,
     onFill: fill,
     onAdd: (fills: "topic" | "who", name: string) =>
@@ -828,6 +829,8 @@ export function AccessEditor({
         })
       }}
       onClose={close}
+      onEdit={edit}
+      onRelease={common.onRelease}
       {...(compact
         ? onOpenFull === undefined
           ? {}
@@ -946,7 +949,7 @@ export function AccessEditor({
         draft={draft}
         compact={compact}
         onEdit={edit}
-        onRelease={() => dispatch({ type: "release" })}
+        onRelease={common.onRelease}
         onSelect={open}
         onMore={openList}
       />

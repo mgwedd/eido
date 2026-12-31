@@ -32,13 +32,15 @@ import {
 } from "@eido/ui/components/combobox"
 import {
   DropdownMenu,
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@eido/ui/components/dropdown-menu"
 import { cn } from "@eido/ui/lib/utils"
+import {
+  ChoiceItems,
+  TickItems,
+  type Choice,
+} from "@/components/access/access-menu"
 import {
   actLimit,
   areasFor,
@@ -95,8 +97,6 @@ const triggerProps = ({ blank, text, empty }: BlankProps) => ({
   className: blankClass(empty),
 })
 
-type Choice = { value: string; text: string; disabled?: boolean }
-
 /** One of a few. */
 function ChoiceBlank({
   value,
@@ -111,41 +111,19 @@ function ChoiceBlank({
   why?: string
   onPick: (value: string) => void
 }) {
-  const id = React.useId()
   return (
     <DropdownMenu>
       <DropdownMenuTrigger {...triggerProps(blank)}>
         {blank.text}
       </DropdownMenuTrigger>
       <DropdownMenuContent className="w-auto max-w-(--available-width) min-w-52">
-        <DropdownMenuRadioGroup
-          aria-label={LABELS[blank.blank]}
-          aria-describedby={why === undefined ? undefined : id}
+        <ChoiceItems
+          label={LABELS[blank.blank]}
           value={value}
-          onValueChange={(next: unknown) => {
-            if (typeof next === "string" && next !== value) onPick(next)
-          }}
-        >
-          {choices.map((choice) => (
-            <DropdownMenuRadioItem
-              key={choice.value}
-              value={choice.value}
-              disabled={choice.disabled === true}
-              closeOnClick
-              className={ITEM}
-            >
-              {choice.text}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-        {why === undefined ? null : (
-          <p
-            id={id}
-            className="max-w-64 px-3 py-2 text-sm text-muted-foreground"
-          >
-            {why}
-          </p>
-        )}
+          choices={choices}
+          {...(why === undefined ? {} : { why })}
+          onPick={onPick}
+        />
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -323,7 +301,7 @@ function senderChoices(rules: GateAccessRules, parts: AccessParts) {
 
 /**
  * The rule on screen as one sentence, each blank of which can be changed in place. It is another
- * view of the rule the table shows and the chips set, so what it says always comes from the draft.
+ * view of the rule the table shows and the lines under it set, so what it says always comes from the draft.
  */
 export function AccessSentence({
   rules,
@@ -439,24 +417,15 @@ export function AccessSentence({
               {props.text}
             </DropdownMenuTrigger>
             <DropdownMenuContent className="w-auto max-w-(--available-width) min-w-52">
-              {ACCESS_HIDES.map((kind) => (
-                <DropdownMenuCheckboxItem
-                  key={kind}
-                  checked={level.hide.includes(kind)}
-                  disabled={always.includes(kind)}
-                  onCheckedChange={(on) =>
-                    onFill({
-                      blank: "hide",
-                      hide: on
-                        ? [...level.hide, kind]
-                        : level.hide.filter((one) => one !== kind),
-                    })
-                  }
-                  className={ITEM}
-                >
-                  {HIDE_WORDS[kind]}
-                </DropdownMenuCheckboxItem>
-              ))}
+              <TickItems
+                options={ACCESS_HIDES.map((kind) => ({
+                  value: kind,
+                  text: HIDE_WORDS[kind],
+                }))}
+                picked={level.hide}
+                locked={always}
+                onChange={(hide) => onFill({ blank: "hide", hide })}
+              />
             </DropdownMenuContent>
           </DropdownMenu>
         )

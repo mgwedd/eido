@@ -23,7 +23,7 @@ import {
   areaThing,
   AREA_WORDS,
   seeShort,
-  seeZone,
+  seeWords,
   type AccessArea,
   type AccessParty,
   type GateAccessRules,
@@ -42,6 +42,7 @@ import {
   TableRow,
 } from "@eido/ui/components/table"
 import { cn } from "@eido/ui/lib/utils"
+import type { EditRules } from "@/components/access/access-controls"
 import {
   areasFor,
   hidesBoth,
@@ -51,9 +52,10 @@ import {
   partsOf,
   placeOf,
   sameLevel,
+  sameRules,
   type AccessPair,
 } from "@/lib/access/draft"
-import type { ShownPair } from "@/lib/access/sentence"
+import { moveTo, stopIndex, type ShownPair } from "@/lib/access/sentence"
 
 const AREA_ICONS: Readonly<Record<AccessArea, LucideIcon>> = {
   email: Mail,
@@ -94,9 +96,6 @@ const lookedAt = (rules: GateAccessRules, thing: string, area: AccessArea) =>
 /** The parts of the bar, from the least that can get through to all of it. */
 const ZONES = ["count", "who", "about", "summary", "every"] as const
 
-const filled = (see: number): number =>
-  ZONES.findIndex((zone) => zone === seeZone(see)) + 1
-
 /** What it does with changes, where a cell has room for two words. */
 const DOES = [undefined, "Asks first", "Some unasked"] as const
 
@@ -108,49 +107,93 @@ const MOVES: Readonly<Partial<Record<string, readonly [number, number]>>> = {
   ArrowUp: [0, -1],
 }
 
-/** How much gets through, as a bar in five parts. What the draft takes away stays as a trace. */
+/** How full each stop makes the bar, in parts. The lengths of a summary fill theirs bit by bit. */
+const FILLED: readonly number[] = [0, 1, 2, 3, 10 / 3, 11 / 3, 4, 5]
+
+/**
+ * How much gets through, as a bar in five parts. What the draft takes away stays as a trace. A mark
+ * stands at its end, for the finger.
+ */
 function Meter({
   now,
   was,
   changed,
   on,
-  quiet,
 }: {
   now: number
   was: number
   changed: boolean
   on: boolean
-  quiet: boolean
 }) {
+  const part = (full: number, index: number) => ({
+    width: `${String(Math.min(Math.max(full - index, 0), 1) * 100)}%`,
+  })
   return (
-    <span aria-hidden data-meter={now} className="flex max-w-32 flex-1 gap-0.5">
+    <span
+      aria-hidden
+      data-meter={now}
+      className="relative flex max-w-32 flex-1 gap-0.5"
+    >
       {ZONES.map((zone, index) => (
         <span
           key={zone}
           className={cn(
-            "h-1.5 max-w-6 flex-1 rounded-xs",
-            index < now
-              ? changed
-                ? "bg-wait"
-                : quiet
-                  ? "bg-muted-foreground"
-                  : "bg-current"
-              : changed && index < was
-                ? "bg-wait/40"
-                : on
-                  ? "bg-primary-foreground/20"
-                  : "bg-muted"
+            "relative h-1.5 flex-1 overflow-hidden rounded-xs",
+            on ? "bg-primary-foreground/20" : "bg-muted"
           )}
-        />
+        >
+          {changed && was > now ? (
+            <span
+              className="absolute inset-y-0 left-0 bg-wait/40"
+              style={part(was, index)}
+            />
+          ) : null}
+          <span
+            className={cn(
+              "absolute inset-y-0 left-0",
+              changed ? "bg-wait" : "bg-current"
+            )}
+            style={part(now, index)}
+          />
+        </span>
       ))}
+      <span
+        className={cn(
+          "absolute top-1/2 h-3.5 w-1 -translate-1/2 rounded-full",
+          changed ? "bg-wait" : now === 0 ? "bg-muted-foreground" : "bg-current"
+        )}
+        style={{ left: `${String((now / ZONES.length) * 100)}%` }}
+      />
     </span>
   )
 }
 
+/** How far a finger goes from one stop to the next. A cell is too narrow to go by its width. */
+const STEP_PX = 20
+/** Less than this is a tap. */
+const SLOP_PX = 8
+/** How many parties a phone has room for. */
+const FIT = 3
+
+/** The keys that give a cell a stop less or more. */
+const LESS_OR_MORE: Readonly<Partial<Record<string, number>>> = {
+  "+": 1,
+  "=": 1,
+  "-": -1,
+}
+
+type Drag = {
+  x: number
+  /** The rules it began at. */
+  from: GateAccessRules
+  start: number
+  moved: boolean
+}
+
 /**
  * Who gets what, as a table: areas down the side, whoever gets something across the top, and in each
- * cell how much, as a bar and in words. A cell opens its rule right under its row, which is the one
- * place to change it. The dashed line is where the Mac ends.
+ * cell how much, as a bar and in words. Dragging a cell sideways gives more or less at once; a tap opens
+ * all of its rule right under its row. The dashed line is where the Mac ends.
  */
 export function AccessTable({
   saved,
@@ -164,6 +207,8 @@ export function AccessTable({
   children,
   onPick,
   onClose,
+  onEdit,
+  onRelease,
 }: {
   saved: GateAccessRules
   draft: GateAccessRules
@@ -182,9 +227,19 @@ export function AccessTable({
   children: React.ReactNode
   onPick: (pair: AccessPair) => void
   onClose: () => void
+  onEdit: EditRules
+  /** A drag ended, so the next one is a new step to undo. */
+  onRelease: () => void
 }) {
   const body = React.useRef<HTMLTableSectionElement>(null)
   const panel = React.useId()
+  const drag = React.useRef<Drag | null>(null)
+  /** The click that ends a drag opens nothing. */
+  const dragged = React.useRef(false)
+  /** The cell being dragged, which says over the finger what it is at. */
+  const [held, setHeld] = React.useState<string | null>(null)
+  // With more than a phone has room for, a finger has to be able to scroll sideways.
+  const scrolls = parties.length > FIT
   const outside = parties.findIndex((party) => party.zone !== "mac")
   const inside = outside < 0 ? parties.length : outside
   const edge = (index: number) =>
@@ -205,6 +260,46 @@ export function AccessTable({
       ?.focus()
   }
 
+  /** What makes a cell one to drag. */
+  function pulls(at: ShownPair, see: number) {
+    const key = `${at.thing} ${at.party}`
+    const end = () => {
+      if (drag.current?.moved === true) onRelease()
+      drag.current = null
+      setHeld(null)
+    }
+    return {
+      onPointerDown: (event: React.PointerEvent) => {
+        dragged.current = false
+        if (event.button !== 0 || (scrolls && event.pointerType === "touch"))
+          return
+        drag.current = {
+          x: event.clientX,
+          from: draft,
+          start: stopIndex(see),
+          moved: false,
+        }
+      },
+      onPointerMove: (event: React.PointerEvent) => {
+        const now = drag.current
+        if (now === null) return
+        const by = event.clientX - now.x
+        if (!now.moved) {
+          if (Math.abs(by) < SLOP_PX) return
+          now.moved = true
+          dragged.current = true
+          // It goes on when the finger leaves the cell.
+          event.currentTarget.setPointerCapture(event.pointerId)
+          setHeld(key)
+        }
+        const rules = moveTo(now.from, at, now.start + Math.round(by / STEP_PX))
+        if (!sameRules(rules, draft)) onEdit(rules, `cell ${key}`, at)
+      },
+      onPointerUp: end,
+      onPointerCancel: end,
+    }
+  }
+
   function cell(
     thing: string,
     party: AccessParty,
@@ -221,6 +316,7 @@ export function AccessTable({
     // eido reads all that is connected, on the Mac, whatever the rules say.
     const [see, before] = party.reads ? [now.see, was.see] : [100, 100]
     const gets = seeShort(see)
+    const at = { thing, party: party.id, area: place.area }
     const notes = [
       party.reads && hidesBoth(now) ? "Both hidden" : undefined,
       DOES[now.act],
@@ -246,37 +342,92 @@ export function AccessTable({
           ]
             .filter((part) => part !== undefined)
             .join(", ")}
-          onClick={() => (on ? onClose() : onPick({ thing, party: party.id }))}
-          onKeyDown={(event) => keys(event, column, row)}
+          {...(party.reads
+            ? { ...pulls(at, see), "aria-keyshortcuts": "+ -" }
+            : {})}
+          onClick={() => {
+            if (dragged.current) dragged.current = false
+            else if (on) onClose()
+            else onPick({ thing, party: party.id })
+          }}
+          onKeyDown={(event) => {
+            dragged.current = false
+            const by = LESS_OR_MORE[event.key]
+            if (
+              by === undefined ||
+              !party.reads ||
+              event.metaKey ||
+              event.ctrlKey
+            ) {
+              keys(event, column, row)
+              return
+            }
+            event.preventDefault()
+            onEdit(moveTo(draft, at, stopIndex(see) + by), undefined, at)
+          }}
           className={cn(
-            "flex min-h-14 w-full flex-col gap-1 rounded-lg px-2 py-2 text-left leading-tight outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-            on ? "bg-primary text-primary-foreground" : "hover:bg-muted"
+            "relative flex min-h-14 w-full flex-col gap-1 rounded-lg px-2 py-2 text-left leading-tight outline-none select-none focus-visible:ring-3 focus-visible:ring-ring/50",
+            on ? "bg-primary text-primary-foreground" : "hover:bg-muted",
+            party.reads && "cursor-ew-resize",
+            // Up and down still scroll the page.
+            party.reads && !scrolls && "touch-pan-y"
           )}
         >
-          <span className="flex min-h-2 items-center gap-1">
-            <Meter
-              now={filled(see)}
-              was={filled(before)}
-              changed={changed}
-              on={on}
-              quiet={!party.reads}
-            />
-            {/* Its place is kept, so that the bars are all as long. */}
+          {held === `${thing} ${party.id}` ? (
             <span
               aria-hidden
-              className={cn("size-1.5 rounded-full", own && "bg-current")}
-            />
-          </span>
-          <span
-            className={cn(
-              "font-medium",
-              !on &&
-                (changed ? "text-wait" : see === 0 && "text-muted-foreground")
-            )}
-          >
-            {gets}
-          </span>
-          {notes.map((note) => (
+              data-held
+              className="absolute right-0 bottom-full z-20 rounded-lg bg-popover px-3 py-2 text-sm whitespace-nowrap text-popover-foreground shadow-lg ring-1 ring-foreground/10"
+            >
+              {seeWords(see, place.area)}
+            </span>
+          ) : null}
+          {/* What never changes is not said on every row, only to who cannot see the column. */}
+          {party.reads ? (
+            <>
+              {" "}
+              <span className="flex min-h-3.5 items-center gap-1.5">
+                <Meter
+                  now={FILLED[stopIndex(see)] ?? 0}
+                  was={FILLED[stopIndex(before)] ?? 0}
+                  changed={changed}
+                  on={on}
+                />
+                {/* Its place is kept, so that the bars are all as long. */}
+                <span
+                  aria-hidden
+                  className={cn("size-1.5 rounded-full", own && "bg-current")}
+                />
+              </span>
+              <span
+                className={cn(
+                  "font-medium",
+                  !on &&
+                    (changed
+                      ? "text-wait"
+                      : see === 0 && "text-muted-foreground")
+                )}
+              >
+                {gets}
+              </span>
+            </>
+          ) : (
+            <span
+              className={cn(
+                "flex items-center gap-1.5",
+                !on && (changed ? "text-wait" : "text-muted-foreground")
+              )}
+            >
+              {DOES[now.act] ?? "Only reads"}
+              {own ? (
+                <span
+                  aria-hidden
+                  className="size-1.5 rounded-full bg-current"
+                />
+              ) : null}
+            </span>
+          )}
+          {(party.reads ? notes : []).map((note) => (
             <span
               key={note}
               className={cn(
@@ -301,7 +452,7 @@ export function AccessTable({
         aria-label="Who gets what"
         className="table-fixed"
         style={{
-          minWidth: `${String(6.5 + parties.length * (parties.length > 3 ? 5.75 : 5.25))}rem`,
+          minWidth: `${String(6.5 + parties.length * (scrolls ? 5.75 : 5.25))}rem`,
         }}
       >
         <TableHeader className="[&_tr:first-child]:border-0">

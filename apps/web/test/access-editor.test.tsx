@@ -159,30 +159,49 @@ const cell = (thing: string, party = "claude") => {
 }
 const says = (thing: string, party?: string) =>
   cell(thing, party).getAttribute("aria-label")
-/** The chips of a setting of the rule, by the words over them. */
-const chips = (setting: string) => {
-  const group = all('[role="group"]').find(
-    (one) =>
-      one.getAttribute("aria-label") === setting ||
-      document.getElementById(one.getAttribute("aria-labelledby") ?? "")
-        ?.textContent === setting
+/** What the bar in the open rule can be set to, in its own order. */
+const STOPS = [
+  "Nothing",
+  "Only a count",
+  "Only who and when",
+  "Who, when and the subject",
+  "A short summary",
+  "A summary",
+  "Most",
+  "Every word",
+]
+/** Moves the bar of the open rule there, a stop at a time, as the arrow keys do. */
+const gives = (words: string) => {
+  const to = STOPS.indexOf(words)
+  if (to < 0) throw new Error(`no stop ${words}`)
+  for (let at = Number(slider("Gets").value); at !== to;) {
+    key(slider("Gets"), at < to ? "ArrowRight" : "ArrowLeft")
+    const next = Number(slider("Gets").value)
+    if (next === at) throw new Error(`it stops before ${words}`)
+    at = next
+  }
+}
+const gets = () => slider("Gets").getAttribute("aria-valuetext")
+/** A setting of the open rule that is a line with a menu. */
+const row = (setting: string) => {
+  const found = document.querySelector<HTMLButtonElement>(
+    `[data-setting="${setting}"]`
   )
-  if (group === undefined) throw new Error(`no setting ${setting}`)
-  return [...group.querySelectorAll<HTMLButtonElement>("[aria-pressed]")]
+  if (found === null) throw new Error(`no setting ${setting}`)
+  return found
 }
-const press = (setting: string, name: string) => {
-  const found = chips(setting).find((one) => one.textContent === name)
-  if (found === undefined) throw new Error(`no ${name} in ${setting}`)
-  return click(found)
-}
-const pressed = (setting: string) =>
-  chips(setting)
-    .filter((one) => one.getAttribute("aria-pressed") === "true")
-    .map((one) => one.textContent)
-/** What it may do, in full, under its chips. */
-const mayChange = () =>
-  chips("May change")[0]?.closest('[role="group"]')?.querySelector("p")
+const shows = (setting: string) => row(setting).getAttribute("aria-label")
+/** What a line says under its value. */
+const noted = (setting: string) =>
+  document.getElementById(row(setting).getAttribute("aria-describedby") ?? "")
     ?.textContent
+/** Picks from the menu of a line, and closes it. */
+async function set(setting: string, words: string) {
+  await openMenu(row(setting))
+  await choose(option(words))
+  if (row(setting).getAttribute("aria-expanded") === "true")
+    await click(row(setting))
+}
 const title = () =>
   document.querySelector('[aria-label="Rule"] h2')?.textContent
 const sentence = () => document.querySelector("[data-sentence]")?.textContent
@@ -243,29 +262,31 @@ describe("the table", () => {
     )
   })
 
-  test("the bar is as full as what gets through", () => {
-    const meter = (see: number) => {
-      render(
-        accessView({
-          hash: String(see).padStart(64, "0"),
-          rules: accessRules({
-            lines: [{ party: "claude", thing: "area:email", see, hide: [] }],
-          }),
-        })
+  test.each([
+    [0, 0],
+    [5, 1],
+    [15, 2],
+    [25, 3],
+    // The three lengths of a summary share the fourth part.
+    [45, 3.33],
+    [65, 3.67],
+    [85, 4],
+    [100, 5],
+  ])("at %i its bar is %d parts of five full", (see, parts) => {
+    render(
+      accessView({
+        rules: accessRules({
+          lines: [{ party: "claude", thing: "area:email", see, hide: [] }],
+        }),
+      })
+    )
+    expect(
+      Number(
+        cell("area:email")
+          .querySelector("[data-meter]")
+          ?.getAttribute("data-meter")
       )
-      return cell("area:email")
-        .querySelector("[data-meter]")
-        ?.getAttribute("data-meter")
-    }
-    expect([0, 5, 15, 25, 45, 85, 100].map(meter)).toEqual([
-      "0",
-      "1",
-      "2",
-      "3",
-      "4",
-      "4",
-      "5",
-    ])
+    ).toBeCloseTo(parts, 2)
   })
 
   test("who and when with both hidden never reads as if they got through", () => {
@@ -353,16 +374,13 @@ describe("the table", () => {
       size: "card",
     })
     await click(cell("area:money"))
-    await press("Gets", "Only who and when")
+    gives("Only who and when")
     expect(says("area:money")).toBe(
       "Money for Claude, Who and when, your rule, changed"
     )
-    expect(pressed("Hides")).toEqual([
-      "Account numbers",
-      "Sensitive subjects",
-      "Contact details",
-      "Amounts",
-    ])
+    expect(shows("Hides")).toBe(
+      "Hides: Account numbers, sensitive subjects, contact details and amounts"
+    )
     expect(confirm().textContent).toBe("Allow with passkey")
     await click(confirm())
     expect(draft().lines).toEqual([
@@ -384,7 +402,7 @@ describe("the table", () => {
     )
     render(undefined, { size: "card" })
     await click(cell("area:docs"))
-    await press("Gets", "Every word")
+    gives("Every word")
     await click(confirm())
     expect(document.activeElement?.textContent).toBe(
       "In force now. Documents for Claude: a short summary to every word."
@@ -408,12 +426,117 @@ describe("the table", () => {
     )
     render(undefined, { size: "card" })
     await click(cell("area:docs"))
-    await press("Gets", "Nothing")
+    gives("Nothing")
     await click(cell("area:money"))
-    await press("Gets", "Nothing")
+    gives("Nothing")
     await click(confirm())
     expect(document.activeElement?.textContent).toBe(
       "In force now: Money for Claude, Documents for Claude."
+    )
+  })
+})
+
+describe("dragging a cell", () => {
+  const drag = (target: Element, kind: string, x: number, more = {}) =>
+    act(() => {
+      target.dispatchEvent(
+        new PointerEvent(kind, {
+          bubbles: true,
+          button: 0,
+          pointerId: 1,
+          clientX: x,
+          ...more,
+        })
+      )
+    })
+  const held = () => document.querySelector("[data-held]")?.textContent
+  beforeEach(() => {
+    // happy-dom has no pointer capture.
+    vi.spyOn(HTMLElement.prototype, "setPointerCapture").mockReturnValue()
+  })
+
+  test("gives more or less without opening the rule, and is one step to undo", async () => {
+    render()
+    await click(button("Close this rule"))
+    const docs = cell("area:docs")
+    drag(docs, "pointerdown", 100)
+    drag(docs, "pointermove", 125)
+    drag(docs, "pointermove", 160)
+    expect(held()).toBe("Every word")
+    drag(docs, "pointermove", 40)
+    expect(held()).toBe("Only a count")
+    expect(says("area:docs")).toContain("A count")
+    drag(docs, "pointerup", 40)
+    await click(docs)
+    expect(held()).toBeUndefined()
+    expect(docs.getAttribute("aria-expanded")).toBe("false")
+    expect(confirm().textContent).toBe("Save")
+    // The next drag is a step of its own.
+    drag(docs, "pointerdown", 100)
+    drag(docs, "pointermove", 80)
+    drag(docs, "pointerup", 80)
+    expect(says("area:docs")).toContain("Nothing")
+    await click(button("Undo"))
+    expect(says("area:docs")).toContain("A count")
+    await click(button("Undo"))
+    expect(bar()).toBeNull()
+  })
+
+  test("a tap that slips a little still opens the rule and changes nothing", async () => {
+    render(undefined, { size: "card" })
+    const docs = cell("area:docs")
+    drag(docs, "pointerdown", 100)
+    drag(docs, "pointermove", 105)
+    drag(docs, "pointerup", 105)
+    await click(docs)
+    expect(title()).toBe("Documents for Claude")
+    expect(bar()).toBeNull()
+  })
+
+  test("back where it began leaves nothing behind", () => {
+    render()
+    const docs = cell("area:docs")
+    drag(docs, "pointerdown", 100)
+    drag(docs, "pointermove", 0)
+    expect(bar()).not.toBeNull()
+    drag(docs, "pointermove", 101)
+    drag(docs, "pointerup", 101)
+    expect(bar()).toBeNull()
+  })
+
+  test("eido’s own cells and a table that scrolls under a finger are not dragged", () => {
+    render()
+    drag(cell("area:docs", "eido"), "pointerdown", 100)
+    drag(cell("area:docs", "eido"), "pointermove", 0)
+    expect(bar()).toBeNull()
+    const lines = (["anthropic", "openai"] as const).map((party) => ({
+      party,
+      thing: "area:email",
+      see: 45,
+      hide: [],
+    }))
+    render(accessView({ hash: "e".repeat(64), rules: accessRules({ lines }) }))
+    const docs = cell("area:docs")
+    drag(docs, "pointerdown", 100, { pointerType: "touch" })
+    drag(docs, "pointermove", 0, { pointerType: "touch" })
+    expect(bar()).toBeNull()
+    drag(docs, "pointerdown", 100, { pointerType: "mouse" })
+    drag(docs, "pointermove", 0, { pointerType: "mouse" })
+    expect(changes()[0]).toBe(
+      "Documents for Claude: a short summary to nothing"
+    )
+  })
+
+  test("plus and minus do the same from the keyboard", () => {
+    render()
+    key(cell("area:docs"), "+")
+    expect(changes()[0]).toBe(
+      "Documents for Claude: a short summary to a summary"
+    )
+    key(cell("area:docs"), "-")
+    key(cell("area:docs"), "-")
+    expect(changes()[0]).toBe(
+      "Documents for Claude: a short summary to who, when and the title"
     )
   })
 })
@@ -520,7 +643,7 @@ describe("saving", () => {
 
   test("a few things that open are listed in the bar, beside the button", async () => {
     render(undefined, { start: { thing: "area:texts", party: "claude" } })
-    await press("Gets", "Every word")
+    key(slider("Gets"), "End")
     expect(changes()).toEqual([
       "Texts for Claude: who, when and the gist to every word",
       "What Claude reads leaves your Mac and can’t be taken back. Hiding can miss something.",
@@ -529,7 +652,7 @@ describe("saving", () => {
     // eido itself is on the Mac, so nothing leaves it.
     await click(button("Undo"))
     await click(cell("area:texts", "eido"))
-    await press("May change", "Nothing")
+    await set("May change", "Nothing")
     expect(changes()).toEqual(["Texts for eido: may change nothing"])
   })
 
@@ -590,7 +713,7 @@ describe("saving", () => {
   ])("%s keeps the draft and says so", async (_, outcome, message) => {
     onSave.mockResolvedValue(outcome)
     render(undefined, { start: { thing: "area:texts", party: "claude" } })
-    await press("Gets", "Every word")
+    gives("Every word")
     await click(confirm())
     expect(bar()?.querySelector("[role]")?.textContent).toBe(message)
     expect(document.activeElement?.textContent).toBe(message)
@@ -730,9 +853,9 @@ describe("saving", () => {
       act(async () => {
         await vi.advanceTimersByTimeAsync(ms)
       })
-    await press("Gets", "Nothing")
+    gives("Nothing")
     await wait(READ_OUT_MS - 1)
-    await press("Gets", "Every word")
+    gives("Every word")
     await wait(READ_OUT_MS - 1)
     expect(read()).toBe("")
     await wait(1)
@@ -773,24 +896,23 @@ describe("invariant: what is signed is what the words beside the button say", ()
 
   test("a press while the words are still behind signs nothing", async () => {
     render()
-    await press("Gets", "A summary")
-    await press("How long the summary is", "Most of it")
+    gives("Most")
     const first = changes()
     expect(first[0]).toMatch(EMAIL_ROW)
     await midway(() => {
-      chips("Gets")
-        .at(-1)
-        ?.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+      slider("Gets").dispatchEvent(
+        new KeyboardEvent("keydown", { key: "End", bubbles: true })
+      )
     })
-    // The chip is on already, and the bar still says what it said before.
-    expect(pressed("Gets")).toEqual(["Every word"])
+    // The bar is there already, and the bar still says what it said before.
+    expect(gets()).toBe("Every word")
     expect(changes()).toEqual(first)
     expect(confirm()).toHaveProperty("disabled", true)
     await midway(() => {
       confirm().dispatchEvent(new MouseEvent("click", { bubbles: true }))
     })
     expect(onSave).not.toHaveBeenCalled()
-    // Once the words are about that chip, the same press signs that.
+    // Once the words are about that, the same press signs that.
     await act(() => vi.advanceTimersByTimeAsync(0))
     expect(changes()[0]).toMatch(/to every word$/)
     await click(confirm())
@@ -807,7 +929,7 @@ describe("invariant: what is signed is what the words beside the button say", ()
     })
     const view = { ...accessView(), off: ["ask_local", "propose_things_todo"] }
     render(view)
-    await press("Gets", "Every word")
+    gives("Every word")
     expect(changes()).toContain("Checking what this switches on…")
     expect(confirm()).toHaveProperty("disabled", true)
     await click(confirm())
@@ -826,12 +948,11 @@ describe("invariant: what is signed is what the words beside the button say", ()
     expect(onSave.mock.lastCall?.[0]).toEqual(value)
 
     // Every other change is asked about again, and closing switches nothing on.
-    await press("Gets", "A summary")
-    await press("How long the summary is", "Most of it")
+    gives("Most")
     expect(changes()).toContain("Checking what this switches on…")
     await asked()
     expect(onSwitchedOn).toHaveBeenCalledTimes(2)
-    await press("Gets", "Nothing")
+    gives("Nothing")
     await asked()
     expect(changes().join(" ")).not.toMatch(/switches on/i)
     expect(confirm()).toHaveProperty("disabled", false)
@@ -854,7 +975,7 @@ describe("invariant: what is signed is what the words beside the button say", ()
   test("without an answer nothing is signed, and it can be asked again", async () => {
     onSwitchedOn.mockResolvedValue({ status: "error" })
     render({ ...accessView(), off: ["ask_local"] })
-    await press("Gets", "Every word")
+    gives("Every word")
     await asked()
     expect(bar()?.textContent).toContain(
       "Couldn’t check what this switches on."
@@ -875,8 +996,8 @@ describe("invariant: what is signed is what the words beside the button say", ()
       })
     )
     render()
-    await press("Gets", "Every word")
-    const body = () => chips("Gets")[0]?.closest("[inert]") ?? null
+    gives("Every word")
+    const body = () => slider("Gets").closest("[inert]")
     expect(body()).toBeNull()
     await click(confirm())
     // All that changes the draft is out of reach, the main dial and the table too.
@@ -901,7 +1022,7 @@ describe("invariant: what is signed is what the words beside the button say", ()
 
   test("nobody is asked where nothing was switched off", async () => {
     render()
-    await press("Gets", "Every word")
+    gives("Every word")
     expect(confirm()).toHaveProperty("disabled", false)
     await asked()
     expect(onSwitchedOn).not.toHaveBeenCalled()
@@ -911,11 +1032,13 @@ describe("invariant: what is signed is what the words beside the button say", ()
 describe("one line", () => {
   test("Gets, Hides and May change change it, and each can be reset", async () => {
     render(undefined, { start: { thing: "area:email", party: "claude" } })
-    await press("Gets", "Every word")
-    expect(pressed("Gets")).toEqual(["Every word"])
-    await click(button("Amounts"))
-    expect(button("Amounts").getAttribute("aria-pressed")).toBe("false")
-    await press("May change", "Some without asking")
+    gives("Every word")
+    expect(gets()).toBe("Every word")
+    await set("Hides", "Amounts")
+    expect(shows("Hides")).toBe(
+      "Hides: Account numbers, sensitive subjects and contact details"
+    )
+    await set("May change", "Some without asking")
     await click(confirm())
     expect(draft().lines.at(-1)).toEqual({
       party: "claude",
@@ -924,8 +1047,8 @@ describe("one line", () => {
       hide: ["numbers", "sensitive", "contact"],
       act: 2,
     })
-    await click(button("Reset what it gets"))
-    await click(button("Reset what it may do"))
+    await click(button("Reset what it gets and hides"))
+    await set("May change", "Reset what it may change")
     expect(bar()).toBeNull()
   })
 
@@ -934,34 +1057,34 @@ describe("one line", () => {
     expect(document.body.textContent).toContain(
       "Claude can’t change anything here."
     )
-    expect(() => chips("May change")).toThrow()
+    expect(() => row("May change")).toThrow()
   })
 
   test("eido itself has only what it may do, and no test", async () => {
     render(undefined, { start: { thing: "area:email", party: "eido" } })
-    expect(() => chips("Gets")).toThrow()
-    expect(mayChange()).toBe(
+    expect(() => slider("Gets")).toThrow()
+    expect(noted("May change")).toContain(
       "Drafts, labels, archives and marks read without asking, and asks for the rest."
     )
     await settle()
     expect(onTry).not.toHaveBeenCalled()
-    await press("May change", "Nothing")
+    await set("May change", "Nothing")
     expect(changes()).toEqual(["Email for eido: may change nothing"])
   })
 
   test("a recommendation shows once, when the line is drawn, and blocks nothing", async () => {
     render(undefined, { start: { thing: "area:texts", party: "claude" } })
     const advice = "These are other people’s words too. It’s your choice."
-    await press("Gets", "Every word")
+    gives("Every word")
     expect(document.body.textContent).toContain(advice)
     expect(confirm().textContent).toBe("Allow with passkey")
     await click(cell("area:email"))
     await click(cell("area:texts"))
-    await press("Gets", "A summary")
+    gives("A short summary")
     expect(document.body.textContent).not.toContain(advice)
   })
 
-  test("a line that is in force already is not commented on again", async () => {
+  test("a line that is in force already is not commented on again", () => {
     const line = {
       party: "claude",
       thing: "area:texts",
@@ -971,7 +1094,7 @@ describe("one line", () => {
     render(accessView({ rules: accessRules({ lines: [line] }) }), {
       start: { thing: "area:texts", party: "claude" },
     })
-    await press("Gets", "Every word")
+    gives("Every word")
     expect(document.body.textContent).not.toContain("other people’s words")
   })
 })
@@ -980,18 +1103,28 @@ describe("one line", () => {
 async function openBlank(name: string) {
   const blank = document.querySelector(`[data-blank="${name}"]`)
   if (blank === null) throw new Error(`no blank ${name}`)
-  if (blank.getAttribute("aria-expanded") === "true") return
+  await openMenu(blank)
+}
+async function openMenu(trigger: Element) {
+  if (trigger.getAttribute("aria-expanded") === "true") return
   await act(async () => {
-    blank.dispatchEvent(
+    trigger.dispatchEvent(
       new PointerEvent("pointerdown", { bubbles: true, button: 0 })
     )
-    blank.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))
-    blank.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }))
+    trigger.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))
+    trigger.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }))
     await vi.advanceTimersByTimeAsync(50)
   })
 }
-const OPTIONS = "[role=menuitemradio], [role=menuitemcheckbox], [role=option]"
+const OPTIONS =
+  "[role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], [role=option]"
 const options = () => all(OPTIONS)
+/** One of the choices on offer, by its words. */
+function option(words: string): HTMLElement {
+  const found = options().find((one) => one.textContent === words)
+  if (found === undefined) throw new Error(`no option ${words}`)
+  return found
+}
 const choose = (option: Element) =>
   act(async () => {
     option.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }))
@@ -1013,24 +1146,26 @@ async function pickIn(blank: string, words: string) {
 }
 
 describe("the sentence", () => {
-  test("each blank changes the same rule the chips and the table show", async () => {
+  test("each blank changes the same rule the bar, the lines and the table show", async () => {
     render(undefined, { start: { thing: "area:email", party: "claude" } })
     expect(sentence()).toBe(
       "Claude gets a short summary of email about any topic from anyone, with account numbers, sensitive subjects, contact details and amounts hidden, and asks before every change."
     )
     await pickIn("see", "every word")
-    expect(pressed("Gets")).toEqual(["Every word"])
+    expect(gets()).toBe("Every word")
     expect(says("area:email")).toBe(
       "Email for Claude, Every word, Asks first, your rule, changed"
     )
     await pickIn("hide", "Amounts")
-    expect(button("Amounts").getAttribute("aria-pressed")).toBe("false")
+    expect(shows("Hides")).toBe(
+      "Hides: Account numbers, sensitive subjects and contact details"
+    )
     await pickIn("act", "sends without asking")
-    expect(mayChange()).toBe(
+    expect(noted("May change")).toContain(
       "Sends without asking to businesses you’ve emailed before, and asks for the rest."
     )
     // And the other way round.
-    await press("Gets", "Nothing")
+    gives("Nothing")
     expect(sentence()).toBe(
       "Claude gets nothing from email about any topic from anyone, and sends without asking to businesses you’ve emailed before, and asks for the rest."
     )
@@ -1132,17 +1267,14 @@ describe("the sentence", () => {
     ).toBe(
       "Anyone can be this, so it only takes away. It never gets more than the area gives."
     )
-    expect(
-      chips("Gets")
-        .filter((one) => one.disabled)
-        .map((one) => one.textContent)
-    ).toEqual(["Every word"])
-    expect(
-      chips("How long the summary is")
-        .filter((one) => one.disabled)
-        .map((one) => one.textContent)
-    ).toEqual(["Medium", "Most of it"])
-    expect(button("Amounts").disabled).toBe(true)
+    // The bar goes no further, and says so.
+    key(slider("Gets"), "End")
+    expect(gets()).toBe("A short summary")
+    expect(document.body.textContent).toContain("At most a short summary")
+    await openMenu(row("Hides"))
+    expect(option("Amounts").getAttribute("aria-disabled")).toBe("true")
+    expect(option("Names").getAttribute("aria-disabled")).not.toBe("true")
+    await click(row("Hides"))
     await openBlank("see")
     expect(
       options()
@@ -1282,9 +1414,11 @@ describe("the sentence", () => {
 describe("groups", () => {
   test("where a topic is used can be changed, down to one area", async () => {
     render(undefined, { start: { thing: "group:garden", party: "claude" } })
-    await click(choice("Documents"))
-    expect(choice("Email").disabled).toBe(true)
-    await click(choice("Money"))
+    expect(shows("Looks in")).toBe("Looks in: Email, Documents")
+    await set("Looks in", "Documents")
+    await openMenu(row("Looks in"))
+    expect(option("Email").getAttribute("aria-disabled")).toBe("true")
+    await set("Looks in", "Money")
     await click(confirm())
     expect(
       draft().groups.find((group) => group.id === "garden")?.areas
@@ -1453,35 +1587,31 @@ describe("a rule about a topic", () => {
   })
 })
 
-test("in the calendar and to-dos a tooltip says how sensitive subjects are known", async () => {
-  render(undefined, { start: { thing: "area:calendar", party: "claude" } })
-  await click(button("About sensitive subjects here"))
-  expect(
-    document.querySelector('[data-slot="popover-content"]')?.textContent
-  ).toBe(
-    "In the calendar and to-dos, sensitive subjects go by a fixed list of words."
-  )
-  await click(cell("area:email"))
-  expect(has("About sensitive subjects here")).toBe(false)
-})
-
-test("beside Names a tooltip says how they are found", async () => {
-  render(undefined, { start: { thing: "area:calendar", party: "claude" } })
-  const tip = button("About names")
-  expect(tip.previousElementSibling?.textContent).toBe("Names")
-  await click(tip)
-  expect(
-    document.querySelector('[data-slot="popover-content"]')?.textContent
-  ).toBe(
-    "eido finds names by how they are written, so some in titles can still show."
-  )
-})
+test.each([
+  [
+    "area:email",
+    "eido finds names by how they are written, so some in titles can still show.",
+  ],
+  [
+    "area:calendar",
+    "eido finds names by how they are written, so some in titles can still show. In the calendar and to-dos, sensitive subjects go by a fixed list of words.",
+  ],
+])(
+  "a tooltip says how what is hidden is found, in %s",
+  async (thing, words) => {
+    render(undefined, { start: { thing, party: "claude" } })
+    await click(button("About what is hidden"))
+    expect(
+      document.querySelector('[data-slot="popover-content"]')?.textContent
+    ).toBe(words)
+  }
+)
 
 describe("the test", () => {
   test("asks once, a moment after the last change, with the rules on screen", async () => {
     render(undefined, { start: { thing: "area:email", party: "claude" } })
-    await press("Gets", "Nothing")
-    await press("Gets", "Every word")
+    gives("Nothing")
+    gives("Every word")
     expect(onTry).not.toHaveBeenCalled()
     await settle()
     expect(onTry).toHaveBeenCalledOnce()
@@ -1576,7 +1706,7 @@ describe("the test", () => {
     )
     render(undefined, { start: { thing: "area:email", party: "claude" } })
     await settle()
-    await press("Gets", "Nothing")
+    gives("Nothing")
     await settle()
     await act(async () => {
       answers[1]?.({ status: "ready", answer: tryAnswer({ gets: "nothing" }) })
@@ -1626,15 +1756,15 @@ describe("a model eido can ask", () => {
 
   test("has no say in what may be done, and one in when it is asked", async () => {
     render(accessView({ rules: rules() }), { start })
-    expect(() => chips("May change")).toThrow()
+    expect(() => row("May change")).toThrow()
     expect(document.body.textContent).not.toContain(
       "can’t change anything here"
     )
-    expect(choice(WHEN_WORDS.fails).getAttribute("aria-pressed")).toBe("true")
+    expect(shows("Asked")).toBe(`Asked: ${WHEN_WORDS.fails}`)
     expect(sentence()).toMatch(
       /and eido asks it only when my Mac’s answer isn’t good enough\.$/
     )
-    await click(choice(WHEN_WORDS.first))
+    await set("Asked", WHEN_WORDS.first)
     expect(sentence()).toContain("and eido asks it before my Mac")
     expect(bar()?.textContent).toContain(
       "Email for OpenAI: asked before your Mac"
@@ -1642,7 +1772,7 @@ describe("a model eido can ask", () => {
     expect(strength()).toBe("passkey")
     // The sentence changes the same line.
     await pickIn("when", WHEN_WORDS.only)
-    expect(choice(WHEN_WORDS.only).getAttribute("aria-pressed")).toBe("true")
+    expect(shows("Asked")).toBe(`Asked: ${WHEN_WORDS.only}`)
     await click(confirm())
     expect(draft().lines).toEqual([
       {
@@ -1664,7 +1794,7 @@ describe("a model eido can ask", () => {
 
   test("asked in place of the Mac rather than before it opens, and says that it leaves the Mac", async () => {
     render(accessView({ rules: askedWhen("first") }), { start })
-    await click(choice(WHEN_WORDS.only))
+    await set("Asked", WHEN_WORDS.only)
     expect(changes()[0]).toBe("Email for OpenAI: asked in place of your Mac")
     expect(bar()?.textContent).toContain(LEAVES)
     expect(confirm().textContent).toBe("Allow with passkey")
@@ -1676,7 +1806,7 @@ describe("a model eido can ask", () => {
 
   test("asked before the Mac rather than in its place closes on a tap", async () => {
     render(accessView({ rules: askedWhen("only") }), { start })
-    await click(choice(WHEN_WORDS.first))
+    await set("Asked", WHEN_WORDS.first)
     expect(changes()).toEqual(["Email for OpenAI: asked before your Mac"])
     expect(confirm().textContent).toBe("Save")
     await act(() => vi.advanceTimersByTimeAsync(READ_OUT_MS))
@@ -1712,24 +1842,26 @@ describe("a model eido can ask", () => {
     )
     const why =
       "The rest are off. Anyone can be this, so it’s asked no more than your Email rule says."
-    expect(choice(WHEN_WORDS.only).disabled).toBe(true)
-    const group = choice(WHEN_WORDS.only).closest('[role="group"]')
-    expect(
-      document.getElementById(group?.getAttribute("aria-describedby") ?? "")
-        ?.textContent
-    ).toBe(why)
+    /** Which are off, and what the menu says of it. */
+    const offered = () => {
+      const menu = options()[0]?.parentElement
+      return {
+        off: options()
+          .filter((one) => one.getAttribute("aria-disabled") === "true")
+          .map((one) => one.textContent),
+        why: document.getElementById(
+          menu?.getAttribute("aria-describedby") ?? ""
+        )?.textContent,
+      }
+    }
+    await openMenu(row("Asked"))
+    expect(offered()).toEqual({ off: [WHEN_WORDS.only], why })
+    await click(row("Asked"))
     await openBlank("when")
-    expect(
-      options().map((one) => one.getAttribute("aria-disabled") === "true")
-    ).toEqual([false, false, true])
-    const menu = options()[0]?.parentElement
-    expect(
-      document.getElementById(menu?.getAttribute("aria-describedby") ?? "")
-        ?.textContent
-    ).toBe(why)
+    expect(offered()).toEqual({ off: [WHEN_WORDS.only], why })
     // Less than the area is kept.
     await pickIn("when", WHEN_WORDS.fails)
-    expect(choice(WHEN_WORDS.fails).getAttribute("aria-pressed")).toBe("true")
+    expect(shows("Asked")).toBe(`Asked: ${WHEN_WORDS.fails}`)
     expect(confirm().textContent).toBe("Save")
   })
 
@@ -1752,23 +1884,19 @@ describe("a model eido can ask", () => {
     ["only a count", LEAST_TO_ASK - 1],
   ])("that gets %s has no time to be asked, and says why", (_, see) => {
     render(accessView({ rules: rules(see) }), { start })
-    for (const words of Object.values(WHEN_WORDS)) {
-      expect(choice(words).disabled).toBe(true)
-      expect(choice(words).getAttribute("aria-pressed")).toBe("false")
-    }
-    const group = choice(WHEN_WORDS.first).closest('[role="group"]')
-    expect(
-      document.getElementById(group?.getAttribute("aria-describedby") ?? "")
-        ?.textContent
-    ).toBe("Not asked. To answer, it has to get at least who and when.")
+    expect(shows("Asked")).toBe("Asked: Never")
+    expect(row("Asked").disabled).toBe(true)
+    expect(noted("Asked")).toBe(
+      "To answer, it has to get at least who and when."
+    )
     expect(document.querySelector('[data-blank="when"]')).toBeNull()
     expect(sentence()).not.toContain("eido asks it")
   })
 
   test("that gets who and when can be asked", () => {
     render(accessView({ rules: rules(LEAST_TO_ASK) }), { start })
-    expect(choice(WHEN_WORDS.first).disabled).toBe(false)
-    expect(document.body.textContent).not.toContain("Not asked.")
+    expect(row("Asked").disabled).toBe(false)
+    expect(shows("Asked")).toBe(`Asked: ${WHEN_WORDS.fails}`)
     expect(sentence()).toContain("and eido asks it only when")
   })
 
@@ -1881,7 +2009,7 @@ describe("suggestions", () => {
       document.querySelector('[aria-label="Suggestions"]')?.textContent
     ).toContain("You approved the last 9. Let these run without asking?")
     await click(button("Change the rule"))
-    expect(mayChange()).toBe(
+    expect(noted("May change")).toContain(
       "Sends without asking to businesses you’ve emailed before, and asks for the rest."
     )
     expect(confirm().textContent).toBe("Allow with passkey")
@@ -1936,7 +2064,7 @@ describe("the guide", () => {
     expect(sentence()).toBe(
       "Claude gets nothing from email that looks to be about Garden from anyone I’ve written to, and may change nothing."
     )
-    await press("Gets", "Every word")
+    gives("Every word")
     await click(button("Done"))
     expect(document.activeElement).toBe(confirm())
     expect(confirm().textContent).toBe("Allow with passkey")
@@ -1971,7 +2099,7 @@ describe("the guide", () => {
     expect(asked()).toBe("From whom, and about what?")
     await click(choice("Newsletters and automatic mail"))
     await next()
-    await press("Gets", "Nothing")
+    gives("Nothing")
     await click(confirm())
     expect(draft().groups.map((group) => group.id)).toEqual([
       "rowan-hale",
@@ -2105,12 +2233,12 @@ describe("stopping", () => {
     expect(document.body.textContent).toContain(
       "Stopping it drops 3 changes waiting for you."
     )
-    // The same goes for closing it with the chips.
-    await press("Gets", "Nothing")
+    // The same goes for closing it by hand.
+    gives("Nothing")
     expect(changes()).not.toContain(
       "3 changes waiting for you will be dropped."
     )
-    await press("May change", "Nothing")
+    await set("May change", "Nothing")
     expect(changes()).toContain("3 changes waiting for you will be dropped.")
     await click(cell("area:docs"))
     expect(
@@ -2146,8 +2274,8 @@ describe("stopping", () => {
     expect(rule()).toContain("Stopping it drops 1 change waiting for you.")
     expect(onDrops).toHaveBeenCalledOnce()
     // A draft that closes is asked about as it is on screen.
-    await press("Gets", "Nothing")
-    await press("May change", "Nothing")
+    gives("Nothing")
+    await set("May change", "Nothing")
     await act(() => vi.advanceTimersByTimeAsync(500))
     expect(onDrops).toHaveBeenCalledTimes(2)
     expect(changes()).toContain("1 change waiting for you will be dropped.")
@@ -2195,7 +2323,7 @@ describe("stopping", () => {
   test("nothing is asked where nothing waits", async () => {
     const onDrops = vi.fn(() => Promise.resolve(1))
     render({ ...accessView(), waiting: [] }, { onDrops })
-    await press("Gets", "Nothing")
+    gives("Nothing")
     await act(() => vi.advanceTimersByTimeAsync(500))
     expect(onDrops).not.toHaveBeenCalled()
   })
@@ -2350,7 +2478,7 @@ test("it works inside a dialog, and Escape in the list does not close the dialog
   type(find, "garden")
   key(find, "Escape")
   expect(onOpenChange).not.toHaveBeenCalled()
-  await press("Gets", "Every word")
+  gives("Every word")
   await click(confirm())
   expect(onSave.mock.lastCall?.[1]).toBe("passkey")
 })
@@ -2404,8 +2532,10 @@ describe("invariant: opening takes the passkey, and closing never does", () => {
         const what = pick([
           "cell",
           "dial",
-          "chip",
-          "chip",
+          "bar",
+          "key",
+          "row",
+          "row",
           "blank",
           "blank",
           "press",
@@ -2417,15 +2547,22 @@ describe("invariant: opening takes the passkey, and closing never does", () => {
           continue
         }
         if (what === "dial") key(slider("Main dial"), pick(KEYS))
-        else if (what === "chip")
-          await click(
-            pick(
-              all(
-                '[aria-label^="Test and settings"] [aria-pressed]:not(:disabled)'
-              )
-            )
+        else if (what === "bar") {
+          // eido's own rules have none.
+          const [bar] = all('[aria-label^="Test and settings"] input')
+          if (bar !== undefined) key(bar, pick(KEYS))
+        } else if (what === "key")
+          key(pick(all("[data-cell]")), pick(["+", "-"]))
+        else if (what === "row") {
+          const rows = all<HTMLButtonElement>("[data-setting]:not(:disabled)")
+          if (rows.length === 0) continue
+          const one = pick(rows).dataset["setting"] ?? ""
+          await openMenu(row(one))
+          const free = options().filter(
+            (item) => item.getAttribute("aria-disabled") !== "true"
           )
-        else if (what === "blank") {
+          if (free.length > 0) await set(one, pick(free).textContent)
+        } else if (what === "blank") {
           const blanks = all("[data-blank]")
           await openBlank(pick(blanks).getAttribute("data-blank") ?? "")
           const free = options().filter(
@@ -2438,7 +2575,7 @@ describe("invariant: opening takes the passkey, and closing never does", () => {
           const free = all<HTMLButtonElement>("button").filter(
             (one) =>
               !one.disabled &&
-              /^(Account numbers|Amounts|Names|Sensitive subjects|Reset .*|Close access|Undo|Money|Texts|Remove .*|Only when my Mac.*|Before my Mac.*|In place of my Mac.*)$/.test(
+              /^(Reset .*|Close access|Undo|Remove .*)$/.test(
                 one.getAttribute("aria-label") ?? one.textContent
               )
           )

@@ -120,6 +120,24 @@ describe("lines", () => {
     })
   })
 
+  test("names the owner hid stay hidden when the bar goes down to nothing and up again", () => {
+    const hidden = setReading(
+      bare(),
+      EMAIL,
+      { see: 45, hide: ["numbers", "people"] },
+      "email"
+    )
+    const down = setSee(hidden, EMAIL, 0, "email")
+    expect(
+      levelAt(down, placeOf(down, EMAIL.thing, "email"), "claude").see
+    ).toBe(0)
+    expect(lineOf(setSee(down, EMAIL, 45, "email"), EMAIL)).toEqual({
+      ...EMAIL,
+      see: 45,
+      hide: ["numbers", "people"],
+    })
+  })
+
   test("a suggested line goes in place of the one there, but not for a group that is gone", () => {
     expect(
       withSuggestion(
