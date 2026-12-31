@@ -624,10 +624,16 @@ if [ "$1" = install ]; then mkdir -p node_modules apps/web/node_modules/next; el
     refusals = 1
     await m.repointAgents(journal())
     expect(w.files.get(LLAMA)).toBe(
-      agent("llama", "infra/llama/bin.ts", layout.current).replace("b1", "b2")
+      agent("llama", "infra/llama/bin.ts", layout.current).replace(
+        "/b1/",
+        "/b2/"
+      )
     )
     expect(w.files.get(SMALL)).toBe(
-      agent("small", "infra/llama/bin.ts", layout.current).replace("b1", "b2")
+      agent("small", "infra/llama/bin.ts", layout.current).replace(
+        "/b1/",
+        "/b2/"
+      )
     )
     expect(w.files.get(BACKUP)).toBe(
       agent("backup", "infra/backup/bin.ts", layout.current)
