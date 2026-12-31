@@ -901,6 +901,7 @@ describe("invariant: old mail starts nothing", () => {
       auto_submitted: "no",
       precedence: "bulk",
       content_hash: null,
+      hidden_text: null,
     })
     const reader = createMailReader(after, () => new Set([OWNER]))
     expect(reader.since(0, new Date(SINCE))).toEqual([])

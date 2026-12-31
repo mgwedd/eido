@@ -3,7 +3,6 @@ import type { DatabaseSync } from "node:sqlite"
 import {
   appleEventDatesError,
   APPROVAL_LASTS_MS,
-  datesShown,
   isFinalLapse,
   isLapseReason,
   KIND_ACCESS,
