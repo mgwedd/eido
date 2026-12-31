@@ -261,7 +261,8 @@ struct AccessModelTests {
         let ada = AccessGroup(id: "ada", kind: .person, name: "Ada", match: ["ada@example.com"], about: "", areas: [])
         let trip = AccessGroup(id: "trip", kind: .topic, name: "Trip", match: [], about: "", areas: [.email])
         let book = AccessBook(edition: 1, dial: 0, groups: [ada, trip], lines: [])
-        let eido = try #require(AccessParty.known.first), claude = try #require(AccessParty.known.last)
+        let eido = try #require(AccessParty.known.first { $0.id == "eido" })
+        let claude = try #require(AccessParty.known.first { $0.id == "claude" })
         let title = { (thing: String, party: AccessParty) in AccessRuleView.stopTitle(book, thing, party) }
         #expect(title("area:email", claude) == "Stop all email for Claude")
         #expect(title("area:calendar", claude) == "Stop the whole calendar for Claude")

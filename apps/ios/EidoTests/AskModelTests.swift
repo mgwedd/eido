@@ -392,7 +392,8 @@ struct AskModelTests {
     @Test("a spoken question that failed is still a spoken one when it is asked again")
     func retriedStaysSpoken() async throws {
         let server = try server()
-        server.configure(askStatus: 503, askBody: "{}")
+        // Turned away, so it changed nothing and can be asked again.
+        server.configure(askStatus: 404, askBody: #"{"error":{"code":"not_found","message":"x"}}"#)
         let ask = model(server: server)
         #expect(await ask.sendSpoken("q") == .failed(.modelUnavailable))
         ask.retry(try #require(ask.entries.first?.id))
