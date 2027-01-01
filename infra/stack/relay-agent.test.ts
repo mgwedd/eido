@@ -50,6 +50,8 @@ describe("relayAgent", () => {
     expect(relayAgent(deps, URL_)).toEqual({
       label: "com.mac-mcp-relay.mac.colima",
       plistPath: PLIST,
+      scripts: SCRIPTS,
+      settings: { AGENT_PORT: "23917" },
     })
     expect(relayAgent(deps, "http://127.0.0.1:1")).toBeUndefined()
   })

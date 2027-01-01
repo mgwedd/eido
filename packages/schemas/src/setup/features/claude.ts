@@ -19,6 +19,14 @@ const startRelay = {
   repair: "start-relay-agent",
 } as const
 
+// The relay runs in a VM of its own and is the way in from outside, so no update in the app
+// touches it (ADR 0018).
+const updateRelay = {
+  kind: "terminal",
+  label: "Update the relay",
+  command: "pnpm relay:update",
+} as const
+
 const lost = "Claude cannot see or ask eido anything."
 
 export const claude = defineFeature({
@@ -31,16 +39,12 @@ export const claude = defineFeature({
       id: "relay",
       version: 1,
       title: "Install the relay on this Mac",
-      tip: "The relay is a small program that passes Claude's questions to eido. Put it in a folder beside eido's.",
+      tip: "The relay is a small program that passes Claude's questions to eido. It comes with eido, and you install it from eido's folder.",
       only: { platform: "darwin" },
       opens: [
         "The relay has an address on the open internet. Nobody gets past it without your passphrase.",
       ],
-      action: {
-        kind: "link",
-        label: "Open the relay's guide",
-        url: "https://github.com/mgwedd/mac-mcp-relay",
-      },
+      action: guide("Open the relay's guide", "packages/relay/docs/setup.md"),
       done: {
         check: "claude.relay",
         codes: ["answering", "not-answering", "not-the-relay"],
@@ -119,6 +123,25 @@ export const claude = defineFeature({
             "How to check the relay",
             "infra/assistant-relay/README.md"
           ),
+        },
+      },
+    },
+    {
+      // Whether the relay installed here was built from the bundle this version ships.
+      id: "claude.relay-build",
+      after: ["claude.relay"],
+      codes: {
+        current: { level: "ok", says: "The relay matches this eido." },
+        off: {
+          level: "off",
+          says: "There is no relay of eido's to compare.",
+        },
+        different: {
+          level: "note",
+          says: "The relay was built from another version than this eido.",
+          means:
+            "It keeps working. It changes only when you run the command on the Mac, in eido's folder.",
+          fix: updateRelay,
         },
       },
     },

@@ -1,0 +1,20 @@
+# Caddy terminates TLS for the relay's public hostname and forwards to the
+# relay on loopback. Only these paths are passed through; everything else 404s.
+# The agent listener is NOT proxied: it is reachable on the tailnet only.
+
+relay.example.com {
+	encode zstd gzip
+
+	@relay path /mcp /consent /authorize /token /register /revoke /.well-known/*
+	handle @relay {
+		reverse_proxy 127.0.0.1:8787
+	}
+	handle {
+		respond 404
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}

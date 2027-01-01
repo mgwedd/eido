@@ -1,0 +1,3 @@
+# Only what the relay image copies goes into the build context.
+*
+!dist/mcp-relay.mjs

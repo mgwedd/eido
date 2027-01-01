@@ -6,6 +6,7 @@ import {
   featureViews,
   forYou,
   newlyProved,
+  problems,
   type StackUpdate,
 } from "@eido/schemas"
 
@@ -936,6 +937,79 @@ describe("things that are only offered", () => {
     expect(await relay()).toBe("answering")
     mac.web.clear()
     expect(await relay()).toBe("off")
+  })
+})
+
+describe("the relay that is installed", () => {
+  const SCRIPTS = "/home/u/dev/eido/packages/relay/deploy/macos"
+  const SHIPPED = "/repo/packages/relay/dist/mcp-relay.mjs"
+  const BUILT = "7".repeat(64)
+  /** An install whose relay runs the bundle `installed`, beside a build of `BUILT`. */
+  const withRelay = (installedHash?: string) => {
+    const mac = installed()
+    mac.files.set(
+      `${AGENTS}/com.mac-mcp-relay.mac.colima.plist`,
+      `<string>${SCRIPTS}/relay-watchdog.sh</string>`
+    )
+    mac.files.set(
+      `${SCRIPTS}/instances/mac/host.env`,
+      `AGENT_PORT=23917\n${installedHash === undefined ? "" : `BUNDLE=${installedHash}\n`}`
+    )
+    mac.files.set(SHIPPED, "")
+    mac.hashes.set(SHIPPED, BUILT)
+    return mac
+  }
+
+  it("is noticed when it holds another bundle than this version, until it is updated", async () => {
+    const mac = withRelay("3".repeat(64))
+    const before = await look(mac)
+    expect(before.codes).toEqual(["claude.relay-build different"])
+    const [found] = before.found.filter(
+      ({ fact }) => fact.check === "claude.relay-build"
+    )
+    expect(found?.technical).toBe(
+      `the relay run from ${SCRIPTS} holds bundle 3333333, this eido ships 7777777`
+    )
+    expect(
+      problems(FEATURES, before.facts).map(({ level, fix }) => [level, fix])
+    ).toEqual([
+      [
+        "note",
+        {
+          kind: "terminal",
+          label: "Update the relay",
+          command: "pnpm relay:update",
+        },
+      ],
+    ])
+
+    mac.files.set(
+      `${SCRIPTS}/instances/mac/host.env`,
+      `AGENT_PORT=23917\nBUNDLE=${BUILT}\n`
+    )
+    expect((await look(mac)).codes).toEqual([])
+  })
+
+  it.each([
+    ["the relay says nothing of its bundle", () => withRelay()],
+    [
+      "this eido has built none",
+      () => {
+        const mac = withRelay("3".repeat(64))
+        mac.files.delete(SHIPPED)
+        return mac
+      },
+    ],
+    ["no relay runs from this Mac", () => installed()],
+  ])("is not compared when %s", async (_name, make) => {
+    const { facts } = await look(make())
+    expect(facts).toContainEqual({ check: "claude.relay-build", code: "off" })
+  })
+
+  it("is not mentioned while the relay does not answer", async () => {
+    const mac = withRelay("3".repeat(64))
+    mac.web.delete("http://127.0.0.1:23917/agent/poll")
+    expect((await look(mac)).codes).toEqual(["claude.relay not-answering"])
   })
 })
 

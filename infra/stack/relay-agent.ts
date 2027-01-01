@@ -1,6 +1,7 @@
-// The relay that connects Claude, as the Mac sees it. It is mac-mcp-relay's, not eido's: a VM kept
-// up by its own LaunchAgent, `com.mac-mcp-relay.<name>.colima`. eido only reads that agent's plist
-// and the port in the relay's settings, to find the one it talks to, and asks launchd to run it.
+// The relay that connects Claude, as the Mac sees it. It is a program of its own (packages/relay):
+// a VM kept up by its own LaunchAgent, `com.mac-mcp-relay.<name>.colima`. eido only reads that
+// agent's plist and the relay's host.env, which holds ports and hashes and no secret, to find the
+// one it talks to, and asks launchd to run it.
 import { posix } from "node:path"
 import { parseEnv } from "node:util"
 
@@ -22,7 +23,14 @@ export type RelayAgentDeps = {
   }
 }
 
-export type RelayAgent = { label: string; plistPath: string }
+export type RelayAgent = {
+  label: string
+  plistPath: string
+  /** The `deploy/macos` folder the agent runs the relay from. */
+  scripts: string
+  /** What the installer wrote of it: ports, and the hash of the bundle it runs. */
+  settings: Record<string, string | undefined>
+}
 
 /** The LaunchAgent of the relay whose agent port is `url`'s, or undefined when this Mac has none. */
 export function relayAgent(
@@ -37,11 +45,16 @@ export function relayAgent(
     const plistPath = posix.join(dir, file)
     const scripts = WATCHDOG.exec(deps.files.read(plistPath) ?? "")?.[1]
     if (scripts === undefined) continue
-    const settings = deps.files.read(
-      posix.join(scripts, "instances", name, "host.env")
+    const settings = parseEnv(
+      deps.files.read(posix.join(scripts, "instances", name, "host.env")) ?? ""
     )
-    if (parseEnv(settings ?? "")["AGENT_PORT"] === port)
-      return { label: file.replace(/\.plist$/, ""), plistPath }
+    if (settings["AGENT_PORT"] === port)
+      return {
+        label: file.replace(/\.plist$/, ""),
+        plistPath,
+        scripts,
+        settings,
+      }
   }
   return undefined
 }

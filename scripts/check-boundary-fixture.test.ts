@@ -15,6 +15,11 @@ const LINES = [
   "error mail-and-keychain-libs-are-gate-only: packages/core/src/bad-mail-import.ts → node_modules/imapflow",
   "error memories-come-from-the-owner: packages/core/src/connectors/bad-memory-import.ts → packages/core/src/memory/store.ts",
   "error infra-uses-public-entry-points-only: infra/bad-core-internals.ts → packages/core/src/bad.ts",
+  "error relay-is-imported-by-nothing: packages/core/src/bad-relay-import.ts → packages/relay/src/index.ts",
+  "error relay-is-imported-by-nothing: apps/web/app/bad-relay-specifier.ts → @eido/relay",
+  "error relay-imports-no-workspace-package: packages/relay/src/bad-workspace-import.ts → packages/core/src/index.ts",
+  "error gate-has-no-relay-server-libs: packages/gate/src/bad-express-import.ts → express",
+  "error gate-has-no-relay-server-libs: packages/gate/src/bad-mcp-sdk-import.ts → @modelcontextprotocol/sdk/types.js",
 ]
 
 describe("judgeFixtureRun", () => {

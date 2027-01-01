@@ -3,7 +3,7 @@
 // come through here, so they cannot disagree.
 import { buildStackConfig, planeOf, type StackConfig } from "../config.ts"
 import { backupFacts } from "./backup.ts"
-import { relayFact } from "./claude.ts"
+import { relayBuildFact, relayFact } from "./claude.ts"
 import {
   appleHelperFact,
   fileHelperFact,
@@ -163,6 +163,7 @@ export async function hostFacts(
     "messages reader": () => messagesReaderFact(probe),
     "folder helper": () => fileHelperFact(probe),
     relay: () => relayFact(probe),
+    "relay build": () => relayBuildFact(probe),
     backup: () => backupFacts(probe),
     "short address": () => shortcutFact(probe, config),
   })
