@@ -67,7 +67,9 @@ struct AwayMonths: View {
     var body: some View {
         let months = library.months(of: area)
         let shown = Self.opening(months.map(\.items)) + asked
-        LazyVStack(alignment: .leading, spacing: 14) {
+        // Only the rows of a month are lazy. A lazy stack in a lazy stack measures both again and again while
+        // it scrolls back, and the months shown are few.
+        VStack(alignment: .leading, spacing: 14) {
             ForEach(months.prefix(shown)) { month in
                 PartTitle(text: PocketWords.month(month.month)).padding(.top, 6)
                 AwayReading(
