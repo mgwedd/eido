@@ -13,6 +13,8 @@ import {
   syncTexts,
 } from "../connectors/messages/messages.test-support"
 import { ledgerFixture } from "../ledger/ledger.test-support"
+import { owe } from "../prepared/prepared.test-support"
+import type { OwedSpec } from "../prepared/prepared.test-support"
 import { fakeModel, nothingUnasked } from "./access.test-support"
 import { createLook } from "./look"
 import { opensArea } from "./rules"
@@ -22,7 +24,8 @@ import { createUnitReader } from "./units"
 // Core's half of a look, run as a process of its own so that a test of the gate can ask the real
 // one and not a stand-in (`packages/gate/src/internal/assistant/look-core.test.ts`). The two sides
 // share no import, here as in the running eido (ADR 0003). Each message in is either what the
-// owner's Messages hold, which starts an empty index with it, or one poll with a job.
+// owner's Messages hold or the mail threads somebody waits on, which starts an empty index with
+// it, or one poll with a job.
 
 const now = Date.parse("2030-01-10T12:00:00.000Z")
 
@@ -39,13 +42,20 @@ const field = (value: unknown, name: string): unknown =>
 async function lookOver(message: unknown): Promise<{
   answer: (poll: GateAssistantWorkPoll) => Promise<unknown>
 }> {
-  const page = checked(validateGateMessagesSyncPage(field(message, "page")))
-  const { people } = checked(
-    validateGateMessagesPeople(field(message, "people"))
-  )
   const { db, property } = await ledgerFixture()
-  await syncTexts(db, property.id, page.messages, page.conversations)
-  namePeople(db, people)
+  const threads = field(message, "threads")
+  if (Array.isArray(threads))
+    // The test that sends them is typed by what it sends them for.
+    for (const spec of threads as Omit<OwedSpec, "entityId">[])
+      await owe(db, { ...spec, entityId: property.id })
+  else {
+    const page = checked(validateGateMessagesSyncPage(field(message, "page")))
+    const { people } = checked(
+      validateGateMessagesPeople(field(message, "people"))
+    )
+    await syncTexts(db, property.id, page.messages, page.conversations)
+    namePeople(db, people)
+  }
   let layers: AccessLayers = []
   let words: SensitiveWords = { terms: {}, flags: [] }
   const look = createLook({

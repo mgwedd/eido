@@ -2,6 +2,8 @@
 // prompt and grammar constants are generated from it.
 export const SCHEMA_VERSION = 0
 
+import type { GateAssistantWorkPoll } from "./generated/types"
+
 export * from "./generated/types"
 export {
   INTENT_KINDS,
@@ -754,3 +756,7 @@ export {
   whenInWords,
 } from "./routines/words"
 export type { RoutineBlank, RoutinePart } from "./routines/words"
+/** The mails a remote assistant's question is answered over (the ask job of the work poll). */
+export type GateAssistantMailScope = NonNullable<
+  Extract<GateAssistantWorkPoll["jobs"][number]["job"], { kind: "ask" }>["mail"]
+>
