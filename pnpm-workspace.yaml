@@ -37,16 +37,16 @@ ignoredOptionalDependencies:
   - "@xmldom/xmldom"
 # Patched versions of transitive dependencies with security advisories (#286, #292).
 overrides:
-  brace-expansion: 5.0.12
+  brace-expansion: 5.1.6
   baseline-browser-mapping: 2.11.29
   body-parser: 2.4.0
   fast-uri: 3.1.9
   cross-spawn: 7.1.2
-  ws: 8.23.1
+  ws: 8.23.4
   vite: 8.3.7
   hono: 4.13.28
   "@hono/node-server": 2.1.11
-  minimatch: 11.0.10
+  minimatch: 11.0.25
   systeminformation: 5.33.32
   "semver@^6.3.1": 6.3.2
   domutils: 4.1.2
