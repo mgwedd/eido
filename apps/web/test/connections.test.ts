@@ -1,3 +1,4 @@
+import { fact } from "@eido/schemas"
 import { describe, expect, it, vi } from "vitest"
 import {
   connectionsChanged,
@@ -17,7 +18,10 @@ import {
   signedOut,
   TODAY,
 } from "./fixtures/connections"
+import { told } from "./fixtures/setup"
 import { passCommands } from "./pass-commands"
+
+const like = (words: RegExp): unknown => expect.stringMatching(words)
 
 const read = (from: ConnectionsData) => connectionsFrom(from, TODAY)
 const one = (from: ConnectionsData, id: string) => {
@@ -76,24 +80,40 @@ describe("connectionsFrom", () => {
   })
 
   it("a refusal is stopped until the owner signs in, a slow answer is only paused", () => {
-    expect(one(data({ connectors: [signedOut("gmail")] }), "gmail")).toEqual(
+    const refused = data({
+      connectors: [signedOut("gmail")],
+      gate: { problems: told(fact("gmail.connection", "refused")) },
+    })
+    expect(one(refused, "gmail")).toEqual(
       expect.objectContaining({
         mark: "stopped",
         needsYou: true,
         status: "Stopped",
-        why: "Google refused eido's access. Sign in again.",
+        why: like(/^Google .+ eido/),
       })
     )
+    // Its own card has the sign-in, so no second button is asked for.
+    expect(one(refused, "gmail").fix).toBeUndefined()
     const slow = connector("gmail", {
       health: "degraded",
       lastError: "timeout",
+      nextAttemptAt: "2026-10-18T11:35:00.000Z",
     })
-    expect(one(data({ connectors: [slow] }), "gmail")).toEqual(
+    expect(
+      one(
+        data({
+          connectors: [slow],
+          gate: { problems: told(fact("gmail.connection", "retrying")) },
+        }),
+        "gmail"
+      )
+    ).toEqual(
       expect.objectContaining({
         mark: "stopped",
         needsYou: false,
         status: "Paused",
-        why: "Google did not answer. eido tries again by itself.",
+        why: "eido got no answer from Gmail just now. It tries again by itself.",
+        nextTry: formatTime("2026-10-18T11:35:00.000Z"),
       })
     )
   })
@@ -119,39 +139,26 @@ describe("connectionsFrom", () => {
       one(
         data({
           connectors: [connector("drive")],
-          sync: [
-            {
-              name: "drive",
-              outcome: "failed",
-              at: "2026-10-18T11:00:00.000Z",
-              reason: "entity_required",
-            },
-          ],
+          gate: { problems: told(fact("google-drive.sync", "no-owner")) },
         }),
         "drive"
       )
     ).toMatchObject({
       mark: "waits",
-      why: "Choose what these accounts count as.",
+      why: like(/^eido does not know whose files/),
+      fix: { kind: "open", thing: "you" },
     })
   })
 
-  it("a sync that failed on a healthy connector is paused, and says so", () => {
+  it("a read that eido cannot take in waits, with the fix for it", () => {
     const failed = data({
       connectors: [connector("things")],
-      sync: [
-        {
-          name: "things",
-          outcome: "failed",
-          at: "2026-10-18T11:00:00.000Z",
-          reason: "run_failed",
-        },
-      ],
+      gate: { problems: told(fact("things.sync", "failing")) },
     })
     expect(one(failed, "things")).toMatchObject({
-      mark: "stopped",
-      needsYou: false,
-      why: "The last sync failed.",
+      mark: "waits",
+      why: like(/^eido reaches Things, but/),
+      fix: { kind: "repair", repair: "restart-core" },
     })
   })
 
@@ -188,28 +195,18 @@ describe("connectionsFrom", () => {
     expect(one(data({ connectors, roots: null }), "files").mark).toBe("so")
   })
 
-  it.each([
-    ["not_configured", "none", false],
-    ["no_full_disk_access", "stopped", true],
-    ["unreachable", "stopped", false],
-    ["ready", "so", false],
-  ] as const)(
-    "Messages with a reader that is %s",
-    (messagesReader, mark, needsYou) => {
-      const connectors =
-        messagesReader === "not_configured" ? [] : [connector("messages")]
-      expect(
-        one(data({ connectors, gate: { messagesReader } }), "messages")
-      ).toMatchObject({ mark, needsYou })
-    }
-  )
-
-  it("Messages that was never connected still says what its reader lacks", () => {
-    const missing = data({ gate: { messagesReader: "no_full_disk_access" } })
-    expect(one(missing, "messages")).toMatchObject({
-      mark: "none",
-      why: "The Messages reader has no Full Disk Access on the Mac.",
-    })
+  it("Messages whose reader lost its access waits, with the setting to open", () => {
+    const connectors = [connector("messages")]
+    expect(
+      one(
+        data({
+          connectors,
+          gate: { problems: told(fact("messages.reader", "no-access")) },
+        }),
+        "messages"
+      )
+    ).toMatchObject({ mark: "waits", needsYou: true, fix: { kind: "mac" } })
+    expect(one(data({ connectors }), "messages").mark).toBe("so")
   })
 
   it.each([

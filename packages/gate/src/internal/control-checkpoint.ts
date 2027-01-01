@@ -1,12 +1,7 @@
 import { randomUUID } from "node:crypto"
-import {
-  closeSync,
-  openSync,
-  readFileSync,
-  unlinkSync,
-  writeSync,
-} from "node:fs"
-import type { DatabaseSync } from "node:sqlite"
+import { readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import type { GateControlDenyReason } from "@eido/schemas"
 import { append, auditRowHash } from "./audit"
 import { payloadHash } from "./canonical"
@@ -15,6 +10,7 @@ import {
   controlChallenge,
   hexDigest,
 } from "./control-ceremony"
+import { secureDatabase } from "./data-perms"
 import { atomically } from "./transaction"
 import {
   assertionType,
@@ -572,7 +568,42 @@ function reverify(record: ControlRecord): boolean {
 
 type Lock = { release: () => void }
 
-function alive(pid: number): boolean {
+/** SQLITE_BUSY, whatever its extended code: another process has the lock. */
+const isBusy = (error: unknown): boolean =>
+  error instanceof Error &&
+  "errcode" in error &&
+  typeof error.errcode === "number" &&
+  (error.errcode & 0xff) === 5
+
+/**
+ * A transaction that never ends holds a lock of the operating system on the file, so it is gone the
+ * moment the gate is, however it ends. A process number written into the file is not: after a power
+ * cut it can be another program's, and a full disk leaves the file empty. Nothing is ever written
+ * here, and no journal file is made, so the lock needs no room either.
+ */
+function acquireLock(path: string): Lock | undefined {
+  secureDatabase(path)
+  const file = new DatabaseSync(path, { timeout: 0 })
+  try {
+    file.exec("PRAGMA journal_mode = MEMORY; BEGIN EXCLUSIVE")
+  } catch (error) {
+    file.close()
+    if (isBusy(error)) return undefined
+    throw error
+  }
+  return {
+    release: () => {
+      if (file.isOpen) file.close()
+    },
+  }
+}
+
+/** Where a version from before wrote the process number of its gate, beside the lock file. */
+const EARLIER_LOCK_FILE = "eido-control.lock"
+
+/** A process of this number runs. 0 and what is no number name no process. */
+function runs(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false
   try {
     process.kill(pid, 0)
     return true
@@ -581,45 +612,25 @@ function alive(pid: number): boolean {
   }
 }
 
-function acquireLock(path: string): Lock | undefined {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const fd = openSync(path, "wx", 0o600)
-      writeSync(fd, String(process.pid))
-      closeSync(fd)
-      return {
-        release: () => {
-          try {
-            if (readFileSync(path, "utf8") === String(process.pid))
-              unlinkSync(path)
-          } catch {
-            // already gone
-          }
-        },
-      }
-    } catch (error) {
-      if (!(
-        error instanceof Error &&
-        "code" in error &&
-        error.code === "EEXIST"
-      ))
-        throw error
-      let pid = Number.NaN
-      try {
-        pid = Number(readFileSync(path, "utf8"))
-      } catch {
-        // vanished between the two calls: try again
-        continue
-      }
-      if (Number.isInteger(pid) && alive(pid)) return undefined
-      try {
-        unlinkSync(path)
-      } catch {
-        // someone else removed it
-      }
-    }
+/**
+ * Such a version, gone back to after an update, never looks at the lock above. A normal start does
+ * not ask after it: its number can be another program's by then, and only recovery, which revokes
+ * every passkey, has to be sure.
+ */
+function refuseBesideEarlierGate(lockPath: string): void {
+  const path = join(dirname(lockPath), EARLIER_LOCK_FILE)
+  let pid: number
+  try {
+    pid = Number(readFileSync(path, "utf8"))
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT")
+      return
+    throw error
   }
-  return undefined
+  if (runs(pid))
+    throw new Error(
+      `a gate from an earlier version is running against this control store (process ${String(pid)}): stop eido with pnpm stack:stop, then run this again. If nothing of eido runs, delete ${path}`
+    )
 }
 
 // ---- Guard state, one per database.
@@ -1335,6 +1346,8 @@ export function establishControlEpoch(
   if (options.lockPath !== undefined && lock === undefined)
     throw new Error("a gate is running against this control store")
   try {
+    if (options.lockPath !== undefined)
+      refuseBesideEarlierGate(options.lockPath)
     guards.delete(db)
     let previous: ControlRecord | undefined
     try {

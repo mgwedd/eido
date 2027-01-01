@@ -30,12 +30,12 @@ describe("the one next action", () => {
   }
 
   test.each<[Partial<GateMessagesSetup>, [string, string] | undefined]>([
-    [{ reader: "not_installed" }, ["reader", "pnpm install:messages-reader"]],
+    [{ reader: "not_installed" }, ["reader", "guide"]],
     [{ reader: "not_running" }, ["reader", "pnpm install:messages-reader"]],
     [{ reader: "outdated" }, ["reader", "pnpm install:messages-reader"]],
     [{ reader: "unknown_layout" }, ["reader", "again"]],
     [{ reader: "failed" }, ["reader", "again"]],
-    [{ reader: "no_disk_access", connector: "off" }, ["disk", "again"]],
+    [{ reader: "no_disk_access", connector: "off" }, ["disk", "guide"]],
     [{ connector: "off", open: 0 }, ["on", "pnpm stack:gate connect messages"]],
     [{ contacts: "not_asked", open: 0 }, ["names", "names"]],
     [{ contacts: "denied", open: 0 }, ["people", "choose"]],
@@ -82,7 +82,7 @@ describe("the one next action", () => {
       "names",
       { contacts: "not_asked", reader: "no_disk_access" },
       false,
-      ["disk", "again"],
+      ["disk", "guide"],
     ],
     ["names", { contacts: "not_asked" }, true, undefined],
     ["names", {}, false, undefined],

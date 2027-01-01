@@ -105,7 +105,7 @@ test("Connections shows a repair made elsewhere, and keeps what it shows when th
       </AdminProvider>
     )
   )
-  expect(gmailSays()).toContain("Gmail is paused")
+  expect(gmailSays()).toContain("Gmail stopped")
   answers = { [CONNECTORS]: { connectors: [gmail, drive] } }
   await comeBack()
   expect(gmailSays()).toContain("Gmail is working")

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { fact } from "@eido/schemas"
 import type { ComponentProps, ReactNode } from "react"
 import { vi } from "vitest"
 import {
@@ -16,6 +17,7 @@ import {
 } from "./fixtures/connections"
 import { gmailNoEntity, macOfflineConnectors } from "./fixtures/connectors"
 import { data as conversations } from "./fixtures/messages"
+import { told } from "./fixtures/setup"
 import { describeStates } from "./render-states"
 import { waitUntil } from "./wait-until"
 
@@ -51,9 +53,10 @@ const ready = (
   more?: Partial<ComponentProps<typeof ConnectionsBody>>
 ) => body({ status: "ready", data: from }, more)
 
-const signedOutOnMac = ["things", "apple-eventkit", "files"].map((name) =>
-  connector(name, { unavailable: "session_unavailable" })
-)
+const signedOutOnMac = connector("things", {
+  unavailable: "session_unavailable",
+})
+const SIGNED_OUT = told(fact("things.connection", "signed-out"))
 const COUNT = '[data-slot="count"]'
 const WHY = '[data-slot="connection-why"]'
 
@@ -105,11 +108,12 @@ describeStates("Connections", [
   },
   {
     state: "signed out on the Mac",
-    render: ready(data({ connectors: signedOutOnMac })),
+    render: ready(
+      data({ connectors: [signedOutOnMac], gate: { problems: SIGNED_OUT } })
+    ),
     role: "status",
-    selector: '[data-slot="session-notice"]',
-    message:
-      "Things, Apple Calendar and Folders come back when you sign in on the Mac.",
+    selector: WHY,
+    message: `${SIGNED_OUT[0]?.says ?? ""} ${SIGNED_OUT[0]?.means ?? ""}`,
   },
   {
     state: "back from Google, connected",
@@ -130,24 +134,6 @@ describeStates("Connections", [
     }),
     role: "alert",
     message: "Google Drive was not connected. Google sign-in was denied.",
-  },
-  {
-    state: "Messages reader not configured",
-    render: ready(data({ gate: { messagesReader: "not_configured" } }), {
-      asked: "messages",
-    }),
-    role: "status",
-    selector: WHY,
-    message: "The Messages reader is not installed on the Mac.",
-  },
-  {
-    state: "Messages reader not answering",
-    render: ready(data({ gate: { messagesReader: "unreachable" } }), {
-      asked: "messages",
-    }),
-    role: "status",
-    selector: WHY,
-    message: "The Messages reader on the Mac is not answering.",
   },
   {
     state: "accounts that count as nothing: the choices load",

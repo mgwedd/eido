@@ -16,6 +16,7 @@ import { describeStates } from "./render-states"
 const READ = "/api/gate/messages/setup"
 const LINE = '[data-region="messages-setup"]'
 const choose = vi.fn()
+const setUp = vi.fn()
 const noop = () => undefined
 
 const pure =
@@ -29,6 +30,7 @@ const pure =
       ask={ask}
       size="card"
       onChoose={noop}
+      onSetUp={noop}
       onNames={noop}
       onSending={noop}
       onAgain={noop}
@@ -43,6 +45,7 @@ function Wired({ brought }: { brought?: BroughtStep }) {
       size="card"
       brought={brought}
       onChoose={choose}
+      onSetUp={setUp}
     />
   )
 }
@@ -67,7 +70,7 @@ describeStates("Messages setup", [
     render: pure({ reader: "not_installed" }),
     role: "status",
     selector: LINE,
-    message: "Run this on the Mac, in the eido folder:",
+    message: "eido reads no texts until the reader is on the Mac.",
   },
   {
     state: "reader stopped",
@@ -103,8 +106,7 @@ describeStates("Messages setup", [
     render: pure({ reader: "no_disk_access" }),
     role: "status",
     selector: LINE,
-    message:
-      "On the Mac, open System Settings › Privacy & Security › Full Disk Access and turn on eido-messages-reader.",
+    message: "eido reads no texts until the reader has Full Disk Access.",
   },
   {
     state: "off in Eido",
@@ -187,6 +189,7 @@ describe("using the card", () => {
     document.body.appendChild(container)
     root = createRoot(container)
     choose.mockClear()
+    setUp.mockClear()
   })
   afterEach(() => {
     act(() => root.unmount())
@@ -233,7 +236,7 @@ describe("using the card", () => {
   const say = (over: Partial<GateMessagesSetup>) => () =>
     Response.json(setup(over))
 
-  test("goes from the command to one line, one step at a time", async () => {
+  test("goes from the guided setup to one line, one step at a time", async () => {
     const calls = await render({
       [READ]: [
         say({ reader: "not_installed", contacts: "unknown", open: null }),
@@ -241,12 +244,17 @@ describe("using the card", () => {
       ],
       [`${READ}/contacts`]: [say({ open: 0, sending: "not_checked" })],
     })
-    expect(container.querySelector("code")?.textContent).toBe(
-      "pnpm install:messages-reader"
-    )
     expect(container.textContent).toContain("Messages readerNot installed")
-    expect(names()).toEqual(["", "Copy", "Check again"])
-    await press("Check again")
+    // The command and the Mac's setting are said in the guided setup only.
+    expect(container.querySelector("code")).toBeNull()
+    expect(names()).toEqual(["", "Set it up"])
+    await press("Set it up")
+    expect(setUp).toHaveBeenCalledOnce()
+    // Back from there, the card reads the Mac again.
+    await act(async () => {
+      connectionsChanged()
+      await settle()
+    })
     expect(names()).toEqual(["Show names", "Not now"])
     await press("Show names")
     expect(names()).toEqual(["Choose who"])
@@ -346,7 +354,7 @@ describe("using the card", () => {
   test("a check that fails leaves the step on screen", async () => {
     await render({
       [READ]: [
-        say({ reader: "no_disk_access" }),
+        say({ reader: "failed" }),
         () => Response.json({}, { status: 502 }),
       ],
     })
@@ -354,7 +362,7 @@ describe("using the card", () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
       "That did not go through. Try again."
     )
-    expect(line()).toContain("Privacy & Security › Full Disk Access")
+    expect(line()).toBe("It did not give a usable answer.")
   })
 
   test("an expired session sends the owner to unlock", async () => {

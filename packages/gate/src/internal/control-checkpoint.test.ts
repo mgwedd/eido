@@ -1,5 +1,13 @@
+import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { once } from "node:events"
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -523,8 +531,8 @@ describe("crash, missing and damaged checkpoints", () => {
     expect(start().guard.denied()).toBe("reverify_failed")
   })
 
-  it("denies a second gate instance and takes a stale lock over from a dead process", () => {
-    const lock = join(dir, "eido-control.lock")
+  it("denies a second gate instance until the first one ends", () => {
+    const lock = join(dir, "eido-control.held")
     const first = start(lock)
     expect(first.guard.denied()).toBeUndefined()
     const second = start(lock)
@@ -537,12 +545,32 @@ describe("crash, missing and damaged checkpoints", () => {
     expect(start(lock).guard.denied()).toBe("second_instance")
     first.guard.close()
 
-    const kill = vi.spyOn(process, "kill").mockImplementation(() => {
-      throw Object.assign(new Error("no such process"), { code: "ESRCH" })
-    })
-    writeFileSync(lock, "999999")
     expect(start(lock).guard.denied()).toBeUndefined()
-    kill.mockRestore()
+  })
+
+  it("is not kept out by what a gate that died left of its lock", async () => {
+    const lock = join(dir, "eido-control.held")
+    const gate = spawn(
+      process.execPath,
+      [
+        "--disable-warning=ExperimentalWarning",
+        "--input-type=module",
+        "-e",
+        `import { DatabaseSync } from "node:sqlite"
+         const held = new DatabaseSync(process.argv[1])
+         held.exec("BEGIN EXCLUSIVE")
+         process.stdout.write("held")
+         setInterval(() => held.isOpen, 1000)`,
+        lock,
+      ],
+      { stdio: ["ignore", "pipe", "inherit"] }
+    )
+    await once(gate.stdout, "data")
+    expect(start(lock).guard.denied()).toBe("second_instance")
+    gate.kill("SIGKILL")
+    await once(gate, "exit")
+    expect(existsSync(lock)).toBe(true)
+    expect(start(lock).guard.denied()).toBeUndefined()
   })
 
   it("stops a gate whose record was moved on by another instance from overwriting it", () => {
@@ -611,7 +639,7 @@ describe("supervised recovery", () => {
   })
 
   it("refuses recovery while a gate holds the lock, and reports state without changing it", () => {
-    const lock = join(dir, "eido-control.lock")
+    const lock = join(dir, "eido-control.held")
     const running = start(lock)
     expect(() =>
       establishControlEpoch(running.db, { store, lockPath: lock })
@@ -624,6 +652,58 @@ describe("supervised recovery", () => {
       state: "uninitialized",
     })
   })
+
+  // A version from before keeps its process number in another file and never looks at this one.
+  it("refuses recovery while an earlier gate, gone back to, still runs", async () => {
+    const earlier = join(dir, "eido-control.lock")
+    const gate = spawn(
+      process.execPath,
+      ["-e", "setInterval(() => {}, 1000)"],
+      { stdio: "ignore" }
+    )
+    await once(gate, "spawn")
+    writeFileSync(earlier, String(gate.pid))
+    const running = start()
+    store.value = undefined
+    const recover = () =>
+      establishControlEpoch(running.db, {
+        store,
+        lockPath: join(dir, "eido-control.held"),
+      })
+    try {
+      expect(recover).toThrow(
+        `a gate from an earlier version is running against this control store (process ${String(gate.pid)}): stop eido with pnpm stack:stop, then run this again. If nothing of eido runs, delete ${earlier}`
+      )
+      expect(store.value).toBeUndefined()
+      // A normal start is not held up by it.
+      expect(start(join(dir, "eido-control.held")).guard.denied()).not.toBe(
+        "second_instance"
+      )
+    } finally {
+      gate.kill("SIGKILL")
+      await once(gate, "exit")
+    }
+  })
+
+  it.each([["a process that is gone"], ["nothing, as on a full disk"]])(
+    "recovers beside an earlier gate's lock file that names %s",
+    async (what) => {
+      const gone = spawn(process.execPath, ["-e", ""], { stdio: "ignore" })
+      await once(gone, "exit")
+      writeFileSync(
+        join(dir, "eido-control.lock"),
+        what === "a process that is gone" ? String(gone.pid) : ""
+      )
+      const db = openControlDb(dbPath)
+      handles.push(db)
+      expect(
+        establishControlEpoch(db, {
+          store,
+          lockPath: join(dir, "eido-control.held"),
+        })
+      ).toMatchObject({ generation: 1 })
+    }
+  )
 })
 
 describe("what the protected record keeps", () => {

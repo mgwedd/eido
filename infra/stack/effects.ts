@@ -1,33 +1,47 @@
 // The real effects for the stack CLI and the supervisor: child processes, signals, files, the
 // clock and fetch. Each process runs in its own process group, so stop reaches the children it
 // spawns too (node --watch's runner, core's scrubbed re-run, Next's server). No logic.
-import { execFile, spawn } from "node:child_process"
+import { execFile, spawn, type ChildProcess } from "node:child_process"
 import {
   chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statfsSync,
+  statSync,
   writeFileSync,
 } from "node:fs"
 import { homedir, totalmem, uptime } from "node:os"
 import { join } from "node:path"
-import { createInterface } from "node:readline/promises"
 import { pathToFileURL } from "node:url"
 import { setTimeout as sleep } from "node:timers/promises"
 
+import { readGreetingOverTcp } from "../bridge/health.ts"
 import { sha256File } from "../llama/verify.ts"
 
+import { writeWhole } from "../update/files.ts"
+import { appLayout, versionOf } from "../update/layout.ts"
+import { isReplacing, readUpdateState } from "../update/state.ts"
+import {
+  isPrebuilt,
+  markBuilt,
+  markUnfinished,
+  webSettings,
+} from "../update/version.ts"
 import type { Deps } from "./cli.ts"
-import { platformOf } from "./config.ts"
+import { logDirOf, planeOf, platformOf, stackDirOf } from "./config.ts"
 import { queryReaderDoctor } from "./messages-reader-client.ts"
-import type { RunResult } from "./ports.ts"
+import { askEnrolmentCode, askGateFacts } from "./control-socket.ts"
+import { TIMED_OUT } from "./facts/probe.ts"
+import { helperSourceHash } from "./helper-source.ts"
+import type { Exec } from "./ports.ts"
 import { processControl } from "./process-control.ts"
 import { diskLogFile } from "./log-file.ts"
 import { stackLog } from "./log-lines.ts"
-import { publicRemote, remoteMainCommand } from "./update-check.ts"
 import { webBuild } from "./web-build.ts"
 import { stableNodePath } from "../node-path.ts"
 
@@ -39,20 +53,39 @@ const resolveCommand = (command: string) => {
   return command
 }
 
-const exec = (command: string, args: readonly string[]) =>
-  new Promise<RunResult>((resolve) => {
-    execFile(resolveCommand(command), [...args], (error, stdout, stderr) => {
-      if (error === null) resolve({ code: 0, stdout, stderr })
-      // A numeric code is the program's exit status; anything else means it did not run.
-      else if (typeof error.code === "number")
-        resolve({ code: error.code, stdout, stderr })
-      else resolve({ code: 127, stdout, stderr: error.message })
-    })
+const exec: Exec = (command, args, limitMs) =>
+  new Promise((resolve) => {
+    execFile(
+      resolveCommand(command),
+      [...args],
+      // 0 is no limit. A command that hangs may not listen to a polite signal either.
+      { timeout: limitMs ?? 0, killSignal: "SIGKILL" },
+      (error, stdout, stderr) => {
+        if (error === null) resolve({ code: 0, stdout, stderr })
+        // A numeric code is the program's exit status; anything else means it did not run.
+        else if (typeof error.code === "number")
+          resolve({ code: error.code, stdout, stderr })
+        else if (error.killed === true)
+          resolve({
+            code: TIMED_OUT,
+            stdout,
+            stderr: `${command} did not answer in time`,
+          })
+        else resolve({ code: 127, stdout, stderr: error.message })
+      }
+    )
   })
 
 // `--import` takes a URL: a bare Windows path (`C:\…`) reads as an unknown `c:` scheme.
 const tsHooks = pathToFileURL(join(repoRoot, "infra", "ts-hooks.ts")).href
 const logPipe = join(repoRoot, "infra", "stack", "log-pipe.ts")
+
+/** The exit code; null when a signal ended it, or when it could not be started at all. */
+const endOf = (child: ChildProcess): Promise<number | null> =>
+  new Promise((resolve) => {
+    child.once("exit", resolve)
+    child.once("error", () => resolve(null))
+  })
 
 // Every service's log file holds JSONL records only (#1162): in the background the log pipe
 // (log-pipe.ts) runs the service and writes them; in the foreground this process does, and dev
@@ -81,7 +114,7 @@ const launch: Deps["launch"] = (spec, options) => {
     child.unref()
     return {
       pid: child.pid ?? 0,
-      exited: new Promise((resolve) => child.once("exit", resolve)),
+      exited: endOf(child),
     }
   }
   const log = stackLog({
@@ -106,7 +139,7 @@ const launch: Deps["launch"] = (spec, options) => {
   }
   return {
     pid: child.pid ?? 0,
-    exited: new Promise((resolve) => child.once("exit", resolve)),
+    exited: endOf(child),
   }
 }
 
@@ -128,48 +161,46 @@ const groupAlive = (pid: number) => {
   }
 }
 
-/** How long doctor waits for GitHub before it goes on without an answer. */
-const REMOTE_TIMEOUT_MS = 4_000
-
-const remoteMain: Deps["remoteMain"] = async () => {
-  const origin = await exec("git", [
-    "-C",
-    repoRoot,
-    "remote",
-    "get-url",
-    "origin",
-  ])
-  const url = origin.code === 0 ? publicRemote(origin.stdout) : undefined
-  if (url === undefined) return undefined
-  const { args, env } = remoteMainCommand(url)
-  return await new Promise((resolve) => {
-    execFile(
-      "git",
-      args,
-      { timeout: REMOTE_TIMEOUT_MS, env: { ...process.env, ...env } },
-      (error, stdout) =>
-        resolve(
-          error === null ? /^[0-9a-f]{40}(?=\s)/.exec(stdout)?.[0] : undefined
-        )
-    )
-  })
-}
-
 export function stackEffects(): Deps {
   const platform = platformOf(process.platform)
   const control = processControl(platform, exec)
   const env = process.env
-  return {
+  const uid = process.getuid?.()
+  const layout = appLayout(
+    stackDirOf(platform, env, homedir()),
+    logDirOf(platform, env, homedir())
+  )
+  // Versions of their own are for macOS and Linux with one account; elsewhere nothing waits.
+  const update = () =>
+    platform === "win32" || uid === undefined || planeOf(env) === "split"
+      ? undefined
+      : readUpdateState(layout, uid, Date.now())
+  const web = webBuild(join(repoRoot, "apps", "web"))
+  // A version's build says which web settings are in it, also when it was made again in place.
+  let settings = ""
+  // The updater is put together from this stack, so it is loaded only when it is asked for.
+  const updater = async () => {
+    if (platform === "win32" || uid === undefined) return undefined
+    const { supervisorUpdates } = await import("../update/wiring.ts")
+    return supervisorUpdates({ stack, uid, log: (line) => stack.err(line) })
+  }
+  const stack: Deps = {
     platform,
     control,
     env,
     home: homedir(),
     repoRoot,
     nodePath: stableNodePath(),
-    uid: process.getuid?.(),
+    uid,
+    prebuilt: () =>
+      isPrebuilt(repoRoot, layout.webEnv, update()?.journal !== undefined),
+    updateTurn: () => update()?.turn ?? "go",
+    updating: () => update()?.journal !== undefined,
+    replacing: () => isReplacing(update()?.journal?.phase),
     exec,
     build: () =>
       new Promise((resolve) => {
+        settings = webSettings(layout.webEnv)
         // Windows cannot spawn `pnpm` (a .cmd shim) without a shell, so the build runs through the
         // pnpm that ran this command (npm_execpath), the way bootstrap's install does.
         const script = env["npm_execpath"]
@@ -181,6 +212,8 @@ export function stackEffects(): Deps {
             : ["turbo", "run", "build"],
           {
             cwd: repoRoot,
+            // Turbo tells its maker about each build unless it is told not to.
+            env: { ...env, TURBO_TELEMETRY_DISABLED: "1" },
             stdio: "inherit",
             shell: !viaNode && process.platform === "win32",
           }
@@ -188,7 +221,16 @@ export function stackEffects(): Deps {
         child.once("exit", (code) => resolve(code ?? 1))
         child.once("error", () => resolve(1))
       }),
-    webBuild: webBuild(join(repoRoot, "apps", "web")),
+    webBuild: {
+      stage: web.stage,
+      swap: () => {
+        const version = versionOf(repoRoot) !== undefined
+        // Not finished between the two: a cut there has the next start build again.
+        if (version) markUnfinished(repoRoot)
+        web.swap()
+        if (version) markBuilt(repoRoot, settings)
+      },
+    },
     launch,
     bootedAt: () => Date.now() - uptime() * 1000,
     fetch: (url) =>
@@ -211,7 +253,24 @@ export function stackEffects(): Deps {
       }
     },
     totalMemory: totalmem(),
-    remoteMain,
+    greeting: readGreetingOverTcp,
+    update: async () =>
+      (await (await updater())?.routes.view()) ?? {
+        daily: false,
+        looking: false,
+        blocked: "unsupported",
+      },
+    cleanVersions: async () => (await (await updater())?.clean()) ?? false,
+    helperSource: (helper) => {
+      try {
+        return helperSourceHash(repoRoot, helper)
+      } catch {
+        // A copy of eido without the sources can build no helper, so it can judge none either.
+        return undefined
+      }
+    },
+    gateFacts: (socketPath) => askGateFacts(socketPath),
+    enrolmentCode: (socketPath) => askEnrolmentCode(socketPath),
     files: {
       exists: (path) => existsSync(path),
       read: (path) =>
@@ -231,6 +290,22 @@ export function stackEffects(): Deps {
         }
       },
       setMode: (path, mode) => chmodSync(path, mode),
+      list: (dir) => {
+        try {
+          return readdirSync(dir)
+        } catch {
+          return []
+        }
+      },
+      modifiedAt: (path) => {
+        try {
+          return statSync(path).mtimeMs
+        } catch {
+          return undefined
+        }
+      },
+      rename: (from, to) => renameSync(from, to),
+      replace: writeWhole,
     },
     nodeVersion: process.version,
     sha256: sha256File,
@@ -246,17 +321,6 @@ export function stackEffects(): Deps {
         child.once("exit", (code) => resolve(code ?? 1))
         child.once("error", () => resolve(127))
       }),
-    ask: async (question) => {
-      const prompt = createInterface({
-        input: process.stdin,
-        output: process.stdout,
-      })
-      try {
-        return await prompt.question(question)
-      } finally {
-        prompt.close()
-      }
-    },
     onStopSignal: (handler) => {
       let called = false
       for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
@@ -269,4 +333,5 @@ export function stackEffects(): Deps {
     out: (line) => console.log(line),
     err: (line) => console.error(line),
   }
+  return stack
 }

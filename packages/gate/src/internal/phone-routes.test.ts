@@ -45,6 +45,7 @@ import type {
   GateAuditAction,
   GateIntentInjection,
   Intent,
+  StackSetup,
   ConnectorManifest,
 } from "@eido/schemas"
 import type { Body, GateRequest, Handler, Reply } from "./http"
@@ -5454,6 +5455,12 @@ describe("tierRefusal", () => {
 
 describe("phoneHandler: admin routes (#659)", () => {
   const JOBS = { processes: [], tasks: [] }
+  const SETUP: StackSetup = {
+    install: { platform: "darwin", plane: "single" },
+    facts: [],
+    records: [],
+    repaired: [],
+  }
   const seen: string[] = []
 
   beforeEach(() => {
@@ -5465,7 +5472,6 @@ describe("phoneHandler: admin routes (#659)", () => {
         return Promise.resolve(value)
       }
     state.supervisor = {
-      doctor: answer("doctor", { checks: [] }),
       jobs: answer("jobs", JOBS),
       start: answer("start", JOBS),
       stop: answer("stop", JOBS),
@@ -5477,6 +5483,18 @@ describe("phoneHandler: admin routes (#659)", () => {
       writeSettings: answer("writeSettings", { sha256: null, settings: {} }),
       loginItem: answer("loginItem", { enabled: false }),
       setLoginItem: answer("setLoginItem", { enabled: true }),
+      update: answer("update", { daily: false, looking: false }),
+      lookForUpdate: answer("lookForUpdate", { daily: false, looking: false }),
+      offerUpdateAgain: answer("offerUpdateAgain", {
+        daily: false,
+        looking: false,
+      }),
+      updateSeen: answer("updateSeen", { daily: false, looking: false }),
+      startUpdate: answer("startUpdate", { daily: false, looking: false }),
+      setup: answer("setup", SETUP),
+      recordSetup: answer("recordSetup", SETUP),
+      changeSettings: answer("changeSettings", SETUP),
+      repair: answer("repair", SETUP),
     }
   })
 
@@ -5495,28 +5513,54 @@ describe("phoneHandler: admin routes (#659)", () => {
 
   it.each([
     ["GET", "/admin/stack"],
-    ["GET", "/admin/doctor"],
     ["GET", "/admin/models"],
     ["POST", "/admin/stack/start"],
     ["POST", "/admin/models/small/use"],
     ["GET", "/admin/login-item"],
     ["POST", "/admin/login-item"],
+    ["GET", "/setup"],
+    ["POST", "/setup/records"],
+    ["POST", "/setup/settings"],
+    ["POST", "/setup/repairs"],
   ])("refuses %s %s without a session", async (method, path) => {
     const reply = await call(method, path, { body: { names: ["core"] } })
     expect([reply.status, code(reply)]).toEqual([401, "unauthenticated"])
     expect(seen).toEqual([])
   })
 
-  it("reads the stack, doctor and models with a session alone", async () => {
+  it("shows the setup with a session, and repairs or changes a setting only after a step-up", async () => {
+    enrol(auth)
+    const cookie = await signIn()
+    expect((await call("GET", "/setup", { cookie })).status).toBe(200)
+    const repair = { repair: "start-core" }
+    const body = { set: [{ key: "EIDO_FILES_SYNC", value: "1" }] }
+    for (const [path, wanted] of [
+      ["/setup/repairs", repair],
+      ["/setup/settings", body],
+    ] as const) {
+      const refused = await call("POST", path, { cookie, body: wanted })
+      expect([refused.status, code(refused)]).toEqual([403, "step_up_required"])
+    }
+    expect(seen).toEqual(["setup []"])
+    await elevate(cookie)
+    expect(
+      (await call("POST", "/setup/repairs", { cookie, body: repair })).status
+    ).toBe(202)
+    expect(seen.at(-1)).toBe(`repair ${JSON.stringify([repair])}`)
+    const changed = await call("POST", "/setup/settings", { cookie, body })
+    expect(changed.status).toBe(202)
+    expect(seen.at(-1)).toBe(`changeSettings ${JSON.stringify([body])}`)
+  })
+
+  it("reads the stack and models with a session alone", async () => {
     enrol(auth)
     const cookie = await signIn()
     expect((await call("GET", "/admin/stack", { cookie })).body).toEqual({
       supervisor: "available",
       jobs: JOBS,
     })
-    expect((await call("GET", "/admin/doctor", { cookie })).status).toBe(200)
     expect((await call("GET", "/admin/models", { cookie })).status).toBe(200)
-    expect(seen).toEqual(["jobs []", "doctor []", "models []"])
+    expect(seen).toEqual(["jobs []", "models []"])
   })
 
   it.each([
@@ -5602,8 +5646,8 @@ describe("phoneHandler: admin routes (#659)", () => {
     expect((await call("GET", "/admin/stack", { cookie })).body).toEqual({
       supervisor: "unavailable",
     })
-    const doctor = await call("GET", "/admin/doctor", { cookie })
-    expect([doctor.status, code(doctor)]).toEqual([
+    const models = await call("GET", "/admin/models", { cookie })
+    expect([models.status, code(models)]).toEqual([
       503,
       "supervisor_unavailable",
     ])

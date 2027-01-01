@@ -1,5 +1,6 @@
 import type { AssistantSetting } from "@eido/schemas"
 import type { Log } from "../http"
+import type { AssistantLinkState, AssistantStatus } from "../health/seen"
 import {
   INTERNAL_ERROR,
   TOOLS_LIST_CHANGED,
@@ -43,16 +44,22 @@ export type AssistantAgentOptions = {
   /** The agent token from the gate's vault, or undefined before `assistant-link` has run. */
   token: () => Promise<string | undefined>
   handle: (message: unknown) => Promise<JsonRpcResponse | undefined>
+  /** When the assistant last asked, from before this start. */
+  lastCallAt?: number | undefined
   /** Changes when the tools on offer change (mcp.ts `fingerprint`). */
   toolsFingerprint?: () => string
   /** Told when the relay answers again, and when it no longer does. */
   onLink?: (up: boolean) => void
   log: Log
   fetch?: typeof fetch
+  now?: () => number
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
 }
 
-export type AssistantAgent = { stop: () => Promise<void> }
+export type AssistantAgent = {
+  stop: () => Promise<void>
+  status: () => AssistantStatus
+}
 
 function relayBase(setting: AssistantAgentOptions["setting"]): string {
   const host = setting.host === "::1" ? "[::1]" : setting.host
@@ -118,8 +125,13 @@ export function startAssistantAgent(
   const sleep = options.sleep ?? defaultSleep
   const base = relayBase(options.setting)
   const abort = new AbortController()
-  let lastState = ""
-  const note = (state: string, fields: Record<string, string> = {}) => {
+  const now = options.now ?? Date.now
+  let lastState: AssistantLinkState = "starting"
+  let lastCallAt = options.lastCallAt
+  const note = (
+    state: AssistantLinkState,
+    fields: Record<string, string> = {}
+  ) => {
     if (state === lastState) return
     lastState = state
     options.log(`assistant.${state}`, fields)
@@ -275,6 +287,7 @@ export function startAssistantAgent(
         const until = Date.now() + RELAY_CALL_MS
         // Answer in the background so the next poll is not held up by a slow read.
         for (const message of body) {
+          lastCallAt = now()
           void answer(token, message, until).catch((error: unknown) => {
             options.log("assistant.answer_failed", { reason: reason(error) })
           })
@@ -306,5 +319,9 @@ export function startAssistantAgent(
       abort.abort()
       await running
     },
+    status: () => ({
+      state: lastState,
+      ...(lastCallAt === undefined ? {} : { lastCallAt }),
+    }),
   }
 }

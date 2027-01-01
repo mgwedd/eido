@@ -52,6 +52,16 @@ describe("as a card", () => {
     }
   )
 
+  test.each(["not_installed", "no_disk_access"] as const)(
+    "a reader that is %s is set up in the guided setup, at texts",
+    async (reader) => {
+      gate({ reader })
+      await page.show(<MessagesCard params={{}} size="card" />)
+      await page.press("Set it up")
+      expect(page.open).toHaveBeenCalledWith("setup", { feature: "messages" })
+    }
+  )
+
   test("from a link, the same card grows", async () => {
     gate()
     await page.show(<MessagesCard params={{ check: "sending" }} size="card" />)
@@ -92,15 +102,15 @@ describe("at full size", () => {
   })
 
   test("a reader that lists nothing leaves its step alone, and the choice follows it", async () => {
-    let reader: GateMessagesSetup["reader"] = "no_disk_access"
+    let reader: GateMessagesSetup["reader"] = "failed"
     answerFetch(({ path }) => (path === LIST ? data : setup({ reader })))
     await page.show(<MessagesCard params={{}} size="full" />)
     expect(picker()).toBeNull()
-    expect(page.text()).toContain("Full Disk AccessOff")
+    expect(page.text()).toContain("Messages readerStopped")
     reader = "ready"
     await page.press("Check again")
     await page.settle()
     expect(picker()).not.toBeNull()
-    expect(page.text()).not.toContain("Full Disk Access")
+    expect(page.text()).not.toContain("Messages reader")
   })
 })

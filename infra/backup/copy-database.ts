@@ -45,9 +45,14 @@ export const COPY_MARK = 0x6569646f
 /**
  * Copies `source` to `dest` and checks the copy. Never creates `source`: a missing database
  * is an error, not an empty copy. Replaces an existing `dest`. The copy keeps the source's
- * owner, group and mode. COPY_MARK is written into the copy, never into the source.
+ * owner, group and mode. COPY_MARK is written into the copy, never into the source; without `mark`
+ * the copy says what the source says of itself, for one that is put back as if it had never moved.
  */
-export function copyDatabase(source: string, dest: string): void {
+export function copyDatabase(
+  source: string,
+  dest: string,
+  { mark = true }: { mark?: boolean } = {}
+): void {
   if (!existsSync(source))
     throw new BackupError(`database not found: ${source}`)
   rmSync(dest, { force: true })
@@ -62,7 +67,7 @@ export function copyDatabase(source: string, dest: string): void {
   }
   const copy = new DatabaseSync(dest)
   try {
-    copy.exec(`PRAGMA application_id = ${String(COPY_MARK)}`)
+    if (mark) copy.exec(`PRAGMA application_id = ${String(COPY_MARK)}`)
     const result = integrityCheck(copy)
     if (result !== "ok")
       throw new BackupError(

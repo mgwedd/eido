@@ -11,7 +11,9 @@ import {
   GateRequestError,
   GateUnavailableError,
 } from "./internal/client"
+import { fact, FEATURES, wordsOf } from "@eido/schemas"
 import type {
+  CheckWords,
   GateConnectorHealth,
   GateGoogleConnectFlow,
   GateGoogleConnectStarted,
@@ -25,6 +27,7 @@ import { APNS_KEY, isApnsKey } from "./internal/push-apns"
 import { APPLE_CONNECTOR } from "./internal/apple/apple-routes"
 import { THINGS_CONNECTOR } from "./internal/things/things-routes"
 import { MESSAGES_CONNECTOR } from "./internal/messages/destinations"
+import { connectionFact, isConnector } from "./internal/health/connections"
 import type { Vault } from "./internal/vault/vault"
 import {
   createVault,
@@ -74,19 +77,9 @@ const NO_CREDENTIAL: readonly string[] = [
 /** What to do when the gate has no Eido Helper pinned, so it cannot check Apple. */
 export const APPLE_HELPER_HINT =
   "The gate has no Eido Helper for Calendar and Reminders. Run pnpm install:eventkit-helper, put the two lines it prints in stack.env (the path is in its output), restart the stack, then run connect again. See apps/helper/README.md."
-/** What to do when nothing answers on the Eido Helper's socket: its LaunchAgent is not running (#1263). */
-export const APPLE_AGENT_HINT =
-  "The Eido Helper is not running. Run pnpm install:eventkit-helper to load its LaunchAgent (com.eido.eventkit-helper), check it with launchctl print gui/$(id -u)/com.eido.eventkit-helper, then run connect again. Under the plane split, sign in to the Mac first."
-/** What to do when macOS refuses Calendar or Reminders: the grant belongs to eido-helper (#1263). */
-export const APPLE_REFUSED_HINT =
-  "macOS refused Calendar or Reminders access to eido-helper. Run pnpm install:eventkit-helper --authorize, allow eido-helper when macOS asks (or in System Settings, Privacy & Security), then run connect again."
 /** The Messages reader's states in plain words, as the check saw them (ADR 0017). */
 export const MESSAGES_NOT_SET_UP_HINT =
   "The gate has no Messages reader. Run pnpm install:messages-reader, which installs it and restarts the stack, then run connect again."
-export const MESSAGES_NOT_RUNNING_HINT =
-  "The Messages reader is not running. Run pnpm install:messages-reader to load its LaunchAgent (com.eido.messages.reader), then run connect again."
-export const MESSAGES_NO_ACCESS_HINT =
-  "The Messages reader has no Full Disk Access. In System Settings, Privacy & Security, Full Disk Access, turn on eido-messages-reader (pnpm install:messages-reader opens that pane and shows the file), then run connect again."
 export const MESSAGES_READY_LINE =
   "The Messages reader can read. Now choose the conversations Eido may read in the app; until you do, nothing is read."
 type Target = (typeof TARGETS)[number]
@@ -400,14 +393,53 @@ const NOT_SET_UP: Readonly<Partial<Record<string, string>>> = {
   [MESSAGES_CONNECTOR]: "run pnpm install:messages-reader",
 }
 
+type HealthRow = GateConnectorHealth["connectors"][number]
+
+/**
+ * How a connector that was just checked stands, in the words the app has for it. A helper on the Mac
+ * that did not answer is not running, as the check's own words for it say.
+ */
+function standing(name: string, row: HealthRow | undefined): CheckWords {
+  const found =
+    row?.unavailable !== undefined && name === APPLE_CONNECTOR
+      ? fact("apple.helper", "not-running")
+      : row?.unavailable !== undefined && name === MESSAGES_CONNECTOR
+        ? fact("messages.reader", "not-running")
+        : isConnector(name)
+          ? connectionFact(name, row, {
+              enabled: row?.lastError !== "auth_failed",
+              drifted: false,
+            })
+          : undefined
+  return (
+    (found === undefined ? undefined : wordsOf(FEATURES, found)) ?? {
+      level: "warn",
+      says: `the gate reported nothing about ${name}`,
+    }
+  )
+}
+
+/** What to do about it here in Terminal. What the app opens a card for, this command asks again. */
+function advice({ fix }: CheckWords): string {
+  switch (fix?.kind) {
+    case "terminal":
+      return `Run this, then run connect again: ${fix.command}`
+    case "mac":
+      return `On the Mac: ${fix.label}. Turn on ${fix.where}. Then run connect again.`
+    case "link":
+      return `Go to ${fix.url}, then run connect again.`
+    default:
+      return "Run connect again."
+  }
+}
+
 /** A connector's health in a few words; `healthy` is the only pass. */
 async function healthOf(name: string, client: ConnectClient): Promise<string> {
   const { connectors } = await client.connected(name)
   const row = connectors.find((connector) => connector.name === name)
-  if (row?.unavailable !== undefined) return `not reached (${row.unavailable})`
-  if (row === undefined || row.health === "healthy")
-    return row?.health ?? "unknown"
-  return `${row.health}${row.lastError === undefined ? "" : ` (${row.lastError})`}`
+  return row?.health === "healthy" && row.unavailable === undefined
+    ? "healthy"
+    : standing(name, row).says
 }
 
 /**
@@ -559,24 +591,10 @@ async function checkConnector(
       if (name === MESSAGES_CONNECTOR) io.out(MESSAGES_READY_LINE)
       return 0
     }
-    io.out(
-      row?.unavailable !== undefined
-        ? `${name}: not reached (${row.unavailable})`
-        : `${name}: ${row?.health ?? "unknown"}${row?.lastError === undefined ? "" : ` (${row.lastError})`}`
-    )
-    if (name === MESSAGES_CONNECTOR) {
-      if (row?.lastError === "auth_failed") io.out(MESSAGES_NO_ACCESS_HINT)
-      else if (row?.unavailable !== undefined) io.out(MESSAGES_NOT_RUNNING_HINT)
-    } else if (row?.lastError === "auth_failed")
-      io.out(
-        name === APPLE_CONNECTOR
-          ? APPLE_REFUSED_HINT
-          : noCredential
-            ? "macOS refused access. Allow it in System Settings, Privacy & Security, then run connect again."
-            : "The credential was refused. Run connect again."
-      )
-    else if (name === APPLE_CONNECTOR && row?.unavailable !== undefined)
-      io.out(APPLE_AGENT_HINT)
+    const words = standing(name, row)
+    io.out(`${name}: ${words.says}`)
+    if (words.means !== undefined) io.out(words.means)
+    io.out(advice(words))
     return 1
   } catch (error) {
     const stem = noCredential

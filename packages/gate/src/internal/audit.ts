@@ -187,12 +187,27 @@ export function chainHolds(db: DatabaseSync): boolean {
   return true
 }
 
-/** Walks the chain from seq 1. `expectedHead` is the rowHash `append` returned for the newest row. */
+/** The row before the `last` rows of the log, or nothing when the log is no longer than that. */
+function rowBefore(
+  db: DatabaseSync,
+  last: number
+): Pick<VerifiedPart, "seq" | "hash"> | undefined {
+  const head = db.prepare("SELECT max(seq) AS seq FROM audit_log").get()
+  const seq = Number(head?.["seq"] ?? 0) - last
+  const hash = seq > 0 ? auditRowHash(db, seq) : undefined
+  return hash === undefined ? undefined : { seq, hash }
+}
+
+/**
+ * Walks the chain from seq 1, or its `last` rows only, each against the row before it.
+ * `expectedHead` is the rowHash `append` returned for the newest row.
+ */
 export function verifyChain(
   db: DatabaseSync,
-  opts: { expectedHead?: string } = {}
+  { expectedHead, last }: { expectedHead?: string; last?: number } = {}
 ): VerifyResult {
-  return walkChain(db, opts)
+  const from = last === undefined ? undefined : rowBefore(db, last)
+  return walkChain(db, { expectedHead, from })
 }
 
 function walkChain(

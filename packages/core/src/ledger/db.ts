@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { DEFAULT_DB_PATH, openIndex } from "../index/schema"
+import { DEFAULT_DB_PATH, migrating, openIndex } from "../index/schema"
 import { LedgerError } from "./errors"
 import { LEDGER_MIGRATIONS, LEDGER_SCHEMA_VERSION } from "./migration"
 
@@ -23,6 +23,15 @@ function ledgerVersion(db: DatabaseSync): number {
       "version"
     ] ?? 0
   )
+}
+
+/**
+ * One number for both schemas of eido-data.db: the index version times 1000, plus the ledger's.
+ * Either one changing changes it. A ledger that still waits for a default entity counts as 0.
+ */
+export function dataSchemaVersion(db: DatabaseSync): number {
+  const index = db.prepare("PRAGMA user_version").get()?.["user_version"]
+  return Number(index ?? 0) * 1000 + ledgerVersion(db)
 }
 
 /** Give every document stored without an entity the default entity, once, at migration time. */
@@ -51,44 +60,55 @@ function backfillDocumentEntities(
   )
 }
 
+/** Throws when the ledger in this file was written by a newer eido. Reads only. */
+export function assertKnownLedger(db: DatabaseSync): void {
+  const version = ledgerVersion(db)
+  if (version > LEDGER_SCHEMA_VERSION)
+    throw new LedgerError(
+      "newer_schema",
+      `ledger schema version ${version} is newer than supported ${LEDGER_SCHEMA_VERSION}`
+    )
+}
+
 /** Apply any pending ledger migrations to an already-open index database. */
 export function activateDataLedger(
   db: DatabaseSync,
   options: OpenDataDbOptions = {}
 ): void {
-  const version = ledgerVersion(db)
-  if (version > LEDGER_SCHEMA_VERSION) {
-    throw new LedgerError(
-      "newer_schema",
-      `ledger schema version ${version} is newer than supported ${LEDGER_SCHEMA_VERSION}`
-    )
-  }
-  for (let next = version + 1; next <= LEDGER_SCHEMA_VERSION; next++) {
-    db.exec("BEGIN IMMEDIATE")
-    try {
-      db.exec(LEDGER_MIGRATIONS[next - 1] ?? "")
-      if (next === 1) backfillDocumentEntities(db, options.defaultEntityId)
-      db.prepare(
-        `INSERT INTO ledger_schema (id, version) VALUES (1, ?)
-         ON CONFLICT (id) DO UPDATE SET version = excluded.version`
-      ).run(next)
-      db.exec("COMMIT")
-    } catch (error) {
-      if (db.isTransaction) db.exec("ROLLBACK")
-      throw error
+  assertKnownLedger(db)
+  migrating(db, () => {
+    for (
+      let next = ledgerVersion(db) + 1;
+      next <= LEDGER_SCHEMA_VERSION;
+      next++
+    ) {
+      db.exec("BEGIN IMMEDIATE")
+      try {
+        db.exec(LEDGER_MIGRATIONS[next - 1] ?? "")
+        if (next === 1) backfillDocumentEntities(db, options.defaultEntityId)
+        db.prepare(
+          `INSERT INTO ledger_schema (id, version) VALUES (1, ?)
+           ON CONFLICT (id) DO UPDATE SET version = excluded.version`
+        ).run(next)
+        db.exec("COMMIT")
+      } catch (error) {
+        if (db.isTransaction) db.exec("ROLLBACK")
+        throw error
+      }
     }
-  }
+  })
 }
 
 /**
  * Open (or create) eido-data.db with the index schema and the ledger schema at their current
  * versions. Idempotent. Each ledger migration, its backfill and its version bump commit together.
+ * A newer version of either schema is refused before the other one is migrated.
  */
 export function openDataDb(
   path: string = DEFAULT_DB_PATH,
   options: OpenDataDbOptions = {}
 ): DatabaseSync {
-  const db = openIndex(path)
+  const db = openIndex(path, assertKnownLedger)
   try {
     activateDataLedger(db, options)
   } catch (error) {

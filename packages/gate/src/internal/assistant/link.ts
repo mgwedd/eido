@@ -20,6 +20,16 @@ export const ASSISTANT_TOKEN_KEY: VaultKey = {
   client: "read",
 }
 
+/** When the assistant last used a tool, from the activity log; undefined when it never has. */
+export function lastToolCall(db: DatabaseSync): number | undefined {
+  const row = db
+    .prepare(
+      "SELECT ts FROM audit_log WHERE action LIKE 'assistant.tool_call.%' ORDER BY seq DESC LIMIT 1"
+    )
+    .get()
+  return row === undefined ? undefined : Date.parse(String(row["ts"]))
+}
+
 export function tokenSha256(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex")
 }

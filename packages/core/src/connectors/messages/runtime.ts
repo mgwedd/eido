@@ -4,6 +4,7 @@ import { healthAwareSyncRunner } from "../health-aware-sync"
 import type { ConnectorHealthReader } from "../health-aware-sync"
 import type { IngestEntities } from "../ingest-entity"
 import { recordedSync, syncBehind, syncOff } from "../sync-runs"
+import type { SyncStatusRecorder } from "../sync-status"
 import { writeQueueFor } from "../../db/write-queue"
 import { storePeople, unnamedChats } from "../../texts/people"
 import { removeStoredCodes } from "./code-scan"
@@ -33,6 +34,7 @@ export interface MessagesSyncRuntime {
   entities: Pick<IngestEntities, "getDefaultEntityId">
   /** Called after a run that stored or removed something, also when it failed after that. */
   onBatchCommitted?: () => void
+  syncStatus?: SyncStatusRecorder
   /** Hears which of the owner's choices the texts are of (`choice.ts`). */
   onChoice?: (choice: string | undefined) => void
   log: MessagesSyncLog
@@ -81,7 +83,7 @@ function peopleRefresher(
 export function createMessagesSyncRuntime(
   input: MessagesSyncRuntime
 ): () => Promise<void> {
-  const { db, gate, entities, onBatchCommitted, log } = input
+  const { db, gate, entities, onBatchCommitted, syncStatus, log } = input
   /** The choice of the last page, and the one the last whole sync ended under. */
   let page: string | undefined
   let whole: string | undefined
@@ -164,12 +166,15 @@ export function createMessagesSyncRuntime(
     await removeCodes()
     const done: Done = { ingested: 0, removed: 0, named: 0 }
     try {
-      await healthAwareSyncRunner(gate)(
+      const run = await healthAwareSyncRunner(gate)(
         MESSAGES_CONNECTOR,
         () => read(done),
         () => syncOff(db, MESSAGES_CONNECTOR)
       )
-    } catch {
+      if (run.status === "skipped") syncStatus?.idle(MESSAGES_CONNECTOR)
+      else syncStatus?.synced(MESSAGES_CONNECTOR)
+    } catch (error) {
+      syncStatus?.failed(MESSAGES_CONNECTOR, error)
       log("messages_sync_failed", { reason: "run_failed" })
     }
     const { ingested, removed, named } = done

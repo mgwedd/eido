@@ -20,6 +20,7 @@ import {
   withControlApproval,
 } from "../control-approvals"
 import type { ControlAuthorization } from "../control-approvals"
+import type { Seen } from "../health/seen"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import type { Vault, VaultKey } from "../vault/vault"
@@ -35,6 +36,8 @@ export type InferenceKeyState = {
   db: DatabaseSync
   vault?: Vault
   webAuthn?: WebAuthnConfig
+  /** What the vendor said to the old key is dropped with it. */
+  seen?: Pick<Seen, "vendors">
 }
 
 /** The vault entry for a vendor's key. */
@@ -170,6 +173,7 @@ export async function setVendorKey(
     return controlRefusal(error, REFUSED())
   }
   await state.vault.set(vendorKeyEntry(vendor), key)
+  state.seen?.vendors.delete(vendor)
   const body: GateInferenceKeySaved = { vendor, action: "set" }
   return { status: 200, body }
 }
@@ -187,6 +191,7 @@ export async function removeVendorKey(
   const { vendor } = checked.value
   endPreparedChanges(state.db, "policy.set", target(vendor))
   await state.vault.delete(vendorKeyEntry(vendor))
+  state.seen?.vendors.delete(vendor)
   audit(state.db, "inference.key.remove", vendor, "removed")
   const body: GateInferenceKeySaved = { vendor, action: "remove" }
   return { status: 200, body }

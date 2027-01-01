@@ -33,6 +33,18 @@ describe("parseLsof", () => {
     ])
   })
 
+  it.each([
+    ["n127.0.0.1:3000", false],
+    ["n[::1]:3000", false],
+    ["n*:3000", true],
+    ["n192.168.1.4:3000", true],
+    ["n127.0.0.1:3000\nn*:3000", true],
+  ])("tells from %j whether others can reach it: %s", (name, beyond) => {
+    const [listener] = parseLsof(`p5695\ncnode\nf20\n${name}\n`)
+    expect(listener).toMatchObject({ pid: 5695, command: "node" })
+    expect(listener?.beyondLoopback === true).toBe(beyond)
+  })
+
   it("keeps a pid without a command and skips bad pids", () => {
     expect(parseLsof("pabc\np7\nf12\n")).toEqual([{ pid: 7, command: "" }])
     expect(parseLsof("")).toEqual([])
@@ -50,7 +62,7 @@ describe("listenersOn", () => {
       "-nP",
       "-iTCP:3000",
       "-sTCP:LISTEN",
-      "-Fpc",
+      "-Fpcn",
     ])
   })
 

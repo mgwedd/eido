@@ -28,110 +28,27 @@ pnpm verify                      # everything CI runs: tests plus boundary, allo
 
 ## Run it on your Mac
 
-The steps below set up the whole stack on the Mac that will host Eido. Run them yourself in a terminal at the repo root, on an up-to-date `main`. Secrets are typed at prompts only: never put one on a command line, in a file or in a log. Details and the optional steps (backup, other accounts) are in [infra/README.md](infra/README.md) and [infra/connectors.md](infra/connectors.md).
+You need a Mac with Node 24, [Tailscale](https://tailscale.com/download) signed in on the Mac and on your phone, and Apple's command line tools (`xcode-select --install`). Run this at the repo root:
 
-### Before you start
+```bash
+node infra/prereq/bin.ts
+pnpm stack:bootstrap
+```
 
-- A Mac with FileVault on, Tailscale signed in with MagicDNS and HTTPS certificates enabled for the tailnet, and the Xcode command line tools (`xcode-select -p`).
-- Node 24 and pnpm 10, as in the quickstart.
-- A new password for the gate keychain, saved in your password manager. Step 3 asks for it.
-- The phone that will hold your passkey, on the same tailnet.
-- About 6 GB of free disk for the default model, a 5.2 GB file. The larger ones are 12 to 22 GB.
+The first command makes sure that `pnpm` runs. The second does everything else that needs a terminal: it installs eido's parts, makes a keychain of eido's own, starts eido and has the Mac start it at every login. It asks one thing, a new password for that keychain; save it in your password manager. If it stops, it says why. Run it again and it goes on from there.
 
-### Core stack
+It ends with one line: an address to open on your phone and a code to type there. The rest is in the app, which shows each step when you want it: the AI model, mail, calendars, files, alerts, backups and Claude.
 
-1. Check the prerequisites and fix anything it names:
+If something looks wrong, now or later:
 
-   ```bash
-   node infra/prereq/bin.ts
-   ```
+```bash
+pnpm stack:doctor         # what is wrong, what it means and the one next step for each
+pnpm stack:doctor --fix   # also repairs what eido can repair by itself
+```
 
-2. Check the host baseline (read only). Expect `ok:` lines for FileVault and Tailscale. A MagicDNS failure is fixed with `tailscale set --accept-dns=true`.
+`pnpm stack:stop` stops eido, and `pnpm stack:uninstall` keeps the Mac from starting it at login. Neither removes the keychain or eido's address. Secrets are typed at prompts only: never put one on a command line, in a file or in a log.
 
-   ```bash
-   pnpm --filter @eido/infra host check
-   ```
-
-3. Bootstrap. This installs dependencies, builds llama.cpp, creates the gate keychain, writes `stack.env`, starts the stack, installs the `com.eido.stack` LaunchAgent and prints a single-use passkey enrolment code.
-
-   ```bash
-   pnpm stack:bootstrap
-   ```
-
-   It asks for the gate keychain password, a contact address for web push (`EIDO_PUSH_VAPID_SUBJECT`, a `mailto:` value) and the Gmail and Drive client IDs (press Enter to skip them). The enrolment code expires after 10 minutes.
-
-4. Confirm web (3000), core (8789), the gate (8791) and the supervisor are running:
-
-   ```bash
-   pnpm stack:status
-   ```
-
-5. Run the doctor and fix what it reports. If `apps/web/.env.local` sets any `AUTH0_*` key, it requires all six of `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`, `AUTH0_CLIENT_SECRET`, `AUTH0_SECRET`, `APP_BASE_URL` (`https://<host>.ts.net:8443`) and `EIDO_OWNER_EMAIL`.
-
-   ```bash
-   pnpm stack:doctor
-   ```
-
-6. Check the `tailscale serve` routes. Expect the routes on :8443 to match and Funnel to be off.
-
-   ```bash
-   pnpm --filter @eido/infra serve-routes check
-   ```
-
-7. Enrol your passkey: on the phone, open the printed `https://<host>.ts.net:8443/enroll` and type the code. `pnpm stack:gate enrol-code` issues a new code if it expired, and `pnpm stack:gate passkeys` lists what is enrolled.
-
-The stack now runs and starts at login. Download the model on the AI model card (`/?open=model`).
-
-### Proton Mail and Calendar
-
-1. Install Proton Mail Bridge in `/Applications` and turn its own "start at login" setting off.
-2. Log in once in Bridge's CLI. At its prompt run `login`, then `info` (note the username, ports and Bridge password it prints), then `exit`.
-
-   ```bash
-   "/Applications/Proton Mail Bridge.app/Contents/MacOS/bridge" --cli
-   ```
-
-3. Install the Bridge LaunchAgent:
-
-   ```bash
-   pnpm --filter @eido/infra bridge plan
-   pnpm --filter @eido/infra bridge install
-   ```
-
-4. Store the Bridge password in the gate vault. Each command asks for it at a prompt; the gate pins the connector's reviewed manifest the first time it is connected.
-
-   ```bash
-   pnpm stack:gate connect proton-mail
-   pnpm stack:gate connect proton-calendar
-   ```
-
-5. Add the settings to `~/Library/Application Support/eido-dev/stack.env` (no password among them), then restart with `pnpm stack:stop` and `pnpm stack:prod`:
-
-   ```
-   EIDO_BRIDGE_HOST=127.0.0.1
-   EIDO_BRIDGE_IMAP_PORT=<from info>
-   EIDO_BRIDGE_SMTP_PORT=<from info>
-   EIDO_BRIDGE_USERNAME=<from info>
-   EIDO_PROTON_USERNAME=<the same address>
-   ```
-
-6. Pin Bridge's certificate. Export the public certificate from Bridge's settings to `bridge-cert.pem`, compute its digest, add `EIDO_BRIDGE_CERT_PATH` (an absolute path) and `EIDO_BRIDGE_CERT_SHA256` to `stack.env`, and restart again.
-
-   ```bash
-   openssl x509 -in bridge-cert.pem -outform DER | shasum -a 256
-   ```
-
-7. Check. Bridge must listen on 127.0.0.1 only.
-
-   ```bash
-   pnpm --filter @eido/infra bridge health
-   pnpm --filter @eido/infra bridge status
-   lsof -nP -iTCP -sTCP:LISTEN | grep -i bridge
-   ```
-
-### Undo
-
-`pnpm stack:stop` then `pnpm stack:uninstall` stops the stack and removes its LaunchAgent; neither removes the serve routes or the keychain. `pnpm --filter @eido/infra bridge uninstall` removes the Bridge agent.
+How each part works, its settings and the terminal route to every step are in [infra/README.md](infra/README.md) and [infra/connectors.md](infra/connectors.md).
 
 ## Layout
 

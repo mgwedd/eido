@@ -75,7 +75,6 @@ import {
   THINGS_WRITERS,
   createThingsTransport,
 } from "./internal/things/things-writers"
-import { verifyChain } from "./internal/audit"
 import { configureGoogleDailyRequestLimit } from "./internal/connector-quota"
 import { recheckOpenConnector } from "./internal/connector-recheck"
 import { onConnectorStopped } from "./internal/connector-stopped"
@@ -85,6 +84,7 @@ import type { MailSorter } from "./internal/mail-sort/types"
 import { openControlDb } from "./internal/control-db"
 import { secureDatabase, secureDataDir } from "./internal/data-perms"
 import { createExecutor, writerLookup } from "./internal/executor"
+import type { UpstreamWriter } from "./internal/executor"
 import {
   basePath,
   close,
@@ -107,6 +107,7 @@ import {
   reconcileBridgePin,
   SIMPLEFIN_CONNECTOR,
 } from "./internal/connector-secrets"
+import { watchUpdateEnd } from "./internal/stack-update"
 import { createSupervisorClient } from "./internal/supervisor-client"
 import { readReviewedManifest } from "./internal/repin"
 import {
@@ -115,16 +116,20 @@ import {
   type RoutineAlert,
 } from "./internal/push-notify"
 import {
+  checkVapidKey,
   generateVapidPrivateKey,
-  vapidAuthorization,
+  VAPID_KEY,
   vapidPublicKey,
 } from "./internal/push-crypto"
 import { APNS_KEY, createApnsSender, isApnsKey } from "./internal/push-apns"
 import {
+  errorFields,
   parseAssistantSetting,
   parseBitwardenServer,
   PASS_MANAGER_NAMES,
   PASS_MANAGERS,
+  trialCommit,
+  trialRequested,
 } from "@eido/schemas"
 import type {
   ApnsEnvironment,
@@ -135,7 +140,7 @@ import type {
 import { controlHandler, dataPlaneHandler } from "./internal/routes"
 import { startAssistantAgent } from "./internal/assistant/agent"
 import type { AssistantAgent } from "./internal/assistant/agent"
-import { ASSISTANT_TOKEN_KEY } from "./internal/assistant/link"
+import { ASSISTANT_TOKEN_KEY, lastToolCall } from "./internal/assistant/link"
 import { accessInForce } from "./internal/access/in-force"
 import { accessState } from "./internal/access/layers"
 import { createAssistantServer } from "./internal/assistant/mcp"
@@ -143,6 +148,10 @@ import { offeredTools } from "./internal/assistant/tools"
 import { REMOTE_ASSISTANT } from "./internal/decisions/places"
 import { createAssistantWork } from "./internal/assistant/work"
 import type { AssistantWork } from "./internal/assistant/work"
+import { createCoreFacts } from "./internal/health/core-facts"
+import { healthFacts } from "./internal/health/facts"
+import { checkedChain, createSeen } from "./internal/health/seen"
+import { createStored } from "./internal/health/stored"
 import type { Clock } from "./internal/sessions"
 import {
   policyPending,
@@ -156,7 +165,8 @@ import {
   createStoredAttendeesReader,
   createStoredStartReader,
 } from "./internal/policy"
-import type { StoredAttendees } from "./internal/policy"
+import type { PolicyOptions, StoredAttendees } from "./internal/policy"
+import { serveTrial, tryGate } from "./internal/trial"
 import {
   globalCalendarTracker,
   type CalendarTracker,
@@ -222,7 +232,11 @@ import type { GoogleTarget } from "./internal/google-connect"
 // `pnpm --filter @eido/gate start`.
 
 export const CONTROL_DB_FILE = "eido-control.db"
-export const CONTROL_LOCK_FILE = "eido-control.lock"
+/**
+ * Not `eido-control.lock`, which an earlier version keeps its process number in: gone back to, that
+ * version would take this file for a gate that runs.
+ */
+export const CONTROL_LOCK_FILE = "eido-control.held"
 export const GATE_LOG_FILE = "gate.log"
 const CLEAN_SWEEP_MS = 60 * 60 * 1000
 
@@ -829,6 +843,154 @@ export type RunningGate = {
   close: () => Promise<void>
 }
 
+/** A mailbox an inbox can be cleared in; `open` makes its sorter, which a trial has no use for. */
+type Sortable = {
+  connector: string
+  open: (
+    db: DatabaseSync,
+    openVault: (vault: VaultConfig) => Vault
+  ) => MailSorter
+}
+
+function sortable({ sorters, bridge, gmail }: GateConfig): Sortable[] {
+  if (sorters !== undefined)
+    return sorters.map((sorter) => ({
+      connector: sorter.connector,
+      open: () => sorter,
+    }))
+  return [
+    ...(bridge === undefined
+      ? []
+      : [
+          {
+            connector: PROTON_CONNECTOR,
+            open: (_db, openVault) =>
+              createProtonSorter({
+                config: bridge.config,
+                vault: openVault(bridge.vault),
+              }),
+          } satisfies Sortable,
+        ]),
+    ...(gmail === undefined
+      ? []
+      : [
+          {
+            connector: GMAIL_CONNECTOR,
+            open: (db, openVault) =>
+              createGmailSorter({
+                db,
+                vault: openVault(gmail.vault),
+                clientId: gmail.clientId,
+              }),
+          } satisfies Sortable,
+        ]),
+  ]
+}
+
+/** What the policy loads from, and the writers it asks for: the same for a live start and a trial. */
+function policySource(config: GateConfig): {
+  tracker: CalendarTracker
+  calendarOwner: string
+  writers: readonly UpstreamWriter[]
+  mailboxes: readonly Sortable[]
+  options: PolicyOptions
+} {
+  // Stored attendees are read from the calendar connector's sent record (#21, #290).
+  const tracker = config.calendarTracker ?? globalCalendarTracker
+  // A calendar invitation needs an address to go to: without one no Proton Calendar writer is
+  // registered, and policy refuses its kinds.
+  const calendarOwner = config.calendarOwnerAddress ?? ""
+  const writers = [
+    ...bridgeWriters(calendarOwner),
+    ...GMAIL_WRITERS,
+    ...THINGS_WRITERS,
+    ...APPLE_WRITERS,
+    MESSAGES_WRITER,
+  ]
+  const mailboxes = sortable(config)
+  return {
+    tracker,
+    calendarOwner,
+    writers,
+    mailboxes,
+    options: {
+      dataDir: config.dataDir,
+      // Owner addresses and allowed roots come from the gate-owned owner-config.json (#167).
+      ownerAddresses: [],
+      allowedRoots: [],
+      ownerConfigPath: join(config.dataDir, OWNER_CONFIG_FILE),
+      storedAttendees:
+        config.storedAttendees ?? createStoredAttendeesReader(tracker),
+      storedStart: createStoredStartReader(tracker),
+      hasWriter: writerLookup(writers, mailboxes),
+    },
+  }
+}
+
+/**
+ * The gate's trial start (ADR 0029, `EIDO_TRIAL=1`): checks what a live start needs, answers
+ * `GET /trial` on the phone port, and does nothing else. It throws only when there is no port to
+ * answer on.
+ */
+export async function runTrial(
+  env: Readonly<Record<string, string | undefined>>,
+  vaultFactory: (config: VaultConfig) => Pick<Vault, "get"> = createVault,
+  controlStoreFactory: (keychainPath: string) => Pick<ControlStore, "load"> = (
+    path
+  ) => new KeychainControlStore({ path }),
+  unlockKeychain: (keychainPath: string) => Promise<void> = (path) =>
+    unlockFromStdin(path, process.stdin)
+): Promise<{ port: number; close: () => Promise<void> }> {
+  const port = env["EIDO_GATE_PHONE_PORT"] ?? ""
+  if (port === "") throw new Error("a trial needs EIDO_GATE_PHONE_PORT")
+  const phone = phoneConfig(env, port)
+  // The gate's own log is opened once the settings say where; until then the process's output is it.
+  let log: Log = (event, fields) => {
+    process.stderr.write(`${event} ${JSON.stringify(fields ?? {})}\n`)
+  }
+  const outcome = await tryGate(
+    () => {
+      const config = gateConfig(env)
+      assertOneKeychain(config)
+      secureDataDir(config.dataDir)
+      log = fileLog(join(config.dataDir, GATE_LOG_FILE))
+      const { vault, keychainUnlock, controlCheckpoint, push, fileHelper } =
+        config
+      return {
+        dbPath: join(config.dataDir, CONTROL_DB_FILE),
+        webAuthn: config.webAuthn,
+        policy: policySource(config).options,
+        ...(vault === undefined
+          ? {}
+          : {
+              vault: () => vaultFactory(vault),
+              cleanPath: join(config.dataDir, CLEAN_DB_FILE),
+              standInsPath: join(config.dataDir, STAND_INS_DB_FILE),
+            }),
+        ...(keychainUnlock === undefined
+          ? {}
+          : { unlock: () => unlockKeychain(keychainUnlock.path) }),
+        ...(controlCheckpoint === undefined
+          ? {}
+          : {
+              checkpoint: {
+                store: () =>
+                  controlStoreFactory(controlCheckpoint.keychainPath),
+                lockPath: controlCheckpoint.lockPath,
+              },
+            }),
+        ...(push === undefined ? {} : { pushSubject: push.subject }),
+        ...(fileHelper === undefined
+          ? {}
+          : { fileHelper: { ...fileHelper, copyParent: config.dataDir } }),
+      }
+    },
+    (problem, error) => log("trial_failed", { problem, ...errorFields(error) })
+  )
+  log("trial", { ...outcome })
+  return serveTrial({ ...outcome, ...trialCommit(env) }, phone, log)
+}
+
 /**
  * Opens the control DB, loads the policy and listens on both sockets, and on the phone port
  * when configured. `now` is the session clock; tests move it.
@@ -863,41 +1025,9 @@ export async function runGate(
   secureDatabase(controlDbPath)
   const db: DatabaseSync = openControlDb(controlDbPath)
   secureDatabase(controlDbPath)
-  // Before anything can be approved or run: what waited in a backup may have run since.
-  const restored = settleRestored(db)
-  if (restored !== undefined) log("database_restored", { letGo: restored })
-  if (config.googleDailyRequests !== undefined)
-    configureGoogleDailyRequestLimit(db, config.googleDailyRequests)
-  // The chain is otherwise verified only on demand; check it once at startup and say so loudly.
-  // A broken chain does not stop the gate: the owner needs it up to see and repair it.
-  const chain = verifyChain(db)
-  if (!chain.ok) {
-    log("audit_chain_broken", {
-      brokenAtSeq: chain.brokenAtSeq,
-      reason: chain.reason,
-    })
-  }
-  // Before anything reads connector, policy or credential authority from the database: it is
-  // used only while it matches the checkpoint held outside it. A mismatch is reported, and every
-  // authority read then refuses until the owner runs supervised recovery.
   let checkpoint: ControlCheckpoint | undefined
   // Set once the gate has started; a gate that started locked finishes starting through it (#870).
   let onVerified: (() => void) | undefined
-  if (config.controlCheckpoint !== undefined) {
-    const logChange = logCheckpointChange(log)
-    checkpoint = attachControlCheckpoint(db, {
-      store: controlStoreFactory(config.controlCheckpoint.keychainPath),
-      lockPath: config.controlCheckpoint.lockPath,
-      ...(retrySchedule === undefined ? {} : { schedule: retrySchedule }),
-      onChange: (denied) => {
-        logChange(denied)
-        if (denied === undefined) onVerified?.()
-      },
-    })
-    const denied = checkpoint.denied()
-    if (denied !== undefined)
-      log("control_checkpoint_denied", { reason: denied })
-  }
   // A secret read that finds the keychain locked moves the checkpoint into keychain_locked and
   // starts its retry, so a keychain that locks while the gate runs is noticed and recovers (#878).
   // Every vault is on the checkpoint's keychain (assertOneKeychain), so the retry's own load
@@ -915,6 +1045,7 @@ export async function runGate(
   let helperCopy: FileHelperCopy | undefined
   const passCopies = new Map<PassManager, FileHelperCopy>()
   let drive: DriveReader | undefined
+  let stopUpdateWatch: (() => void) | undefined
   let standIns: StandIns | undefined
   let lapses: LapseSweep | undefined
   let outages: OutageWatch | undefined
@@ -922,67 +1053,54 @@ export async function runGate(
   let cleanSweep: NodeJS.Timeout | undefined
   let mailSorts: MailSorts | undefined
   try {
-    // Owner addresses and allowed roots come from the gate-owned owner-config.json (#167).
-    // Stored attendees are read from the calendar connector's sent record (#21, #290).
-    const tracker = config.calendarTracker ?? globalCalendarTracker
-    const storedAttendees =
-      config.storedAttendees ?? createStoredAttendeesReader(tracker)
-    // A calendar invitation needs an address to go to: without one no Proton Calendar writer is
-    // registered, and policy refuses its kinds.
-    const calendarOwner = config.calendarOwnerAddress ?? ""
-    const writers = [
-      ...bridgeWriters(calendarOwner),
-      ...GMAIL_WRITERS,
-      ...THINGS_WRITERS,
-      ...APPLE_WRITERS,
-      MESSAGES_WRITER,
-    ]
-    const sorters = config.sorters ?? [
-      ...(config.bridge === undefined
-        ? []
-        : [
-            createProtonSorter({
-              config: config.bridge.config,
-              vault: openVault(config.bridge.vault),
-            }),
-          ]),
-      ...(config.gmail === undefined
-        ? []
-        : [
-            createGmailSorter({
-              db,
-              vault: openVault(config.gmail.vault),
-              clientId: config.gmail.clientId,
-            }),
-          ]),
-    ]
-    const overlayErrors = startGate(
-      db,
-      {
-        dataDir: config.dataDir,
-        ownerAddresses: [],
-        allowedRoots: [],
-        ownerConfigPath: join(config.dataDir, OWNER_CONFIG_FILE),
-        storedAttendees,
-        storedStart: createStoredStartReader(tracker),
-        hasWriter: writerLookup(writers, sorters),
-      },
-      config.webAuthn
-    )
+    // Before anything can be approved or run: what waited in a backup may have run since.
+    const restored = settleRestored(db)
+    if (restored !== undefined) log("database_restored", { letGo: restored })
+    if (config.googleDailyRequests !== undefined)
+      configureGoogleDailyRequestLimit(db, config.googleDailyRequests)
+    // The chain is otherwise verified only on demand; check it once at startup and say so loudly.
+    // A broken chain does not stop the gate: the owner needs it up to see and repair it.
+    const seen = createSeen()
+    const chain = checkedChain(db, seen)
+    if (!chain.ok) {
+      log("audit_chain_broken", {
+        brokenAtSeq: chain.brokenAtSeq,
+        reason: chain.reason,
+      })
+    }
+    // Before anything reads connector, policy or credential authority from the database: it is
+    // used only while it matches the checkpoint held outside it. A mismatch is reported, and every
+    // authority read then refuses until the owner runs supervised recovery.
+    if (config.controlCheckpoint !== undefined) {
+      const logChange = logCheckpointChange(log)
+      checkpoint = attachControlCheckpoint(db, {
+        store: controlStoreFactory(config.controlCheckpoint.keychainPath),
+        lockPath: config.controlCheckpoint.lockPath,
+        ...(retrySchedule === undefined ? {} : { schedule: retrySchedule }),
+        onChange: (denied) => {
+          logChange(denied)
+          if (denied === undefined) onVerified?.()
+        },
+      })
+      const denied = checkpoint.denied()
+      if (denied !== undefined)
+        log("control_checkpoint_denied", { reason: denied })
+    }
+    const reviewed = (connector: string) =>
+      readReviewedManifest(config.dataDir, connector)
+    const { tracker, calendarOwner, writers, mailboxes, options } =
+      policySource(config)
+    const sorters = mailboxes.map(({ open }) => open(db, openVault))
+    const overlayErrors = startGate(db, options, config.webAuthn)
     const push =
       config.push === undefined
         ? undefined
         : { ...config.push, keys: openVault(config.push.vault) }
-    const vapidKey = {
-      connector: "eido-web-push",
-      kind: "api_key",
-      client: "write",
-    } as const
     const readKey = async (vault: Vault): Promise<string> => {
-      let key = await vault.get(vapidKey)
+      let key = await vault.get(VAPID_KEY)
       if (key === undefined) {
         key = generateVapidPrivateKey()
-        await vault.set(vapidKey, key)
+        await vault.set(VAPID_KEY, key)
       }
       vapidPublicKey(key)
       return key
@@ -992,7 +1110,7 @@ export async function runGate(
     const preparePush = async (): Promise<void> => {
       if (push === undefined) return
       const key = await readKey(push.keys)
-      vapidAuthorization("https://push.example.invalid/", key, push.subject)
+      checkVapidKey(key, push.subject)
       const apns =
         push.apns === undefined
           ? undefined
@@ -1015,6 +1133,12 @@ export async function runGate(
         now: () => now().getTime(),
         windowMs: push.windowMs,
         ...(apns === undefined ? {} : { apns }),
+        onAlert: (result) => {
+          seen.alert = result
+        },
+        onApnsKey: (accepted) => {
+          seen.apnsKey = accepted
+        },
       })
     }
     let profileAudit: ProfileAudit | undefined
@@ -1070,7 +1194,9 @@ export async function runGate(
         ? undefined
         : fileHelper(helperCopy, sessionBridge)
     const fileReads =
-      nativeFiles === undefined ? undefined : createFileReads(db, nativeFiles)
+      nativeFiles === undefined
+        ? undefined
+        : createFileReads(db, nativeFiles, seen)
     // FileVault refuses to open without the explicit development flag.
     const mail =
       config.bridge === undefined
@@ -1078,6 +1204,9 @@ export async function runGate(
         : createProtonBridge({
             config: config.bridge.config,
             vault: openVault(config.bridge.vault),
+            onCertificate: (trusted) => {
+              seen.bridgeCertificateChanged = !trusted
+            },
           })
     const gmailOptions =
       config.gmail === undefined
@@ -1085,6 +1214,7 @@ export async function runGate(
         : {
             db,
             vault: openVault(config.gmail.vault),
+            seen,
             clientId: config.gmail.clientId,
           }
     const gmail =
@@ -1095,6 +1225,7 @@ export async function runGate(
         : {
             db,
             vault: openVault(config.egress.vault),
+            seen,
             clientIds: config.egress.clientIds,
           }
     const readProbes: Record<string, ConnectorProbe> =
@@ -1193,8 +1324,12 @@ export async function runGate(
       config.supervisorSocketPath === undefined
         ? undefined
         : createSupervisorClient({ socketPath: config.supervisorSocketPath })
-    const secretVault =
+    const openedVault =
       config.vault === undefined ? undefined : openVault(config.vault)
+    const stored = createStored(openedVault, () => now().getTime())
+    // Every sign-in, key and link the app takes goes in through it, so `stored` sees each change.
+    const secretVault =
+      openedVault === undefined ? undefined : stored.watch(openedVault)
     const bridgePin = config.bridge?.config
     const bridge =
       bridgePin?.certificateSha256 === undefined ||
@@ -1219,8 +1354,7 @@ export async function runGate(
             webOrigin: config.webAuthn.origin,
             clientIds: config.google.clientIds,
             probes,
-            reviewedManifest: (connector: string) =>
-              readReviewedManifest(config.dataDir, connector),
+            reviewedManifest: reviewed,
           }
     // Policy is read through the getter, so only routes that use it are denied while a gate that
     // started locked waits for its checkpoint to verify.
@@ -1295,6 +1429,7 @@ export async function runGate(
           db: gate.db,
           ...(secretVault === undefined ? {} : { vault: secretVault }),
           ...(pass === undefined ? {} : { pass }),
+          seen,
         },
         vendor
       )
@@ -1322,6 +1457,10 @@ export async function runGate(
     const outside = createOutsideInference({
       db: gate.db,
       vendorKey: findKey,
+      onVendor: (vendor, answer, headroom) => {
+        seen.vendors.set(vendor, answer)
+        if (headroom !== "off") seen.headroom = headroom === "used"
+      },
       sensitivity: () => gate.policy.sensitivity,
       headroom: config.headroom,
       log,
@@ -1330,9 +1469,41 @@ export async function runGate(
     const messagesSendingCheck = messagesScripts
       ? createSendingCheck(gate.db)
       : undefined
+    const coreFacts = createCoreFacts()
+    const facts = () =>
+      healthFacts({
+        db: gate.db,
+        seen,
+        stored,
+        clean: cleanStore,
+        standIns,
+        vault: secretVault,
+        core: coreFacts,
+        reviewed,
+        configured: {
+          gmail: {
+            read: config.egress?.clientIds[GMAIL_CONNECTOR] !== undefined,
+            write: config.gmail !== undefined,
+          },
+          drive: config.egress?.clientIds[DRIVE_CONNECTOR] !== undefined,
+          simplefin: basicUrlConnectors.includes(SIMPLEFIN_CONNECTOR),
+          fileHelper: nativeFiles !== undefined,
+          passCommands,
+          alertKey: push === undefined ? undefined : VAPID_KEY,
+          apns: push?.apns !== undefined,
+          checksSending: messagesScripts,
+          assistant: config.assistant !== undefined,
+          headroom: config.headroom !== undefined,
+        },
+        log,
+        now,
+      })
     const state = () => ({
       vendorKey: findKey,
       outside,
+      seen,
+      coreFacts,
+      facts,
       probes,
       conversation,
       ...(messages === undefined ? {} : { messages }),
@@ -1348,7 +1519,9 @@ export async function runGate(
       ...(mailSorts === undefined ? {} : { mailSorts }),
       fileHelper: nativeFiles,
       files: fileReads,
-      assistantSurfaces: config.assistant?.surfaces ?? [],
+      ...(config.assistant === undefined
+        ? {}
+        : { assistantSurfaces: config.assistant.surfaces }),
       db: gate.db,
       options: gate.options,
       webAuthn: gate.webAuthn,
@@ -1357,8 +1530,7 @@ export async function runGate(
       },
       profileAudit,
       backupStampPath: config.backupStampPath ?? defaultBackupStampPath(),
-      reviewedManifest: (connector: string) =>
-        readReviewedManifest(config.dataDir, connector),
+      reviewedManifest: reviewed,
       ...(supervisor === undefined ? {} : { supervisor }),
       mailSenders: senders,
       notifyPending: notifier?.notifyPending,
@@ -1501,8 +1673,7 @@ export async function runGate(
       egressProxy = await startEgressProxy({
         ...egressOptions,
         port: config.egress.port,
-        reviewedManifest: (connector) =>
-          readReviewedManifest(config.dataDir, connector),
+        reviewedManifest: reviewed,
         now: () => now().getTime(),
       })
     }
@@ -1559,13 +1730,18 @@ export async function runGate(
       })
       assistantAgent = startAssistantAgent({
         setting: config.assistant,
+        lastCallAt: lastToolCall(db),
         token: () => vault.get(ASSISTANT_TOKEN_KEY),
         handle: server.handle,
         toolsFingerprint: server.fingerprint,
         onLink: watch.relay,
         log,
       })
+      seen.assistant = assistantAgent.status
     }
+    // An update that started this gate, or went back to it, is written down once it has ended.
+    if (supervisor !== undefined)
+      stopUpdateWatch = watchUpdateEnd({ supervisor, db, log })
     lapses = startLapseSweep({
       db,
       now: () => now().getTime(),
@@ -1586,6 +1762,7 @@ export async function runGate(
       settings: (config.settingNames ?? []).join(","),
     })
   } catch (error) {
+    stopUpdateWatch?.()
     outages?.stop()
     await lapses?.stop()
     await assistantAgent?.stop()
@@ -1611,6 +1788,7 @@ export async function runGate(
       ? {}
       : { egress: { port: egressProxy.port } }),
     close: async () => {
+      stopUpdateWatch?.()
       outages?.stop()
       await lapses?.stop()
       await assistantAgent?.stop()
@@ -1688,7 +1866,9 @@ export function allProbes(probes: readonly ConnectorProbe[]): ConnectorProbe {
 }
 
 if (import.meta.main) {
-  const gate = await runGate(gateConfig(process.env))
+  const gate = trialRequested(process.env)
+    ? await runTrial(process.env)
+    : await runGate(gateConfig(process.env))
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
     process.once(signal, () => {
       void gate.close().then(() => process.exit(0))

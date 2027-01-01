@@ -11,6 +11,7 @@ import {
   clearConnectorSessionUnavailable,
   markConnectorSessionUnavailable,
 } from "../connector-health"
+import type { Seen } from "../health/seen"
 import { SessionUnavailableError } from "../session-bridge/client"
 import { approvedFileRoot, approvedFileRoots } from "./file-roots"
 import type { FileHelper } from "./file-helper"
@@ -26,7 +27,8 @@ export type FileReads = {
 
 export function createFileReads(
   db: DatabaseSync,
-  helper: FileHelper
+  helper: FileHelper,
+  seen?: Pick<Seen, "folders">
 ): FileReads {
   return {
     roots: () => approvedFileRoots(db) ?? { roots: [] },
@@ -53,8 +55,17 @@ export function createFileReads(
       } catch (error) {
         if (error instanceof SessionUnavailableError)
           markConnectorSessionUnavailable(db, FILES_CONNECTOR)
+        seen?.folders.set(request.root, "no_answer")
         throw error
       }
+      // Only the folder itself, or a folder that was replaced: one file inside it says nothing.
+      if (result.ok || result.code === "root_changed")
+        seen?.folders.set(request.root, result.ok ? "ok" : "moved")
+      else if (request.op === "list" && request.path === "")
+        seen?.folders.set(
+          request.root,
+          result.code === "not_found" ? "moved" : "refused"
+        )
       // Any answer from the helper means the owner's session is up again.
       clearConnectorSessionUnavailable(db, FILES_CONNECTOR)
       append(db, {
