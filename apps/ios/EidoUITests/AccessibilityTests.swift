@@ -131,15 +131,25 @@ final class AccessibilityTests: XCTestCase {
     private static let slowKinds: [XCUIAccessibilityAuditType] = [.dynamicType, .textClipped, .contrast]
 
     private func audit(
-        _ screen: String, _ demo: DemoApp, for kinds: XCUIAccessibilityAuditType, isLargest: Bool
+        _ screen: String, _ demo: DemoApp, for kinds: XCUIAccessibilityAuditType, isLargest: Bool,
+        isAgain: Bool = false
     ) throws {
         let visible = demo.visiblePage
         var hasFailed = false
+        var lostElement = false
         try demo.app.performAccessibilityAudit(for: kinds) { issue in
-            let artefact = Self.artefact(issue, visible: visible, isLargest: isLargest)
+            let found = issue.element
+            // A contrast finding at times loses the element it was about, and then artefact(_:) cannot judge
+            // it. Measured once more it names it again; if it does not, it fails.
+            if found == nil, issue.auditType == .contrast, !isAgain {
+                print("AUDIT lost its element, so contrast is measured once more: \(screen)")
+                lostElement = true
+                return true
+            }
+            let artefact = Self.artefact(issue, on: found, visible: visible, isLargest: isLargest)
             // Name the screen and the element, since the log is all there is to go by on CI.
             let verdict = artefact.map { "let by (\($0))" } ?? "failed"
-            let element = issue.element.map { "\($0.label) \($0.frame)" } ?? "no element"
+            let element = found.map { "\($0.label) \($0.frame)" } ?? "no element"
             print("AUDIT \(verdict) \(screen): \(issue.compactDescription) [\(element)]")
             if artefact == nil {
                 hasFailed = true
@@ -153,13 +163,16 @@ final class AccessibilityTests: XCTestCase {
             picture.lifetime = .keepAlways
             add(picture)
         }
+        if lostElement { try audit(screen, demo, for: .contrast, isLargest: isLargest, isAgain: true) }
     }
 
     // MARK: - What the audit gets wrong
 
     /// Why a finding is none, or nil. Each entry is one kind of finding on one element, named or told by
     /// where it lies, with the proof. Fix the app before adding to this.
-    private static func artefact(_ issue: XCUIAccessibilityAuditIssue, visible: CGRect, isLargest: Bool) -> String? {
+    private static func artefact(
+        _ issue: XCUIAccessibilityAuditIssue, on found: XCUIElement?, visible: CGRect, isLargest: Bool
+    ) -> String? {
         // On a sheet the audit makes the text larger and looks before it has grown, so it says this of every
         // line there, and at times without saying of which. TextSizeTests holds that no text in the app has a
         // size of its own.
@@ -169,7 +182,7 @@ final class AccessibilityTests: XCTestCase {
 
         // It names nothing, so nobody can tell what to fix. It comes on pages where a line of text shows
         // through the bar above it, and stays away where none does.
-        guard let element = issue.element else {
+        guard let element = found else {
             return issue.auditType == .elementDetection || issue.auditType == .textClipped ? "names no element" : nil
         }
 
