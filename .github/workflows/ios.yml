@@ -59,8 +59,13 @@ jobs:
       - name: Build
         id: build
         # The simulator starts after this: a first start next to the build made the build take four times as long.
+        # A fresh Mac can take minutes to know its simulators, and the build stops when it can't find this one.
         run: |
           set -o pipefail
+          for _ in {1..60}; do
+            if grep -q "iPhone 17 (" <<<"$(xcrun simctl list devices available)"; then break; fi
+            sleep 5
+          done
           xcodebuild build-for-testing \
             -project Eido.xcodeproj -scheme Eido \
             -destination 'platform=iOS Simulator,name=iPhone 17' \
