@@ -43,7 +43,7 @@ In App Store Connect:
 
 - Accept Apple's agreements, and make the app record: iOS, the name Eido, the bundle id `dev.eido.Eido`.
 - Add yourself as an internal tester in TestFlight.
-- For the App Store: paste `store/listing.md`, upload the six pictures named `store-` from the `iphone-pictures` artifact of the `ios` workflow, and answer the questions on privacy, age rating, content rights, price, countries and trader status. The answers for the age rating are in the listing. The privacy and help pages (`docs/privacy.md`, `docs/support.md`) have to be on `main`, since the listing and the app link to them there.
+- For the App Store: paste `store/listing.md`, upload the six pictures named `store-` from the `iphone-pictures-copy` artifact of the `ios` workflow, and answer the questions on privacy, age rating, content rights, price, countries and trader status. The answers for the age rating are in the listing. The privacy and help pages (`docs/privacy.md`, `docs/support.md`) have to be on `main`, since the listing and the app link to them there.
 - For App Review: paste `store/review-notes.md`, attach the filmed video, give a contact, and ask Apple to approve the demo mode before you submit.
 
 In the Apple developer account: make the APNs key. Its `.p8` file can be downloaded once.
