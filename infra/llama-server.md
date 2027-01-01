@@ -210,7 +210,7 @@ pnpm --filter @eido/infra llama status          # launchd's view, who listens on
 
 1. Writes the active profile to `stack.env` when none was chosen, refuses an unverified profile, then verifies the binary and the model; on any failure it exits 1 and does not start the server.
 2. Stops a small model that cannot run beside it (see "A second, smaller model").
-3. Starts `llama-server -m <model> --jinja --host 127.0.0.1 --port <port> -c 8192 -fa on --cache-type-k q8_0 --cache-type-v q8_0 -ngl 99 -b 2048 -ub 2048 -t 8 --swa-full --cache-ram 1024`, then `--chat-template-kwargs <json>` when the profile has kwargs, then the profile's `flags`. These are the flags measured in #69, `--swa-full` (#732, below), `--cache-ram 1024` (#1461, below), plus the fixed loopback bind. Gemma 4's `flags: --reasoning off` keeps it out of thinking mode: with the default (`auto`) the template injects `<|think|>` into the system turn and a schema-constrained completion comes back with empty content.
+3. Starts `llama-server -m <model> --jinja --host 127.0.0.1 --port <port> -c 8192 -fa on --cache-type-k q8_0 --cache-type-v q8_0 -ngl 99 -b 2048 -ub 2048 -t 8 --swa-full --cache-ram 1024 --sleep-idle-seconds 120`, then `--chat-template-kwargs <json>` when the profile has kwargs, then the profile's `flags`. These are the flags measured in #69, `--swa-full` (#732, below), `--cache-ram 1024` (#1461, below), `--sleep-idle-seconds 120` (see "Unloading when idle"), plus the fixed loopback bind. Gemma 4's `flags: --reasoning off` keeps it out of thinking mode: with the default (`auto`) the template injects `<|think|>` into the system turn and a schema-constrained completion comes back with empty content.
 4. Waits up to 180 s for `/health`.
 5. Checks that `/props` reports a chat template containing the profile's `chat_template_marker` (or any template, for a profile without one). If not, it stops the server and exits 1.
 6. Stays in the foreground. It exits non-zero if the server dies, and on SIGTERM it stops the server and exits 0.
@@ -298,6 +298,17 @@ Each row is a fresh server on its own port, build b11149 with Gemma 4 E4B, given
 - **Not measured:** a cache under pressure. No run was long enough to evict anything. At about 25 MiB an entry, 1,024 MiB holds around 40 prompts, so a question asked after more background jobs than that may pay the reprocessing once. The memory saved on a long-running server, about 7 GB, is the difference between the two limits, not a measurement.
 
 Decision: `--cache-ram 1024` for every profile. A profile can set its own value in `flags`, which come later. A running server keeps the old limit until it restarts.
+
+### Unloading when idle
+
+After two minutes without a job (`IDLE_SECONDS` in `infra/llama/server.ts`), llama-server unloads the model, its KV cache and its prompt cache. Only the process stays, so the port keeps answering. The next job loads the model again and is answered then; nothing else has to start it. This goes for the main model and the small one, each on its own clock. A job that runs is never cut off, however long it takes.
+
+- **What loads it:** a question, opening the app (which has the model read what every question begins with), and background work such as new mail, routines and a remote assistant's questions. At login and after a restart the launcher loads it once to check the template.
+- **What does not:** `/health`, `/props` and `/v1/models`. So `llama status`, `pnpm stack:doctor` and the health card neither wake it nor keep it loaded, and they report an unloaded model as running. To see which it is, run `curl -s http://127.0.0.1:8080/props | grep -o '"is_sleeping":[a-z]*'`.
+- **The pin:** loading again does not hash the file again; the launcher does that when it starts. When the file cannot be loaded, llama-server exits, and launchd starts the launcher, which checks it.
+- **Another time:** a profile you added can set its own `--sleep-idle-seconds` in `flags`, which come later; `-1` keeps the model loaded.
+
+Measured in a Linux container, not on a Mac: build b11149 with these flags (except a shorter idle time), on the CPU, with a made-up 538 MB model. The process held 1,316 MB loaded and 20 MB unloaded, where it used no CPU time in 10 s. Loading again took about 0.5 s. Requests that arrived together, or while it loaded, were all answered; one that wrote for 15 s, longer than the idle time, was not cut off. The launcher, a Node process that stays beside each server, held about 130 MB of its own, as before this change. **Not measured:** what the process keeps on a Mac with Metal, and how long the real models take to load again. The first start of Gemma 4 26B-A4B (14.4 GB) took 2.3 s with the file in the system's cache and 11.1 s without.
 
 ### Recorded results (2026-12-07, Gemma 4 E4B QAT Q4_0, same Mac)
 
