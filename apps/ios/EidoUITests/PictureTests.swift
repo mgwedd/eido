@@ -3,13 +3,7 @@ import XCTest
 /// Walks through the demo and keeps a picture of every main screen, in light, in dark and in large
 /// text. CI saves them with the run, so a change to how the app looks can be seen before it merges.
 @MainActor
-final class PictureTests: XCTestCase {
-    private var look = DemoApp.Look.light
-    private var part = ""
-    private var count = 0
-
-    override func setUp() async throws { continueAfterFailure = true }
-
+final class PictureTests: PictureWalk {
     // Each part is short enough to end on the slow Macs of CI, and keeps its own pictures.
     func testLightStart() throws { try walk(.light, "start") { try start($0) } }
     func testLightWaiting() throws { try walk(.light, "waiting") { try waiting($0) } }
@@ -38,18 +32,6 @@ final class PictureTests: XCTestCase {
                                    ("Look and alerts", "look"), ("Set up eido", "guide"), ("Update eido", "update")]
     private static let kept = [("Is eido healthy", "health"), ("Recovery", "recovery"),
                                ("What eido remembers", "memories"), ("Routines", "routines")]
-
-    private func walk(_ look: DemoApp.Look, _ part: String, _ screens: (DemoApp) throws -> Void) throws {
-        self.look = look
-        self.part = part
-        do {
-            try screens(DemoApp.launch(look))
-        } catch {
-            // Where it got stuck.
-            attach(XCUIScreen.main.screenshot(), look, "stuck")
-            throw error
-        }
-    }
 
     /// The first screens, the day, and a first question.
     private func start(_ demo: DemoApp) throws {
@@ -135,41 +117,5 @@ final class PictureTests: XCTestCase {
         try demo.openRun()
         try keepAll("run", demo)
         try demo.close()
-    }
-
-    /// The screen, and once more after scrolling when there is more of it.
-    private func keepAll(_ name: String, _ demo: DemoApp) throws {
-        try keep(name, demo)
-        if try demo.scrollOn(name) { try keep("\(name)-more", demo) }
-    }
-
-    /// The screen as it stands, which is at rest after every step.
-    private func keep(_ name: String, _ demo: DemoApp) throws {
-        count += 1
-        let picture = XCUIScreen.main.screenshot()
-        // A dark walk that kept light pictures would pass for one that looked.
-        if look == .dark { XCTAssertLessThan(Self.brightness(picture), 0.5, "\(name) is not dark") }
-        attach(picture, look, name)
-    }
-
-    /// The mean of the whole picture, 0 for black and 1 for white.
-    private static func brightness(_ picture: XCUIScreenshot) -> Double {
-        var pixel = [UInt8](repeating: 0, count: 4)
-        pixel.withUnsafeMutableBytes { bytes in
-            guard let image = picture.image.cgImage, let context = CGContext(
-                data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-            else { return }
-            context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        }
-        // A picture that could not be read counts as black, so it is checked by eye alone.
-        return Double(Int(pixel[0]) + Int(pixel[1]) + Int(pixel[2])) / 765
-    }
-
-    private func attach(_ picture: XCUIScreenshot, _ look: DemoApp.Look, _ name: String) {
-        let attachment = XCTAttachment(screenshot: picture)
-        attachment.name = String(format: "%@-%@-%02d-%@", part, look.rawValue, count, name)
-        attachment.lifetime = .keepAlways
-        add(attachment)
     }
 }

@@ -186,6 +186,7 @@ struct ChatView: View {
 
     private var dock: some View {
         VStack(spacing: 4) {
+            PocketStrip(session: session)
             // The keyboard leaves little room, and what is being typed is no shortcut.
             if !isTyping { shortcuts.transition(.opacity) }
             VoiceStatus(voice: session.voice)

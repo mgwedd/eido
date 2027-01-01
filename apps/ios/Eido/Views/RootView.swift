@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RootView: View {
     let model: AppModel
+    @Environment(AwayModel.self) private var away: AwayModel?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -27,10 +28,21 @@ struct RootView: View {
         // Nothing moves when a session ends, so nothing of it stays for the length of a fade.
         .animation(isOpen ? Motion.settle(reduceMotion) : nil, value: isOpen)
         .tint(Palette.ink)
-        .background(PrivacyCover(
-            isUp: awaitsGate || Self.isCovered(
-                model.phase, scene: scenePhase, isSigning: model.session?.signer.isSigning == true),
-            isWaiting: awaitsGate && scenePhase == .active))
+        .background { if let away { AwayWindow(away: away, isUp: away.isOpen, appearance: model.appearance) } }
+        .background(PrivacyCover(isUp: isCovered, isWaiting: awaitsGate && scenePhase == .active, offer: offer))
+    }
+
+    /// The copy stands over a session that waits, and is covered as an open session is.
+    private var isCovered: Bool {
+        let isSigning = model.session?.signer.isSigning == true || away?.pocket.isAskingFace == true
+        if away?.isOpen == true { return Self.isCovered(.ready(until: .distantFuture), scene: scenePhase, isSigning: isSigning) }
+        return awaitsGate || Self.isCovered(model.phase, scene: scenePhase, isSigning: isSigning)
+    }
+
+    /// While the Mac takes its time, the copy can stand in for it.
+    private var offer: CoverOffer? {
+        guard awaitsGate, let away, away.canStandIn, let made = away.pocket.builtAt else { return nil }
+        return CoverOffer(age: PocketWords.age(made), trouble: away.trouble) { Task { await away.open(.macIsAway) } }
     }
 
     /// Back from the background, and the gate has not said yet that the session still runs.

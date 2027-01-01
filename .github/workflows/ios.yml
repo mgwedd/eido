@@ -24,13 +24,20 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # One job, so the app is built once: GitHub gives this repository one of these Macs at a time.
+  # Two parts, each a job of its own that builds the app, so that each has its own six hours: the app, and
+  # the copy on this iPhone. GitHub gives this repository one of these Macs at a time, so they take turns.
   test:
+    name: test (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [app, copy]
     # Apple silicon runners have waited for hours. The app is the same on an Intel simulator.
     runs-on: macos-26-intel
-    timeout-minutes: 340
+    timeout-minutes: 360
     outputs:
-      has-pictures: ${{ steps.pictures.outcome == 'success' }}
+      # Set by either part. A part without pictures writes nothing, so it does not undo the other's.
+      has-pictures: ${{ steps.pictures.outcome == 'success' && 'true' || '' }}
     defaults:
       run:
         working-directory: apps/ios
@@ -52,22 +59,29 @@ jobs:
       - name: Build
         id: build
         # The simulator starts after this: a first start next to the build made the build take four times as long.
+        # A fresh Mac can take minutes to know its simulators, and the build stops when it can't find this one.
         run: |
           set -o pipefail
+          for _ in {1..60}; do
+            if grep -q "iPhone 17 (" <<<"$(xcrun simctl list devices available)"; then break; fi
+            sleep 5
+          done
           xcodebuild build-for-testing \
             -project Eido.xcodeproj -scheme Eido \
             -destination 'platform=iOS Simulator,name=iPhone 17' \
             -derivedDataPath build/derived CODE_SIGN_IDENTITY=- COMPILER_INDEX_STORE_ENABLE=NO -IDEBuildingContinueBuildingAfterErrors=YES 2>&1 \
             | tee build.log | grep --line-buffered -E "error:|warning: .*\.swift|\*\* " || { tail -60 build.log; exit 1; }
       # The script ends its tests by itself some minutes before the step does, and keeps what they made.
+      # Each part of a walk or an audit by itself, so one that is stuck costs only its own time and pictures. The
+      # step limits are at least 1.6 times the slowest run seen, and add up to less than the job's in either part,
+      # with room to build and to keep the pictures.
       - name: Test
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 30
-        run: ./scripts/ci-test.sh unit 'iPhone 17' 25 EidoTests
-      # Each part by itself, so one that is stuck costs only its own time and pictures.
+        if: ${{ matrix.part == 'app' && !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 28
+        run: ./scripts/ci-test.sh unit 'iPhone 17' 24 EidoTests
       - name: Walk through the demo, light
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 60
+        if: ${{ matrix.part == 'app' && !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 70
         run: |
           ended=0
           for part in Start Waiting Cards Settings Kept Full; do
@@ -75,8 +89,8 @@ jobs:
           done
           exit $ended
       - name: Walk through the demo, dark
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 60
+        if: ${{ matrix.part == 'app' && !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 70
         run: |
           ended=0
           for part in Start Waiting Cards Settings Kept Full; do
@@ -84,30 +98,53 @@ jobs:
           done
           exit $ended
       - name: Walk through the demo with large text
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 60
+        if: ${{ matrix.part == 'app' && !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 75
         run: |
           ended=0
           for part in Start Waiting Cards Settings Kept Full; do
-            ./scripts/ci-test.sh "large-$part" 'iPhone 17' 20 "EidoUITests/PictureTests/testLarge$part" || ended=1
+            ./scripts/ci-test.sh "large-$part" 'iPhone 17' 25 "EidoUITests/PictureTests/testLarge$part" || ended=1
           done
           exit $ended
       - name: Audit for VoiceOver, contrast and large text
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ matrix.part == 'app' && !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 100
         run: |
           ended=0
           for part in FirstOpen ChatAndCards SetupCards NamesCard KeptCards SettingsCards RuleAndRun Approvals OutsideQuestion LargestText; do
-            ./scripts/ci-test.sh "audit-$part" 'iPhone 17' 12 "EidoUITests/AccessibilityTests/test$part" || ended=1
+            ./scripts/ci-test.sh "audit-$part" 'iPhone 17' 20 "EidoUITests/AccessibilityTests/test$part" || ended=1
           done
           exit $ended
-      # These need a second simulator, so a pull request makes them only when it has the label.
+      - name: Walk through the copy on this iPhone
+        if: ${{ matrix.part == 'copy' && !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 220
+        run: |
+          ended=0
+          for look in Light Dark Large; do
+            for part in Reading Mail Deciding; do
+              minutes=15
+              if [[ "$look" == Large || "$part" == Deciding ]]; then minutes=25; fi
+              ./scripts/ci-test.sh "copy-$look-$part" 'iPhone 17' "$minutes" "EidoUITests/CopyPictureTests/test$look$part" || ended=1
+            done
+          done
+          exit $ended
+      - name: Audit the copy for VoiceOver, contrast and large text
+        if: ${{ matrix.part == 'copy' && !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 50
+        run: |
+          ended=0
+          for part in Copy CopyMail; do
+            ./scripts/ci-test.sh "audit-$part" 'iPhone 17' 20 "EidoUITests/AccessibilityTests/test$part" || ended=1
+          done
+          exit $ended
+      # These need a second simulator, so a pull request makes them only when it has the label. They run in the
+      # part of the copy, which has the room.
       - name: Take the App Store pictures
         if: >-
-          ${{ !cancelled() && steps.build.outcome == 'success' &&
+          ${{ matrix.part == 'copy' && !cancelled() && steps.build.outcome == 'success' &&
           (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'store pictures')) }}
-        timeout-minutes: 30
-        run: ./scripts/ci-test.sh store 'iPhone 17 Pro Max' 25 EidoUITests/StorePictureTests
+        timeout-minutes: 35
+        run: ./scripts/ci-test.sh store 'iPhone 17 Pro Max' 30 EidoUITests/StorePictureTests
       - name: Gather the pictures
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: ./scripts/ci-pictures.sh
@@ -116,7 +153,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: iphone-pictures
+          name: iphone-pictures-${{ matrix.part }}
           path: |
             apps/ios/build/pictures
             apps/ios/build/*.log
@@ -142,7 +179,8 @@ jobs:
       OF: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - name: Get the pictures of this run
-        run: gh run download "$GITHUB_RUN_ID" --name iphone-pictures --dir found
+        # One artifact from each part, or from only one of them.
+        run: gh run download "$GITHUB_RUN_ID" --pattern 'iphone-pictures-*' --dir found
       - name: Put them on their branch
         run: |
           mkdir branch

@@ -163,7 +163,7 @@ struct APIClient: Sendable {
     }
 
     /// No connection was made, so nothing was sent. A timeout does not say that.
-    private static func wasNeverSent(_ error: any Error) -> Bool {
+    static func wasNeverSent(_ error: any Error) -> Bool {
         guard let code = (error as? URLError)?.code else { return false }
         let beforeSending: [URLError.Code] = [
             .notConnectedToInternet, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost, .dataNotAllowed,

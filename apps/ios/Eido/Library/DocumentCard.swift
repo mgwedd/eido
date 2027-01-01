@@ -68,7 +68,7 @@ private struct DocumentPageView: View {
 }
 
 /// One thing known, under a small label. A fact nobody has confirmed says so.
-private struct FactLine: View {
+struct FactLine: View {
     let label: String
     let value: String
     var isConfirmed = true
@@ -163,18 +163,23 @@ private struct MessageHead: View {
 }
 
 /// A text of any length, drawn a piece at a time so that a long one does not hold up the chat.
-private struct LongText: View {
+struct LongText: View {
     let pages: [String]
+    /// The name over it. Nil where what it is is plain.
+    let title: String?
     @State private var shown = 1
 
-    init(lines: [String]) { pages = DocumentText.pages(lines) }
+    init(lines: [String], title: String? = "Text") {
+        pages = DocumentText.pages(lines)
+        self.title = title
+    }
 
     var body: some View {
         if pages.isEmpty {
             EmptyNote(text: "There is no text to show from this file.")
         } else {
             VStack(alignment: .leading, spacing: 0) {
-                PartTitle(text: "Text").padding(.bottom, 8)
+                if let title { PartTitle(text: title).padding(.bottom, 8) }
                 ForEach(0..<min(shown, pages.count), id: \.self) { index in
                     Text(verbatim: pages[index])
                         .foregroundStyle(Palette.ink)

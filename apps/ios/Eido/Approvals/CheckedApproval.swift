@@ -57,6 +57,8 @@ struct PreparedApproval: Decodable, Equatable, Sendable {
     /// `tap` when the gate takes the owner's tap for this one: eido can undo it and nobody else is
     /// told. Anything else, or nothing, is signed.
     var confirm: String?
+    /// The Mac was restored from a backup, and this may have been done after that was made.
+    var mayHaveRun: Bool?
     /// What the gate knows of it beside the payload. Never part of what is hashed or signed.
     var about: ApprovalAbout?
     /// When it lapses if nobody decides it.
@@ -70,7 +72,7 @@ struct PreparedApproval: Decodable, Equatable, Sendable {
     /// Whether the gate says the same beside the payload: what it is about, and what warns of it.
     func isTold(as other: PreparedApproval) -> Bool {
         about == other.about && warnings == other.warnings && injection == other.injection
-            && repliesMost == other.repliesMost && routine == other.routine
+            && repliesMost == other.repliesMost && routine == other.routine && mayHaveRun == other.mayHaveRun
     }
 }
 

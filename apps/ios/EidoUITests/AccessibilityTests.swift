@@ -84,6 +84,30 @@ final class AccessibilityTests: XCTestCase {
         }
     }
 
+    func testCopy() throws {
+        let demo = try DemoApp.launch(.light)
+        try demo.enter()
+        try demo.openCopyCard()
+        try audit("the card of the copy", demo)
+        try demo.openCopy()
+        try audit("the copy", demo)
+        try demo.openInCopy("Waits for you, Email", title: "Waiting when you left")
+        try audit("an approval in the copy", demo)
+    }
+
+    func testCopyMail() throws {
+        let demo = try DemoApp.launch(.light)
+        try demo.enter()
+        try demo.openCopyCard()
+        try demo.openCopy()
+        try demo.openInCopy("Email, ", title: "Email")
+        try audit("the emails of the copy", demo)
+        try demo.tapCopy("Thursday workshop", isOnPage: true, to: "a conversation")
+        try audit("a conversation in the copy", demo)
+        try demo.tapCopy("Reply", to: "an answer")
+        try audit("an answer in the copy", demo)
+    }
+
     func testOutsideQuestion() throws {
         let demo = try DemoApp.launch(.light)
         try demo.enter()
@@ -135,6 +159,8 @@ final class AccessibilityTests: XCTestCase {
         isAgain: Bool = false
     ) throws {
         let visible = demo.visiblePage
+        let keys = demo.app.keyboards.firstMatch
+        let keyboard = keys.exists ? keys.frame : .null
         var hasFailed = false
         var lostElement = false
         try demo.app.performAccessibilityAudit(for: kinds) { issue in
@@ -146,7 +172,8 @@ final class AccessibilityTests: XCTestCase {
                 lostElement = true
                 return true
             }
-            let artefact = Self.artefact(issue, on: found, visible: visible, isLargest: isLargest)
+            let artefact = Self.artefact(
+                issue, on: found, visible: visible, keyboard: keyboard, isLargest: isLargest)
             // Name the screen and the element, since the log is all there is to go by on CI.
             let verdict = artefact.map { "let by (\($0))" } ?? "failed"
             let element = found.map { "\($0.label) \($0.frame)" } ?? "no element"
@@ -171,7 +198,8 @@ final class AccessibilityTests: XCTestCase {
     /// Why a finding is none, or nil. Each entry is one kind of finding on one element, named or told by
     /// where it lies, with the proof. Fix the app before adding to this.
     private static func artefact(
-        _ issue: XCUIAccessibilityAuditIssue, on found: XCUIElement?, visible: CGRect, isLargest: Bool
+        _ issue: XCUIAccessibilityAuditIssue, on found: XCUIElement?, visible: CGRect, keyboard: CGRect,
+        isLargest: Bool
     ) -> String? {
         // On a sheet the audit makes the text larger and looks before it has grown, so it says this of every
         // line there, and at times without saying of which. TextSizeTests holds that no text in the app has a
@@ -184,6 +212,16 @@ final class AccessibilityTests: XCTestCase {
         // through the bar above it, and stays away where none does.
         guard let element = found else {
             return issue.auditType == .elementDetection || issue.auditType == .textClipped ? "names no element" : nil
+        }
+
+        // Apple's keyboard, which the app can't change. Its row of suggestions, three cells with nothing in
+        // them, sits on top of the frame the keyboard gives itself, so there the cell has to be one by name.
+        let frame = element.frame
+        if !keyboard.isNull,
+           keyboard.contains(frame)
+               || issue.detailedDescription.contains("TUIPredictionViewCell")
+               && abs(frame.maxY - keyboard.minY) <= frame.height {
+            return "on Apple's keyboard \(keyboard)"
         }
 
         // What would be cut at larger sizes, guessed from an ordinary one: the foot grows as well, and covers

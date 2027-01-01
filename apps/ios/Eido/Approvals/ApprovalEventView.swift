@@ -1,27 +1,35 @@
 import SwiftUI
 
+/// Where the rest of a proposed event's day is read from: the Mac, or the copy on this iPhone.
+@MainActor
+struct ApprovalCalendar {
+    let loader: @MainActor (ApprovalEvent, ApprovalClock) -> Loader<ApprovalReads.DayEvents?>
+
+    static func mac(_ session: Session) -> ApprovalCalendar {
+        ApprovalCalendar { event, clock in
+            let core = session.core
+            return session.loader { try await ApprovalReads.events(around: event, clock: clock, core: core) }
+        }
+    }
+}
+
 /// A proposed event drawn on its own day, dashed, among what Apple Calendar has there, and a line
 /// from it to each guest.
 struct ApprovalEventView: View {
     let event: ApprovalEvent
     let state: FlowState
-    let session: Session
     @State private var loader: Loader<ApprovalReads.DayEvents?>
     /// A title is too long for its block, so the day is listed instead.
     @State private var isTight = false
     @Environment(\.dynamicTypeSize) private var typeSize
     private let clock: ApprovalClock
 
-    init(event: ApprovalEvent, state: FlowState, session: Session) {
+    init(event: ApprovalEvent, state: FlowState, calendar: ApprovalCalendar) {
         self.event = event
         self.state = state
-        self.session = session
         let clock = ApprovalClock.device
         self.clock = clock
-        let core = session.core
-        _loader = State(initialValue: session.loader {
-            try await ApprovalReads.events(around: event, clock: clock, core: core)
-        })
+        _loader = State(initialValue: calendar.loader(event, clock))
     }
 
     private var around: ApprovalReads.DayEvents? { loader.value ?? nil }

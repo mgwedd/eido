@@ -8,15 +8,29 @@ struct PrivacyCover: UIViewRepresentable {
     /// The app is in front and waits for the gate's word. The cover then takes every touch, and says
     /// what it waits for when that takes a while.
     let isWaiting: Bool
+    /// What can stand in for the Mac meanwhile. Nil when nothing can.
+    var offer: CoverOffer?
 
     func makeUIView(context: Context) -> CoverAnchor { CoverAnchor() }
 
     func updateUIView(_ view: CoverAnchor, context: Context) {
+        view.offer = offer
         view.isWaiting = isWaiting
         view.isUp = isUp
     }
 
     static func dismantleUIView(_ view: CoverAnchor, coordinator: ()) { view.isUp = false }
+}
+
+/// The copy on this iPhone, offered while the cover waits for the Mac.
+struct CoverOffer: Equatable {
+    /// "As of 9:40 this morning"
+    let age: String
+    /// Why the last try did not open it.
+    let trouble: String?
+    let open: @MainActor () -> Void
+
+    static func == (first: CoverOffer, second: CoverOffer) -> Bool { first.age == second.age && first.trouble == second.trouble }
 }
 
 final class CoverAnchor: UIView {
@@ -31,6 +45,10 @@ final class CoverAnchor: UIView {
 
     var isWaiting = false {
         didSet { if isWaiting != oldValue { showWaiting() } }
+    }
+
+    var offer: CoverOffer? {
+        didSet { if offer != oldValue { showWaiting() } }
     }
 
     override func didMoveToWindow() {
@@ -62,9 +80,9 @@ final class CoverAnchor: UIView {
         // What is under the cover is not read out either.
         cover.accessibilityViewIsModal = isWaiting
         if let hosting = cover.rootViewController as? UIHostingController<CoverView> {
-            hosting.rootView = CoverView(isWaiting: isWaiting)
+            hosting.rootView = CoverView(isWaiting: isWaiting, offer: offer)
         } else {
-            cover.rootViewController = UIHostingController(rootView: CoverView(isWaiting: isWaiting))
+            cover.rootViewController = UIHostingController(rootView: CoverView(isWaiting: isWaiting, offer: offer))
         }
     }
 
@@ -76,6 +94,7 @@ final class CoverAnchor: UIView {
 
 private struct CoverView: View {
     let isWaiting: Bool
+    let offer: CoverOffer?
     @State private var isSlow = false
 
     static let waiting = "Waiting for your Mac. Check that Tailscale is connected."
@@ -86,11 +105,17 @@ private struct CoverView: View {
             Circle().strokeBorder(Palette.ink, lineWidth: 6).frame(width: 44, height: 44)
                 .accessibilityHidden(true)
             if isSlow {
-                Text(verbatim: Self.waiting)
-                    .foregroundStyle(Palette.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(24)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
+                VStack(spacing: 12) {
+                    Text(verbatim: Self.waiting).foregroundStyle(Palette.secondary)
+                    if let offer {
+                        if let trouble = offer.trouble { Text(verbatim: trouble).foregroundStyle(Palette.secondary) }
+                        Button("Open the copy", systemImage: Biometry.here.symbol, action: offer.open).buttonStyle(.primaryWide)
+                        Text(verbatim: offer.age).font(.footnote).foregroundStyle(Palette.muted)
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .padding(24)
+                .frame(maxHeight: .infinity, alignment: .bottom)
             }
         }
         .task(id: isWaiting) {
