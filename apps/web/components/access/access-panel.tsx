@@ -31,6 +31,7 @@ import {
   CHIP,
   type EditRules,
 } from "@/components/access/access-controls"
+import { Holdings } from "@/components/access/access-holdings"
 import { MenuRow, TickItems } from "@/components/access/access-menu"
 import { AccessSentence } from "@/components/access/access-sentence"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
@@ -48,6 +49,7 @@ import {
   type Still,
   type AccessPair,
 } from "@/lib/access/draft"
+import { holdingsOf } from "@/lib/access/holdings"
 import {
   kindChoice,
   type Filled,
@@ -121,7 +123,10 @@ const Tips = ({ draft, selection }: Pick<RuleProps, "draft" | "selection">) => (
   </span>
 )
 
-/** What a wrong guess would do when it is about a topic, and what eido recommends. */
+/**
+ * Whose items the rule is about, what a wrong guess would do when it is about a topic, and what eido
+ * recommends.
+ */
 function Remarks({
   draft,
   selection,
@@ -134,6 +139,9 @@ function Remarks({
   )
   return (
     <>
+      <div className="text-sm empty:hidden">
+        <Holdings holdings={holdingsOf(draft, selection.thing)} />
+      </div>
       {guess === undefined ? null : <p className="text-sm">{guess}</p>}
       <p role="status" className="text-sm text-muted-foreground empty:hidden">
         {advice}

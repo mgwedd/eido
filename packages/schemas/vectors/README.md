@@ -25,6 +25,12 @@
 
 Read it from a package with `@eido/schemas/vectors/jcs-vectors.json` (exported in `package.json`), or by relative path.
 
+## Access rules
+
+`access-rules-vectors.json` holds what the access rules (ADR 0023) come to: the published dial, what each party gets in many places, what changing the rules opens and closes, line by line, and what the newest defaults offer. The iPhone app has `decide`, `accessChanges` and their words in Swift, to draw the rules and to say what a change opens before Face ID signs it, and this file holds it to the shared code. It enforces nothing with them.
+
+Unlike the other files it is written by the code it describes: `vitest -u` on `apps/web/lib/access/vectors.test.ts` writes it, one case to a line, and that test fails while it is out of date. After a change to it, `apps/ios/Eido/Access` has to follow. The rules in it are made up. Prettier leaves it alone.
+
 ## Approval challenge
 
 `approval-challenge-vectors.json` holds the challenge the device signs to approve one intent (#15 verifier, #32 `buildChallenge`). The layout is the one decided in #85 (was #145): prepare returns the payload hash, intent id and nonce but not the challenge, so the device builds it itself.

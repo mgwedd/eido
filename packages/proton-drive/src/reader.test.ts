@@ -45,7 +45,7 @@ describe("a view-only folder", () => {
       },
       blockSize: 1000,
     })
-  })
+  }, 60_000)
   beforeEach(() => {
     drive.requests.length = 0
     drive.intercept(() => undefined)
@@ -77,6 +77,31 @@ describe("a view-only folder", () => {
       "Deeper",
     ])
   })
+
+  it("dates a file by when Proton got it when its claimed date is past the year 9999 or none", async () => {
+    const odd = await fakeDrive({
+      root: {
+        name: "Shared with eido",
+        folder: [
+          {
+            name: "far.txt",
+            content: "a",
+            modified: "+012026-12-01T10:00:00Z",
+          },
+          { name: "none.txt", content: "b", modified: "soon" },
+        ],
+      },
+      blockSize: 1000,
+    })
+    const folder = await openFolder({ url: LINK }, { fetch: odd.fetch })
+    const { files } = await folder.list()
+    expect(
+      files.map(({ name, modifiedAt }) => [name, modifiedAt]).sort()
+    ).toEqual([
+      ["far.txt", "2025-10-09T08:53:20.000Z"],
+      ["none.txt", "2025-10-09T08:53:20.000Z"],
+    ])
+  }, 60_000)
 
   it("reads a file whole, across its blocks", async () => {
     const folder = await open()

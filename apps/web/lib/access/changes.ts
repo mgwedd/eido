@@ -27,8 +27,10 @@ import {
   partiesOf,
   partsOf,
   placeOf,
+  thingOf,
   type AccessPair,
 } from "@/lib/access/draft"
+import { holdingsOf, type Holding } from "@/lib/access/holdings"
 import { isNamed } from "@/lib/access/sentence"
 import { partyName } from "@/lib/activity-runs"
 import { listed } from "@/lib/listed"
@@ -45,6 +47,8 @@ export type ChangeRow = {
   text: string
   /** It lets more through, or lets the party do more. */
   wider: boolean
+  /** What stands behind the names in it. */
+  holdings: readonly Holding[]
 }
 
 /** Between what is so now and what a change makes it. */
@@ -223,9 +227,8 @@ export function changeRows(
       .filter(({ thing, area }) => thing === areaThing(area))
       .map((change) => [`${change.party} ${change.area}`, change])
   )
-  for (const change of changes) {
-    if (change.name !== undefined) continue
-    const { party, thing, area, after, wider, opens } = change
+  const differenceOf = (change: AccessChange): [string, boolean] => {
+    const { party, thing, area, after } = change
     const canRead = reads.get(party) ?? true
     const parts = partsOf(known, thing) ?? {}
     // What only follows its area is told by the area's own line.
@@ -250,8 +253,39 @@ export function changeRows(
       can(after),
       canRead
     ).join("; ")
-    if (words !== "") add(change, words)
-    else if (!wider || (follows && opens.length === 0)) continue
+    return [words, follows]
+  }
+  /**
+   * A rule that names no area says of one area what the rule for that area says too, where there is
+   * one: the same items, so it is told once, by the line that names the area. Only where it closes, so
+   * that no row a passkey is asked for goes.
+   */
+  const toldByItsArea = (change: AccessChange, words: string): boolean => {
+    const { party, thing, area, wider } = change
+    const parts = partsOf(known, thing)
+    if (wider || parts === undefined) return false
+    if (parts.area !== undefined || parts.item !== undefined) return false
+    const placed = thingOf({ ...parts, area })
+    const own = changes.find(
+      (other) =>
+        other.name === undefined &&
+        !other.wider &&
+        other.party === party &&
+        other.area === area &&
+        other.thing === placed
+    )
+    if (own === undefined) return false
+    const said = differenceOf(own)[0].split("; ")
+    return words.split("; ").every((word) => said.includes(word))
+  }
+  for (const change of changes) {
+    if (change.name !== undefined) continue
+    const { party, wider, opens } = change
+    const canRead = reads.get(party) ?? true
+    const [words, follows] = differenceOf(change)
+    if (words !== "") {
+      if (!toldByItsArea(change, words)) add(change, words)
+    } else if (!wider || (follows && opens.length === 0)) continue
     else if (canRead && opens.includes("see"))
       add(change, openingWords(change, true))
     else onPaper.push(change)
@@ -274,6 +308,7 @@ export function changeRows(
       short: ruleName(known, pair, areas, false),
       text: words,
       wider,
+      holdings: holdingsOf(known, thing),
     }
   })
   const names = changes.flatMap(({ party, thing, wider, name }) => {
@@ -287,6 +322,7 @@ export function changeRows(
             short: ruleName(known, pair, undefined, false),
             text: NAME_WORDS[name],
             wider,
+            holdings: holdingsOf(known, thing),
           },
         ]
   })

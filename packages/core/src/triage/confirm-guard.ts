@@ -1,11 +1,44 @@
 import type { DatabaseSync } from "node:sqlite"
 import { GateRequestError } from "@eido/gate"
 import type { IntentClient } from "@eido/gate"
+import { writeQueueFor } from "../db/write-queue"
+import type { Note } from "../propose/noted"
 import type { TriageEvent } from "./store"
 
 // One guard for every path that proposes a `confirm.field` card: the triage tick and the
 // POST /extractions/confirm-card route. A field has at most one pending card, whichever path
 // proposes first, because both look for a pending card and record theirs inside this guard.
+
+const CREATE_TABLE = `
+CREATE TABLE IF NOT EXISTS deferred_confirm_cards (
+  extraction_id INTEGER NOT NULL,
+  field TEXT NOT NULL,
+  intent_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (extraction_id, field)
+)`
+
+/** `deferred_confirm_cards` holds the one intent a field's card is, kept before it is proposed. */
+export const confirmCardNote = (
+  db: DatabaseSync,
+  extractionId: number,
+  field: string,
+  now: Date
+): Note => ({
+  store: (intentId) =>
+    writeQueueFor(db).run(() => {
+      db.exec(CREATE_TABLE)
+      db.prepare(
+        "INSERT INTO deferred_confirm_cards (extraction_id, field, intent_id, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (extraction_id, field) DO UPDATE SET intent_id = excluded.intent_id, created_at = excluded.created_at"
+      ).run(extractionId, field, intentId, now.toISOString())
+    }),
+  forget: (intentId) =>
+    writeQueueFor(db).run(() => {
+      db.prepare("DELETE FROM deferred_confirm_cards WHERE intent_id = ?").run(
+        intentId
+      )
+    }),
+})
 
 const chains = new WeakMap<DatabaseSync, Map<string, Promise<unknown>>>()
 

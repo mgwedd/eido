@@ -9,6 +9,7 @@ import {
   prepareAccessRoute,
   switchedOnRoute,
 } from "./access/routes"
+import { getOutsideReaders } from "./access/outside-readers"
 import type { DatabaseSync } from "node:sqlite"
 import type { GateFileRoots, GatePendingIntentList } from "@eido/schemas"
 import { adminRoute } from "./admin-routes"
@@ -312,6 +313,7 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/permissions/tools/prepare", tier: "session" },
   { method: "POST", path: "/permissions/tools/complete", tier: "signed" },
   { method: "GET", path: "/access", tier: "session" },
+  { method: "GET", path: "/access/outside", tier: "session" },
   { method: "POST", path: "/access/prepare", tier: "session" },
   { method: "POST", path: "/access/prepare/tools", tier: "session" },
   { method: "POST", path: "/access/complete", tier: "signed" },
@@ -549,7 +551,7 @@ function route(
     case "/executions/:id/altered":
       return alteredView(state, matched.id)
     case "/executions/:id/altered/resend":
-      return resendAltered(state, request, matched.id)
+      return resendAltered(state, request, matched.id, now)
     case "/executions/:id/altered/discard":
       return discardAlteredRoute(state, request, matched.id)
     case "/push/key":
@@ -642,6 +644,8 @@ function route(
     // closing, here and on the other signed settings, needs the session only.
     case "/access":
       return getAccess(state, now)
+    case "/access/outside":
+      return getOutsideReaders(state, now())
     case "/access/prepare":
       return prepareAccessRoute(request, state)
     case "/access/prepare/tools":

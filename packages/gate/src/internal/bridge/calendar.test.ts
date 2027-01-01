@@ -22,6 +22,7 @@ import { BRIDGE_PASSWORD_KEY, createProtonBridge } from "./bridge"
 import { PROTON_CALENDAR_CONNECTOR } from "./config"
 import { startFakeBridge, type FakeBridge } from "./fake-bridge"
 import {
+  buildIcs,
   createMemoryCalendarTracker,
   deriveEventUid,
   type CalendarTracker,
@@ -78,6 +79,29 @@ function calendarManifest(name = PROTON_CALENDAR_CONNECTOR): ConnectorManifest {
     },
   }
 }
+
+describe("an all-day invitation", () => {
+  it.each([
+    ["2027-01-07T00:00:00+02:00", "2027-01-07T00:00:00+02:00", "0107", "0108"],
+    ["2027-01-07T20:00:00-10:00", "2027-01-31T20:00:00-10:00", "0107", "0201"],
+    ["2027-01-07T00:00:00Z", "2027-01-08T00:00:00Z", "0107", "0109"],
+  ])("from %s to %s is on the dates as written", (start, end, first, after) => {
+    const ics = buildIcs({
+      method: "REQUEST",
+      uid: "eido-cal-1",
+      sequence: 0,
+      title: "Workshop",
+      entity: "Personal",
+      start,
+      end,
+      allDay: true,
+      organizer: { address: USER },
+      attendees: [{ address: OWNER }],
+    })
+    expect(ics).toContain(`DTSTART;VALUE=DATE:2027${first}\r\n`)
+    expect(ics).toContain(`DTEND;VALUE=DATE:2027${after}\r\n`)
+  })
+})
 
 describe("Proton Calendar Gate Execution & Policy", () => {
   let s: Setup | undefined
@@ -390,6 +414,35 @@ describe("Proton Calendar Gate Execution & Policy", () => {
       expect(sent.data).toContain("STATUS:CONFIRMED")
       expect(sent.data).toContain("Confidential Pitch")
     })
+  })
+
+  it("sends no edit or cancellation when a stored guest is not one bare address", async () => {
+    const uid = "eido-cal-1"
+    const w = await createWorld(new Map([[uid, { attendees: [OWNER] }]]))
+    tracker.set(uid, {
+      sequence: 0,
+      lastMethod: "REQUEST",
+      event: {
+        entity: "Personal",
+        title: "Dentist",
+        start: "2026-11-30T09:00:00Z",
+        end: "2026-11-30T10:00:00Z",
+        allDay: false,
+        guests: ["pat@example.invalid, sam@example.invalid"],
+      },
+    })
+    for (const intent of [
+      { kind: "calendar.edit", args: { eventUid: uid, title: "Moved" } },
+      { kind: "calendar.delete", args: { eventUid: uid } },
+    ] satisfies Intent[]) {
+      const { intentId } = w.propose(intent)
+      expect(await w.executor.execute(intentId)).toEqual({
+        ok: false,
+        code: "bad_recipient",
+      })
+    }
+    expect(w.fake.sent).toEqual([])
+    expect(tracker.get(uid)?.sequence).toBe(0)
   })
 
   /** The invite.ics attachment, base64-decoded and with folded lines joined. */

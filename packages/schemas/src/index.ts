@@ -112,6 +112,7 @@ export {
   validateGateAssistantChanges,
   validateGateAssistantListening,
   validateGateAssistantListeningStop,
+  validateGateOutsideReaders,
   validateGateAssistantLookFacts,
   validateGateAssistantLookReplies,
   validateGateAssistantLookTexts,
@@ -575,6 +576,7 @@ export {
   conversationThing,
   decide,
   groupAreas,
+  groupChanges,
   groupThing,
   itemThing,
   heldTo,
@@ -587,7 +589,12 @@ export {
   opensAccess,
   widest,
 } from "./access/decide"
-export type { AccessChange, AccessDecision, AccessPlace } from "./access/decide"
+export type {
+  AccessChange,
+  AccessDecision,
+  AccessPlace,
+  GroupChange,
+} from "./access/decide"
 export { PERSONAL_DOMAINS, isPersonalDomain } from "./access/domains"
 export {
   foldPlace,

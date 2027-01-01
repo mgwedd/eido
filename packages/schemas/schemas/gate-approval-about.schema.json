@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateApprovalAbout",
+  "description": "What the owner needs to know about a change beside its payload, as eido has it when the approval is prepared: the event an id names and what its guests are sent, what an email or a reminder is, and what the gate itself has to say. Display-only. None of it is in the payload, its hash or the signature, and a device says so where it shows it. Every text but the gate's own sentences comes from outside, so it is drawn as text. `version` goes up only when a device that knows the older one could no longer show it truly; a new optional member does not raise it. A device that does not know the version counts it as absent.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000
+    },
+    "event": {
+      "type": "object",
+      "description": "The calendar event a change is about: `now` as its guests were last sent it, with a note when that was a cancellation, `sent` as every guest is emailed it, which is the change over what eido stored, `joins` who is a guest only after the change, and `leaves` who no longer is one and is sent nothing. A new event has only `sent`, a cancelled one only `now`.",
+      "properties": {
+        "now": {
+          "$ref": "gate-approval-about-event.schema.json"
+        },
+        "sent": {
+          "$ref": "gate-approval-about-event.schema.json"
+        },
+        "joins": {
+          "type": "array",
+          "description": "Who is a guest after the change and was not one before.",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 320
+          }
+        },
+        "leaves": {
+          "type": "array",
+          "description": "Who is a guest now and is not one after the change. They are sent nothing.",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 320
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "emails": {
+      "type": "array",
+      "maxItems": 50,
+      "description": "The emails the payload names by id, in its order, read from the mailbox. One that was not found is not here, and `missing` says so.",
+      "items": {
+        "title": "GateApprovalAboutEmail",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "subject": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "from": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "date": {
+            "type": "string",
+            "format": "date-time",
+            "minLength": 20,
+            "maxLength": 40
+          }
+        },
+        "required": ["id", "subject"],
+        "additionalProperties": false
+      }
+    },
+    "reminder": {
+      "type": "object",
+      "description": "The Apple reminder the payload names by id.",
+      "properties": {
+        "title": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "list": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "due": {
+          "type": "string",
+          "format": "date-time",
+          "minLength": 20,
+          "maxLength": 40
+        }
+      },
+      "required": ["title", "list"],
+      "additionalProperties": false
+    },
+    "missing": {
+      "type": "object",
+      "description": "eido could not say what the change is about.",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "Why, in the gate's own words."
+        },
+        "waits": {
+          "type": "boolean",
+          "description": "True where the owner cannot decide without it: Approve stays off. Turning it down does not."
+        }
+      },
+      "required": ["text", "waits"],
+      "additionalProperties": false
+    },
+    "notes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "description": "The gate's own sentences about this change, judged when it is prepared, so an edited change is judged again. Shown beside the button.",
+      "items": {
+        "title": "GateApprovalAboutNote",
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "warns": {
+            "type": "boolean",
+            "description": "True for one that says something may be wrong."
+          }
+        },
+        "required": ["text", "warns"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["version"],
+  "additionalProperties": false
+}

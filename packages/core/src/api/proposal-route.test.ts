@@ -1,5 +1,9 @@
 import type { DatabaseSync } from "node:sqlite"
-import { GateRequestError, GateUnavailableError } from "@eido/gate"
+import {
+  GateRequestError,
+  GateUnavailableError,
+  GateUnconfirmedError,
+} from "@eido/gate"
 import type { AppleClient } from "@eido/gate"
 import {
   validateCoreApiError,
@@ -110,7 +114,8 @@ function handlerFor(deps: ProposalRouteDeps): ApiHandler {
   return createApiHandler({
     profile,
     allowedHosts: ["core.test"],
-    proposeFromText: (text, picks) => propose(text, picks),
+    proposeFromText: (text, picks, { spoken }) =>
+      propose(text, picks, { spoken }),
   })
 }
 
@@ -446,7 +451,7 @@ describe("a request that is stopped", () => {
         apple: { client: fakeHelper(), selection: { kind: "all" } },
       })
     )
-    const outcome = await propose(asked, undefined, signal)
+    const outcome = await propose(asked, undefined, { signal })
     expect(proposals).toHaveLength(1)
     expect(outcome).toEqual({
       limited: false,
@@ -481,9 +486,9 @@ describe("a request that is stopped", () => {
         apple: { client: fakeHelper(), selection: { kind: "all" } },
       })
     )
-    const outcome = await propose(asked, undefined, signal)
+    const outcome = await propose(asked, undefined, { signal })
     expect(outcome).toMatchObject({
-      body: { status: "proposed", intents: [{ intentId: "int_1" }] },
+      body: { status: "rejected", intents: [{ intentId: "int_1" }] },
     })
     expect(server?.completions()).toHaveLength(1)
   })
@@ -497,7 +502,9 @@ describe("a request that is stopped", () => {
         apple: { client: fakeHelper(), selection: { kind: "all" } },
       })
     )
-    await expect(propose(asked, undefined, signal)).rejects.toThrow("stopped")
+    await expect(propose(asked, undefined, { signal })).rejects.toThrow(
+      "stopped"
+    )
   })
 
   test("hides no failure of a request nobody stopped", async () => {
@@ -518,7 +525,10 @@ describe("a request that is stopped", () => {
         { apple: { client: fakeHelper(), selection: { kind: "all" } } }
       )
     )
-    await expect(propose(asked)).rejects.toThrow("gone")
+    await expect(propose(asked)).rejects.toMatchObject({
+      name: "GateUnconfirmedError",
+      cause: { message: "gone" },
+    })
   })
 })
 
@@ -566,6 +576,39 @@ describe("POST /proposals errors", () => {
     })
     expect(response.status).toBe(503)
     expect((await errorOf(response)).code).toBe("gate_unavailable")
+  })
+
+  test("a gate whose answer was lost is unconfirmed", async () => {
+    const deps = await proposerDeps(
+      [reply([REMINDER])],
+      { propose: () => Promise.reject(new GateUnconfirmedError("no answer")) },
+      { apple: { client: fakeHelper(), selection: { kind: "all" } } }
+    )
+    const response = await post(handlerFor(deps), {
+      text: "Remind me to call Cleo",
+    })
+    expect(response.status).toBe(503)
+    expect(await errorOf(response)).toEqual({
+      code: "unconfirmed",
+      message: "a change may have been made",
+    })
+  })
+
+  test.each([
+    [{ spoken: true }, true],
+    [{ spoken: false }, undefined],
+    [{}, undefined],
+  ])("with %j the gate hears spoken: %s", async (asked, spoken) => {
+    const gate = fakeGate()
+    const deps = await proposerDeps([reply([REMINDER])], gate, {
+      apple: { client: fakeHelper(), selection: { kind: "all" } },
+    })
+    await post(handlerFor(deps), {
+      text: "Remind me to call Cleo",
+      picks: { appleReminderList: "list-1" },
+      ...asked,
+    })
+    expect(gate.proposals.map((proposal) => proposal.spoken)).toEqual([spoken])
   })
 
   test("a model that cannot be reached is busy", async () => {

@@ -10,11 +10,11 @@ import {
   approvedIntent,
 } from "../altered-approval"
 import type { AlteredRefusal } from "../altered-approval"
-import { issueNonce } from "../approvals"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { sendRefusalNow } from "../messages/proposal"
 import type { MessagesSendRefusalCode } from "../messages/refusal"
+import type { Clock } from "../sessions"
 import { prepared } from "./approvals"
 import { notEmptyRequest } from "./shared"
 import type { PhoneState } from "./types"
@@ -74,7 +74,8 @@ export function alteredView(state: PhoneState, id: string): Reply {
 export async function resendAltered(
   state: PhoneState,
   request: GateRequest,
-  id: string
+  id: string,
+  now: Clock
 ): Promise<Reply> {
   const bad = await notEmptyRequest(request, id)
   if (bad !== undefined) return bad
@@ -100,7 +101,7 @@ export async function resendAltered(
   const result = resendApproved(state.db, state.policy, id, messagesRefusal)
   if (!result.ok) return refusal(result.code)
   if (result.created) state.push?.notifyPending()
-  return prepared(state, issueNonce(state.db, result.intentId))
+  return prepared(state, result.intentId, now)
 }
 
 /** POST: the owner drops the altered change. */

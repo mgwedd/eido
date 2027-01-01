@@ -51,6 +51,15 @@ describe("gate client default timeouts", () => {
     expect(armed).toBeGreaterThan(BRIDGE_SCRIPT_TIMEOUT_MS)
   })
 
+  test("a proposal waits longer than a change to Things takes: three scripts, one after the other", async () => {
+    const client = createIntentClient({ socketPath })
+    const armed = await armedTimeout(() =>
+      client.propose({ intent: {}, origin: "reactive" })
+    )
+    expect(armed).toBeGreaterThan(3 * BRIDGE_SCRIPT_TIMEOUT_MS)
+    expect(armed).toBeGreaterThan(2 * FILE_BRIDGE_TIMEOUT_MS)
+  })
+
   test("the routine client waits longer than a to-do that is added without asking", async () => {
     const client = createRoutineClient({ socketPath })
     const armed = await armedTimeout(() =>
@@ -68,15 +77,13 @@ describe("gate client default timeouts", () => {
     expect(armed).toBeGreaterThan(2 * READER_TIMEOUT_MS)
   })
 
-  test("a proposed text waits for the reader's conversations and the name, and only a text does", async () => {
+  test("a proposed text waits for the reader's conversations and the name", async () => {
     const client = createIntentClient({ socketPath })
     const proposal = (kind: string) => () =>
       client.propose({ intent: { kind, args: {} }, origin: "reactive" })
     expect(await armedTimeout(proposal("messages.send"))).toBeGreaterThan(
       READER_TIMEOUT_MS + NAMES_TIMEOUT_MS
     )
-    vi.restoreAllMocks()
-    expect(await armedTimeout(proposal("things.add_todo"))).toBe(2000)
   })
 
   test("the file client waits longer than the gate's file helper wait", async () => {
@@ -87,12 +94,11 @@ describe("gate client default timeouts", () => {
   })
 
   // The gate holds each of up to 20,000 senders to the owner's rules before it answers.
-  test("a clearing of the inbox is waited for longer than any other proposal", async () => {
+  test("a clearing of the inbox is waited for at least 30 s", async () => {
     const client = createIntentClient({ socketPath })
-    const propose = (kind: string) =>
-      client.propose({ intent: { kind }, origin: "reactive" })
-    expect(await armedTimeout(() => propose("email.sort"))).toBe(30_000)
-    vi.restoreAllMocks()
-    expect(await armedTimeout(() => propose("email.archive"))).toBe(2_000)
+    const armed = await armedTimeout(() =>
+      client.propose({ intent: { kind: "email.sort" }, origin: "reactive" })
+    )
+    expect(armed).toBeGreaterThanOrEqual(30_000)
   })
 })

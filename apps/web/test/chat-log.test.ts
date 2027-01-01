@@ -237,6 +237,7 @@ describe("a card that opens by itself while the owner is in another", () => {
     const log = after(opens("1", "bills"), opens("2", "waiting", quietly), {
       type: "turn",
       id: "3",
+      asked: { askId: "a3", askedAt: 0 },
       turn: { status: "running", question: "When?" },
     })
     expect(log.still).toBe(false)
@@ -324,6 +325,7 @@ describe("the answer to a question that was stopped", () => {
   const turn = (id: string, status: "running" | "error"): ChatAction => ({
     type: "turn",
     id,
+    asked: { askId: `a${id}`, askedAt: 0 },
     turn:
       status === "running"
         ? { status, question: id }

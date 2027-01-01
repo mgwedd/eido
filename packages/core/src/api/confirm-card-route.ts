@@ -2,10 +2,11 @@ import type { DatabaseSync } from "node:sqlite"
 import { GateRequestError } from "@eido/gate"
 import type { IntentClient } from "@eido/gate"
 import type { CoreApiConfirmCardResponse, CoreApiError } from "@eido/schemas"
-import { writeQueueFor } from "../db/write-queue"
+import { notedGate } from "../propose/noted"
 import { confirmFieldProposal } from "../triage/cards"
 import type { TriageConfig } from "../triage/config"
 import {
+  confirmCardNote,
   pendingConfirmCard,
   withConfirmFieldGuard,
 } from "../triage/confirm-guard"
@@ -18,15 +19,6 @@ import {
 // same builder triage uses. Core never executes anything: the owner approves in the queue.
 
 export const CONFIRM_CARD_PATH = "/extractions/confirm-card"
-
-const CREATE_TABLE = `
-CREATE TABLE IF NOT EXISTS deferred_confirm_cards (
-  extraction_id INTEGER NOT NULL,
-  field TEXT NOT NULL,
-  intent_id TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  PRIMARY KEY (extraction_id, field)
-)`
 
 export interface ConfirmCardDeps {
   /** eido-data.db: extractions, the triage events and `deferred_confirm_cards`. */
@@ -131,7 +123,10 @@ async function cardFor(
   if (proposal === undefined) return notFound
   let stored: Awaited<ReturnType<IntentClient["propose"]>>
   try {
-    stored = await deps.gate.propose({ ...proposal, origin: "proactive" })
+    stored = await notedGate(
+      deps.gate,
+      confirmCardNote(deps.db, extractionId, field, deps.now?.() ?? new Date())
+    ).propose({ ...proposal, origin: "proactive" })
   } catch (error) {
     if (error instanceof GateRequestError)
       return {
@@ -148,15 +143,6 @@ async function cardFor(
       message: "the gate's policy refused the confirm card",
     }
 
-  const createdAt = (deps.now?.() ?? new Date()).toISOString()
-  await writeQueueFor(deps.db).run(() => {
-    deps.db.exec(CREATE_TABLE)
-    deps.db
-      .prepare(
-        "INSERT INTO deferred_confirm_cards (extraction_id, field, intent_id, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (extraction_id, field) DO UPDATE SET intent_id = excluded.intent_id, created_at = excluded.created_at"
-      )
-      .run(extractionId, field, stored.id, createdAt)
-  })
   return {
     ok: true,
     status: 201,
@@ -172,9 +158,9 @@ async function cardFor(
 /**
  * The POST /extractions/confirm-card work. Errors: not_found (no such extraction, or nothing in
  * it left to confirm; nothing is proposed), gate_refused (the gate or its policy refused the card)
- * and, thrown for the handler to answer, GateUnavailableError. Calls for one field, and triage
- * ticks proposing a card for it, run one at a time (`withConfirmFieldGuard`), so a second call
- * sees the card the first one proposed.
+ * and, thrown for the handler to answer, GateUnavailableError and GateUnconfirmedError. Calls for
+ * one field, and triage ticks proposing a card for it, run one at a time (`withConfirmFieldGuard`),
+ * so a second call sees the card the first one proposed, also when its answer was lost.
  */
 export function createConfirmCardResolver(
   deps: ConfirmCardDeps

@@ -228,6 +228,8 @@ export interface OutsideTurn {
 
 /** One question of the owner's, with what the Mac found for it. */
 export interface OutsideQuestion {
+  /** The AIs outside eido that may be asked, by their party. Unset, the rules alone decide. */
+  agreed?: readonly string[]
   question: string
   sources: readonly OutsideSource[]
   /** The words it was searched by. */

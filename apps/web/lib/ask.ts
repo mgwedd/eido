@@ -23,6 +23,10 @@ import { isThingKind, thingOf, type ThingKind } from "@/lib/things"
 /** Why a question or a request got no answer when core said the model failed, and where to look. */
 export const MODEL_DOWN_TEXT = "The AI model is not answering. Check the Mac."
 
+/** A change whose outcome core does not know: asking again could make it twice. */
+export const UNCONFIRMED_TEXT =
+  "This may have gone through. Look at What eido did before you ask again."
+
 /** A turn in flight, one that was stopped or failed, or one whose connection dropped. */
 export type PendingAsk = {
   question: string
@@ -37,7 +41,7 @@ export type PendingAsk = {
     }
   /** The owner stopped it after some of its answer was on screen. */
   | { status: "stopped"; text: string; found?: readonly FoundItem[] }
-  | { status: "error"; reason: "busy" | "other" }
+  | { status: "error"; reason: "busy" | "unconfirmed" | "other" }
   | { status: "dropped"; askedAt: number; check: DroppedCheck }
 )
 
@@ -61,8 +65,8 @@ export type AskLoad =
  * was found and the provisional text as it is written, and the returned value is the checked
  * answer, which replaces whatever the stream showed. A plain JSON answer is read without it.
  * A question goes to the Main thread unless `conversationId` names another thread. `askId`, a
- * random UUID, is the name `stopAnswer` stops it by. `typed` says that the owner typed the whole
- * question into the box.
+ * random UUID, is the name `stopAnswer` stops it by, and the same one again gets the first answer.
+ * `typed` says that the owner typed the whole question into the box.
  */
 export async function loadAnswer(
   question: string,

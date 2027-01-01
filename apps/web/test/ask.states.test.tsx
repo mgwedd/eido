@@ -84,6 +84,18 @@ describeStates("Ask designed states", [
     message: "The AI model is not answering. Check the Mac.",
   },
   {
+    state: "error: a change that may have been made",
+    render: () =>
+      render({
+        status: "error",
+        question: "Find invoice",
+        reason: "unconfirmed",
+      }),
+    role: "alert",
+    message:
+      "This may have gone through. Look at What eido did before you ask again.",
+  },
+  {
     state: "error: anything else",
     render: () =>
       render({ status: "error", question: "Find invoice", reason: "other" }),

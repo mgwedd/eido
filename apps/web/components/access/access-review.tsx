@@ -20,17 +20,19 @@ import {
   SwitchesOnLine,
   type BarNotice,
 } from "@/components/access/access-bar"
+import { GroupRows } from "@/components/access/access-holdings"
 import { AccessCarried } from "@/components/access/access-carried"
 import { useUnsavedWork } from "@/components/things/context"
 import { useSwitchedOn, type AskSwitchedOn } from "@/hooks/use-switched-on"
 import type { AccessSave } from "@/lib/access/api"
-import { changesOf, partiesOf, saveStrength } from "@/lib/access/draft"
+import { partiesOf, saveStrength } from "@/lib/access/draft"
 import {
   hiddenInAll,
   leavesMac,
   offeredTo,
   offerRow,
 } from "@/lib/access/changes"
+import { signedGroupChanges } from "@/lib/access/holdings"
 
 /**
  * The one list of what eido's newest defaults would open (ADR 0023). Every line says only what
@@ -95,8 +97,7 @@ export function AccessReview({
   // Once the gate wants the passkey, the list starts with nothing ticked.
   useUnsavedWork(signed ? !none : left.size > 0)
   const strength =
-    signed ||
-    (!none && saveStrength(view, changesOf(rules, opened)) === "passkey")
+    signed || (!none && saveStrength(view, opened) === "passkey")
       ? "passkey"
       : "tap"
   const switches = useSwitchedOn(
@@ -130,6 +131,7 @@ export function AccessReview({
   }
 
   const hidden = hiddenInAll(picked)
+  const groups = signedGroupChanges(view, opened)
   const names = offeredTo(rules, offers)
   return (
     <section
@@ -189,6 +191,12 @@ export function AccessReview({
         <p className="text-sm">
           Hidden in all of these: {hideInWords(hidden)}.
         </p>
+      )}
+      {groups.length === 0 ? null : (
+        <div className="flex flex-col gap-1 text-sm">
+          <p>Allowing any of this also signs these:</p>
+          <GroupRows changes={groups} />
+        </div>
       )}
       <AccessCarried
         view={view}

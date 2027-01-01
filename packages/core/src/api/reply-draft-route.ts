@@ -29,6 +29,8 @@ import { readPreparation } from "../prepared/store"
 import { owedThreads, replyTarget, threadMails } from "../prepared/thread"
 import type { OwedThread, ReplyTarget } from "../prepared/thread"
 import { emptyContextPack } from "../propose/empty-pack"
+import { notedGate } from "../propose/noted"
+import type { Note } from "../propose/noted"
 import type { ProposalLimiter } from "../propose/limiter"
 import { proposeIntents } from "../propose/propose"
 import type { ProposalResult, ProposedIntent } from "../propose/propose"
@@ -38,7 +40,9 @@ import { draftStateIsLive, liveIntent, liveRow } from "./reply-draft-live"
 // The model is offered email.draft and nothing else, at most one intent is kept, and the intent
 // goes to the gate pinned to the connector the thread came from. One live draft intent per
 // thread: a repeat call returns the stored one, and concurrent calls for a thread run one at a
-// time, so the second sees the first one's draft. A discarded draft (#549) no longer counts.
+// time, so the second sees the first one's draft. A discarded draft (#549) no longer counts. The
+// intent's id is stored before the intent is proposed (`notedGate`), so a repeat call also finds a
+// draft whose answer was lost.
 //
 // With a `body` (#1417) the owner picked a prepared option: that text is proposed as it stands, to
 // the sender the thread's headers name, and no model is asked. While the thread has a live draft it
@@ -414,27 +418,34 @@ async function chosenDraft(
 }
 
 /**
- * Keeps the intent as its thread's draft. A conversation that closed while the gate was asked keeps
- * nothing, as every other row about it.
+ * `reply_drafts` holds the one intent a thread's draft is. A conversation that closed while the gate
+ * was asked keeps nothing, as every other row about it.
  */
-function storeDraft(
+const noteFor = (
   deps: ReplyDraftDeps,
-  { threadKey, chat, obligationId }: Subject,
-  intentId: string
-): Promise<void> {
-  const createdAt = (deps.now?.() ?? new Date()).toISOString()
-  return writeQueueFor(deps.db).run(() => {
-    deps.db
-      .prepare(
-        `INSERT INTO reply_drafts (thread_key, chat, obligation_id, intent_id, created_at)
-         SELECT ?, ?, ?, ?, ? WHERE ? IS NULL OR EXISTS (SELECT 1 FROM message_chats WHERE chat = ?)
-         ON CONFLICT (thread_key) DO UPDATE SET chat = excluded.chat,
-           obligation_id = excluded.obligation_id, intent_id = excluded.intent_id,
-           created_at = excluded.created_at`
-      )
-      .run(threadKey, chat, obligationId, intentId, createdAt, chat, chat)
-  })
-}
+  { threadKey, chat, obligationId }: Subject
+): Note => ({
+  store: (intentId) => {
+    const createdAt = (deps.now?.() ?? new Date()).toISOString()
+    return writeQueueFor(deps.db).run(() => {
+      deps.db
+        .prepare(
+          `INSERT INTO reply_drafts (thread_key, chat, obligation_id, intent_id, created_at)
+           SELECT ?, ?, ?, ?, ? WHERE ? IS NULL OR EXISTS (SELECT 1 FROM message_chats WHERE chat = ?)
+           ON CONFLICT (thread_key) DO UPDATE SET chat = excluded.chat,
+             obligation_id = excluded.obligation_id, intent_id = excluded.intent_id,
+             created_at = excluded.created_at`
+        )
+        .run(threadKey, chat, obligationId, intentId, createdAt, chat, chat)
+    })
+  },
+  forget: (intentId) =>
+    writeQueueFor(deps.db).run(() => {
+      deps.db
+        .prepare("DELETE FROM reply_drafts WHERE intent_id = ?")
+        .run(intentId)
+    }),
+})
 
 async function draft(
   deps: ReplyDraftDeps,
@@ -471,12 +482,19 @@ async function draft(
       fields: [{ field: "body", message: "required for a text conversation" }],
     }
 
+  const noting: ReplyDraftDeps = {
+    ...deps,
+    gate: {
+      ...notedGate(deps.gate, noteFor(deps, subject)),
+      status: deps.gate.status,
+    },
+  }
   const stored =
     body === undefined
-      ? await modelDraft(deps, subject)
-      : await chosenDraft(deps, subject, body, send)
+      ? await modelDraft(noting, subject)
+      : await chosenDraft(noting, subject, body, send)
   if ("ok" in stored) return stored
-  await storeDraft(deps, subject, stored.intentId)
+
   return {
     ok: true,
     status: 201,
@@ -552,7 +570,8 @@ function textSubject({ db }: ReplyDraftDeps, chat: string): Subject | NoDraft {
  * conversation with no text picked, mail no draft writer handles, or a text that is blank or still
  * has a gap to fill), invalid_transition (the obligation is not open), draft_exists (a text was sent
  * while the thread has a live draft), connector_paused, no_draft, and busy when the hourly draft
- * limit is reached.
+ * limit is reached. A gate that cannot be reached, or whose answer is lost, is thrown for the handler
+ * to answer.
  */
 export function createReplyDrafter({
   memory,

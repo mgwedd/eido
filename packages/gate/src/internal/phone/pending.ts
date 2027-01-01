@@ -167,9 +167,9 @@ const ASKED_AT = `WITH RECURSIVE made (id, edited_from, created_at) AS (
  * (`plansKind`), the title in the payload and the id of the to-do it is about, so a list says
  * what waits, who a waiting email or text goes to, which file it is, when a new event would be,
  * which mail an inbox clearing is for, and the hash of each payload, which a tap on several names;
- * and, for any kind, that a remote assistant proposed it, or which routine did. An edited one keeps
- * its place and the time it was first asked for. Only the phone listener adds them: its
- * session can already read each full payload.
+ * and, for any kind, how it is confirmed and that a remote assistant proposed it, or which routine
+ * did. An edited one keeps its place and the time it was first asked for. Only the phone listener
+ * adds them: its session can already read each full payload.
  * Core's list and the remote assistant's stay without them.
  */
 export function namedPendingIntents(db: DatabaseSync): Summary[] {

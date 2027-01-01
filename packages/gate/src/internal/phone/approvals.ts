@@ -15,7 +15,7 @@ import type {
   GateTapRequest,
 } from "@eido/schemas"
 import { issueNonce, reject, tapApproval, verifyApproval } from "../approvals"
-import type { PreparedApproval, TapResult } from "../approvals"
+import type { TapResult } from "../approvals"
 import { asIfSigned, givenOf, onceSent } from "../assistant/listening"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
@@ -38,6 +38,7 @@ import { resolveUnknownOutcome } from "../resolve-unknown"
 import { worstOutcome } from "../push-notify"
 import { routineOf } from "../routines/record"
 import type { Clock } from "../sessions"
+import { aboutApproval } from "./about"
 import { sortActive } from "../mail-sort/runs"
 import { notRunOutcome } from "./execution-outcome"
 import type { NotRunOutcome } from "./execution-outcome"
@@ -69,8 +70,23 @@ function repliesMost(
     : { repliesMost: { see, hide: [...hide] } }
 }
 
-/** The prepare response for an intent issueNonce just prepared. */
-export function prepared(state: PhoneState, approval: PreparedApproval): Reply {
+/**
+ * Prepares an intent for approval: its payload with a fresh nonce, and what the gate can say beside
+ * it. That is read first, since it can take a while, and an intent's payload never changes.
+ */
+export async function prepared(
+  state: PhoneState,
+  id: string,
+  now: Clock
+): Promise<Reply> {
+  const about =
+    intentSummary(state.db, id)?.state === "pending"
+      ? await aboutApproval(state.db, state.about ?? {}, id)
+      : undefined
+  const approval = issueNonce(state.db, id, now())
+  // Its time can be up just now, while that was read.
+  const lapsed = approval.ok ? undefined : lapsedIntent(state.db, id)
+  if (lapsed !== undefined) return lapsedReply(lapsed.reason)
   if (!approval.ok) {
     return approval.code === "not_found"
       ? apiError(404, "not_found", "no such intent")
@@ -109,6 +125,7 @@ export function prepared(state: PhoneState, approval: PreparedApproval): Reply {
     ...(routine === undefined ? {} : { routine }),
     ...repliesMost(state.db, card.party, approval.payload),
     confirm: card.confirm,
+    ...(about === undefined ? {} : { about }),
   }
   return { status: 200, body }
 }
@@ -119,10 +136,7 @@ export async function prepare(
   id: string,
   now: Clock
 ): Promise<Reply> {
-  return (
-    (await lapsedNow(state, id, now)) ??
-    prepared(state, issueNonce(state.db, id, now()))
-  )
+  return (await lapsedNow(state, id, now)) ?? prepared(state, id, now)
 }
 
 export function history(state: PhoneState, id: string): Reply {
@@ -499,7 +513,7 @@ export async function edit(
     return apiError(status, code, detail)
   }
   state.push?.notifyPending()
-  return prepared(state, issueNonce(state.db, result.intentId, now()))
+  return prepared(state, result.intentId, now)
 }
 
 export async function discardDraft(

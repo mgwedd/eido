@@ -985,7 +985,8 @@ describe("a text altered after it was approved", () => {
     resendAltered(
       { db: w.db, policy: w.state.policy, webAuthn: WEBAUTHN, messages },
       post(`/executions/${id}/altered/resend`, {}),
-      id
+      id,
+      () => new Date()
     )
 
   test("goes out as approved, once it is approved again", async () => {

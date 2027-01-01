@@ -1,12 +1,5 @@
 import Foundation
 
-/// An approval waiting in the gate, as `GET /api/gate/approvals` lists it. Only the id is read:
-/// the card itself, and the signing, are in the web app.
-struct PendingApproval: Decodable, Equatable, Sendable {
-    let id: String
-}
-
-private struct PendingApprovalList: Decodable { let intents: [PendingApproval] }
 private struct ApnsRegistration: Encodable { let token: String }
 private struct ApnsRegistered: Decodable { let id: String }
 /// The removal names no token: the gate removes the session's own device's tokens and nothing else.
@@ -22,14 +15,10 @@ extension GateClient {
             "/api/gate/push/apns", body: ApnsRegistration(token: token))
     }
 
-    /// Asks the gate to stop sending to this device, as it signs out. Short: sign-out waits on it.
-    func removeApns() async throws {
+    /// Asks the gate to stop sending to this device, as it signs out. `cookies` are of the session that
+    /// has left this iPhone by then, so the request carries them itself.
+    func removeApns(carrying cookies: [String: String]) async throws {
         let _: ApnsRemoved = try await api.post(
-            "/api/gate/push/apns/remove", body: ApnsRemoval(), timeout: 5)
-    }
-
-    func pendingApprovals() async throws -> [PendingApproval] {
-        let list: PendingApprovalList = try await api.get("/api/gate/approvals")
-        return list.intents
+            "/api/gate/push/apns/remove", body: ApnsRemoval(), carrying: cookies, timeout: 5)
     }
 }

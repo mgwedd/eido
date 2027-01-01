@@ -50,6 +50,8 @@ export interface ConversationStore {
     turn: RawTurn,
     documents?: readonly string[]
   ): Promise<void>
+  /** Whether a turn with this id is stored, in any conversation. */
+  hasTurn(turnId: string): boolean
   /**
    * The raw turns of a conversation in order; empty when it does not exist. This is the transcript
    * the owner reads. A prompt or a digest takes `turnsForModel`.
@@ -382,6 +384,14 @@ export function createConversationStore(
         seq,
         text: turn.text,
       })
+    },
+
+    hasTurn(turnId) {
+      return (
+        db
+          .prepare("SELECT 1 FROM conversation_turns WHERE id = ?")
+          .get(turnId) !== undefined
+      )
     },
 
     getTurns,

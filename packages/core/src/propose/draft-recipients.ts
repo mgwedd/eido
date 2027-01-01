@@ -1,4 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
+import { domainToASCII } from "node:url"
+import { validateIntent } from "@eido/schemas"
+import type { Intent } from "@eido/schemas"
 import type { ReferableMessage } from "./prompt"
 
 // The recipient check for a reply draft. The model picks `to`, `cc` and `bcc`, and `email.draft`
@@ -40,12 +43,8 @@ function stripQuotedAndComments(raw: string): string {
 
 const ADDR_SPEC = /^[^\s@<>,;:"()[\]\\]+@[^\s@<>,;:"()[\]\\]+$/
 
-/**
- * The one lowercase addr-spec in a header-style address (`Name <a@b>`, `"Name <x@y>" <a@b>`, or a
- * bare `a@b`), or null when it names none or more than one. Quoted display names and comments
- * are ignored, so `"Boss <boss@corp.example>" <attacker@evil.example>` is `attacker@evil.example`.
- */
-export function parseAddress(raw: string): string | null {
+/** The one addr-spec in a header-style address, an international domain in its `xn--` form. */
+function addrSpec(raw: string): string | null {
   const bare = stripQuotedAndComments(raw).trim()
   const open = bare.indexOf("<")
   let spec = bare
@@ -55,7 +54,40 @@ export function parseAddress(raw: string): string | null {
     if (bare.slice(close + 1).trim() !== "") return null
     spec = bare.slice(open + 1, close).trim()
   }
-  return ADDR_SPEC.test(spec) ? spec.toLowerCase() : null
+  if (!ADDR_SPEC.test(spec)) return null
+  const at = spec.indexOf("@")
+  const domain = spec.slice(at + 1)
+  const ascii = /[^ -~]/.test(domain) ? domainToASCII(domain) : domain
+  return ascii === "" ? null : `${spec.slice(0, at)}@${ascii}`
+}
+
+/**
+ * The one lowercase addr-spec in a header-style address (`Name <a@b>`, `"Name <x@y>" <a@b>`, or a
+ * bare `a@b`), or null when it names none or more than one. Quoted display names and comments
+ * are ignored, so `"Boss <boss@corp.example>" <attacker@evil.example>` is `attacker@evil.example`.
+ */
+export function parseAddress(raw: string): string | null {
+  return addrSpec(raw)?.toLowerCase() ?? null
+}
+
+/**
+ * A recipient as the gate takes it: the bare address, without the name a model or a header may
+ * put around it. Text that names no one address stays as it is, for the gate to refuse.
+ */
+export function bareAddress(raw: string): string {
+  return addrSpec(raw) ?? raw
+}
+
+/** The intent with each recipient and guest as a bare address. */
+export function withBareRecipients(intent: Intent): Intent {
+  const args: Record<string, unknown> = { ...intent.args }
+  for (const field of ["to", "cc", "bcc", "guests"]) {
+    const list = args[field]
+    if (Array.isArray(list))
+      args[field] = list.map((entry) => bareAddress(String(entry)))
+  }
+  const bare = validateIntent({ ...intent, args })
+  return bare.ok ? bare.value : intent
 }
 
 /**

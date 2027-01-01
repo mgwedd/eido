@@ -9,6 +9,7 @@ import {
   validateGateAccessRules,
   type AccessArea,
   type AccessWhen,
+  type GateAccessGroup,
   type GateAccessRules,
 } from "@eido/schemas"
 import { adviceFor } from "../lib/access/advice"
@@ -396,9 +397,7 @@ describe("a model eido can ask", () => {
           choices.includes(when)
         )
         // It never opens anything, so no choice there takes the passkey.
-        expect(saveStrength({ verified: true }, changesOf(rules, next))).toBe(
-          "tap"
-        )
+        expect(saveStrength({ verified: true, rules }, next)).toBe("tap")
       }
     }
   })
@@ -406,7 +405,9 @@ describe("a model eido can ask", () => {
   test("a change of when alone is signed when it is asked more, and a tap when less", () => {
     const comesTo = (from: AccessWhen, to: AccessWhen) =>
       changesOf(asked(from), asked(to)).map((change) =>
-        saveStrength({ verified: true }, [change])
+        saveStrength({ verified: true, rules: asked(from) }, asked(to), [
+          change,
+        ])
       )
     expect(comesTo("fails", "first")).toEqual(["passkey"])
     // In place of the Mac it is asked every time. Before it, a chat that goes on stays on the Mac.
@@ -464,8 +465,7 @@ describe("a model eido can ask", () => {
 describe("what a change comes to", () => {
   test("invariant: opening takes the passkey, closing never does", () => {
     const view = accessView()
-    const strength = (next: GateAccessRules) =>
-      saveStrength(view, changesOf(view.rules, next))
+    const strength = (next: GateAccessRules) => saveStrength(view, next)
     expect(strength(accessRules({ dial: 4 }))).toBe("passkey")
     expect(strength(accessRules({ dial: 2 }))).toBe("tap")
     expect(strength(closePair(accessRules(), ON_GARDEN, true))).toBe("tap")
@@ -476,7 +476,19 @@ describe("what a change comes to", () => {
   })
 
   test("rules nobody could verify are signed, even to close them", () => {
-    expect(saveStrength({ verified: false }, [])).toBe("passkey")
+    const view = accessView({ verified: false })
+    expect(saveStrength(view, view.rules)).toBe("passkey")
+  })
+
+  test("a change of who or what a group in force stands for takes the passkey", () => {
+    const view = accessView()
+    const strength = (group: GateAccessGroup) =>
+      saveStrength(view, saveGroup(view.rules, group))
+    expect(strength(ROWAN)).toBe("tap")
+    expect(strength({ ...ROWAN, match: ["other@example.com"] })).toBe("passkey")
+    expect(strength({ ...GARDEN, about: "sheds" })).toBe("passkey")
+    // Someone new changes no rule in force.
+    expect(strength({ ...ROWAN, id: "kai", name: "Kai Mercer" })).toBe("tap")
   })
 
   test("the rules beside the dial are told apart: held back, and going further", () => {

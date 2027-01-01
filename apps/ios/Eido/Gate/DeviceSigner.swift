@@ -5,8 +5,8 @@ import Security
 /// The device key. The private half never leaves the Secure Enclave, and every signature asks
 /// for a fresh Face ID match.
 protocol DeviceSigner: Sendable {
-    /// Whether the key exists. Never prompts. False after the biometric set changed, because the
-    /// system deletes a `.biometryCurrentSet` key then.
+    /// Whether the key may exist: false only when the system says that there is none. Never prompts.
+    /// False after the biometric set changed, because the system deletes a `.biometryCurrentSet` key then.
     func hasKey() -> Bool
     /// Replaces any earlier key with a new one and returns its public point (65 bytes, uncompressed).
     func createKey() async throws -> Data
@@ -20,7 +20,7 @@ protocol DeviceSigner: Sendable {
 enum DeviceKeyError: Error, Equatable {
     /// This device has no Secure Enclave (the simulator) or no passcode set.
     case secureEnclaveUnavailable
-    /// The key is gone: Face ID was re-enrolled, or the app was reinstalled.
+    /// The key is gone, for one of the reasons `EnrolmentLoss.keyLost` gives.
     case keyMissing
     case cancelled
     /// Face ID did not match, or is locked out.
@@ -41,8 +41,13 @@ struct SecureEnclaveSigner: DeviceSigner {
         query[kSecReturnRef as String] = true
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
-        // A key behind biometry answers "interaction not allowed" when it exists.
-        return status == errSecSuccess || status == errSecInteractionNotAllowed
+        return Self.mayHaveKey(status)
+    }
+
+    /// Only "not found" says that there is no key. A key behind biometry answers "interaction not
+    /// allowed", and any other failure says nothing about it, so the key is not given up for one.
+    static func mayHaveKey(_ status: OSStatus) -> Bool {
+        status != errSecItemNotFound
     }
 
     func createKey() async throws -> Data {

@@ -6,6 +6,9 @@ export default defineConfig({
     // Every link is opened with real SRP, bcrypt and OpenPGP: seconds on a busy CI machine.
     testTimeout: 30_000,
     setupFiles: ["./src/sdk-hooks.ts"],
+    // The SDK fetches a file's blocks side by side, and one that was changed on the way can fail before
+    // the SDK waits for it. Its failure still is the answer, which the tests check. main.ts lets it go too.
+    onUnhandledError: (error) => error.name !== "IntegrityError",
     // The SDK's files import each other the way a bundler resolves them, so Vite loads them.
     server: { deps: { inline: [/@protontech\/drive-sdk/] } },
     coverage: {

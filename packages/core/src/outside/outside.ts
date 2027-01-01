@@ -200,14 +200,17 @@ export function createAskOutside(deps: {
     now,
     timezone,
     signal,
+    agreed,
   }) => {
     const rules = await untilAborted(rulesNow(), signal)
     if (rules === undefined) return undefined
     const { layers, messages, terms, flags } = rules
-    const readers = MODEL_PARTIES.map(({ id }) => id).filter((party) =>
-      ACCESS_AREAS.some(
-        (area) => widest(layers, area, party).see >= LEAST_TO_ASK
-      )
+    const readers = MODEL_PARTIES.map(({ id }) => id).filter(
+      (party) =>
+        (agreed === undefined || agreed.includes(party)) &&
+        ACCESS_AREAS.some(
+          (area) => widest(layers, area, party).see >= LEAST_TO_ASK
+        )
     )
     if (readers.length === 0) return undefined
 

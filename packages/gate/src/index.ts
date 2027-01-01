@@ -16,6 +16,7 @@ import type {
 export {
   GateRequestError,
   GateUnavailableError,
+  GateUnconfirmedError,
   createAuditClient,
   createIntentClient,
   createFileClient,

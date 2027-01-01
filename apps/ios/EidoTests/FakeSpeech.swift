@@ -7,6 +7,7 @@ import Foundation
 @MainActor
 final class FakeRecognizer: SpeechRecognizing {
     var permission: VoiceNotice?
+    var cancelsEcho = true
     /// Held until the test opens it, to stop the loop while the permission prompt is up.
     var holdPermission = false
     private var permissionGate: CheckedContinuation<Void, Never>?

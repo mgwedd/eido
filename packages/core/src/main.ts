@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { DatabaseSync } from "node:sqlite"
 import {
+  GateUnconfirmedError,
   createAssistantWorkClient,
   createAuditClient,
   createInferenceClient,
@@ -163,6 +164,7 @@ import { ownersTimezone } from "./profile/timezone"
 import { createAccessAuditor } from "./access-audit/index"
 import type { AccessAuditor } from "./access-audit/index"
 import { abortable } from "./inference/abortable"
+import { onlyAgreed } from "./outside/agreed"
 import { onlyFor } from "./inference/queue"
 import type { InferenceQueue } from "./inference/queue"
 import type { ModelClient } from "./inference/types"
@@ -2658,6 +2660,8 @@ export async function serveDataPlane(
             conversationId: string
             typed?: true
             spoken: boolean
+            outside?: readonly string[]
+            askId?: string
           }
         ) => {
           const { signal, onFound } = caller
@@ -2676,7 +2680,7 @@ export async function serveDataPlane(
             caller.role !== "owner" ||
             caller.spoken
               ? {}
-              : { outside: plane.outside }),
+              : { outside: onlyAgreed(plane.outside, caller.outside) }),
           }
           const settings: AskSettingsDeps = {
             role: caller.role,
@@ -2689,7 +2693,7 @@ export async function serveDataPlane(
               }),
           }
           const timezone = await ownersTimezone(plane.profile)
-          const { conversationId } = caller
+          const { conversationId, askId = randomUUID() } = caller
           const collectionId =
             plane.conversation?.getConversation(conversationId)?.collectionId ??
             null
@@ -2720,7 +2724,8 @@ export async function serveDataPlane(
                   ...onText,
                 },
                 proposer,
-                plane.routines?.draft
+                plane.routines?.draft,
+                caller.spoken
               ),
               ...inCollection,
               ...turn,
@@ -2730,8 +2735,10 @@ export async function serveDataPlane(
             thresholdTokens: Math.max(1, Math.floor(askBudgetTokens / 2)),
             keepRecentTokens: Math.max(1, Math.floor(askBudgetTokens / 4)),
           }
-          const priorTurns = conversation.turnsForModel(conversationId)
-          const questionTurn = randomUUID()
+          // A question asked again after a failure is stored already, with no answer.
+          const priorTurns = conversation
+            .turnsForModel(conversationId)
+            .filter((turn) => turn.id !== askId)
           // Together with the turns: a memory that goes while they are summed up is still known here.
           const remembering =
             memories === undefined
@@ -2739,7 +2746,7 @@ export async function serveDataPlane(
               : turnMemories({
                   store: memories,
                   queue: modelQueue,
-                  question: { id: questionTurn, text: question },
+                  question: { id: askId, text: question },
                   earlier: priorTurns,
                   typed: caller.typed === true,
                   signal,
@@ -2756,13 +2763,14 @@ export async function serveDataPlane(
             return compactAskResult(command.reply)
           }
           const freshened = startFreshen(plane)
-          await conversation.appendTurn(conversationId, {
-            id: questionTurn,
-            role: "user",
-            text: question,
-            at: new Date().toISOString(),
-            sources: [],
-          })
+          if (!conversation.hasTurn(askId))
+            await conversation.appendTurn(conversationId, {
+              id: askId,
+              role: "user",
+              text: question,
+              at: new Date().toISOString(),
+              sources: [],
+            })
           const stored = storedSummary(
             conversation,
             conversationId,
@@ -2810,6 +2818,7 @@ export async function serveDataPlane(
                 },
                 proposer,
                 plane.routines?.draft,
+                caller.spoken,
                 () => {
                   const digest =
                     conversation.getConversationDigest(conversationId)
@@ -2852,7 +2861,11 @@ export async function serveDataPlane(
               )
             } catch (error) {
               // A memory that was saved is there, so the owner has to hear of it.
-              if (result.remembered === undefined) throw error
+              if (result.remembered === undefined)
+                // A change was proposed all the same: only the answer that says so is lost.
+                throw result.route === "propose"
+                  ? new GateUnconfirmedError("the answer was not stored")
+                  : error
               plane.log("ask_answer_not_stored")
               // Not of the rest, which may quote a text that is gone.
               if (result.citations.length > 0)
@@ -3053,14 +3066,14 @@ export async function serveDataPlane(
       ? {}
       : {
           // The request box; Ask's own propose route waits for its turn's freshening.
-          proposeFromText: early.first(async (text, picks, role) => {
+          proposeFromText: early.first(async (text, picks, caller) => {
             await plane.freshen()
-            return proposeFromText(
-              text,
-              picks,
-              undefined,
-              role === "owner" ? known : undefined
-            )
+            return proposeFromText(text, picks, {
+              spoken: caller.spoken,
+              ...(caller.role !== "owner" || known === undefined
+                ? {}
+                : { memory: known }),
+            })
           }),
         }),
     confirmCard: plane.confirmCard,
@@ -3168,6 +3181,8 @@ function askRouting(
   },
   proposer: ProposalRouteDeps | undefined,
   routine: AskRoutingDeps["routine"],
+  /** The question was said aloud, so what it proposes waits for the owner. */
+  spoken: boolean,
   history?: () => RouteHistory
 ): AskRoutingDeps {
   return {
@@ -3189,7 +3204,11 @@ function askRouting(
             createProposer({
               ...proposer,
               queue: () => Promise.resolve(queue),
-            })(text, undefined, signal, memory),
+            })(text, undefined, {
+              spoken,
+              ...(signal === undefined ? {} : { signal }),
+              ...(memory === undefined ? {} : { memory }),
+            }),
         }),
     ...(routine === undefined ? {} : { routine }),
   }

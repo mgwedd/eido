@@ -16,6 +16,7 @@ import { createGmailSorter } from "./internal/gmail-sorter"
 import {
   gmailConversation,
   gmailProbe,
+  gmailSummaries,
   gmailWriteTransport,
 } from "./internal/gmail-transport"
 import {
@@ -100,6 +101,7 @@ import type { HeadroomAddress } from "./internal/inference/headroom"
 import { createOutsideInference } from "./internal/inference/outside"
 import { fileLog } from "./internal/log"
 import { defaultBackupStampPath } from "./internal/backup-status"
+import type { AboutSources } from "./internal/phone/about"
 import { executeUnasked } from "./internal/phone/approvals"
 import { manyChanges } from "./internal/phone/many-changes"
 import { phoneHandler } from "./internal/phone-routes"
@@ -1281,6 +1283,21 @@ export async function runGate(
       db,
       now: () => now().getTime(),
     })
+    const about: AboutSources = {
+      calendar: tracker,
+      mail: {
+        ...(gmailOptions === undefined
+          ? {}
+          : {
+              [GMAIL_CONNECTOR]: (ids: readonly string[]) =>
+                gmailSummaries(gmailOptions, ids),
+            }),
+        ...(mail === undefined
+          ? {}
+          : { [PROTON_CONNECTOR]: (ids) => mail.summaries(ids) }),
+      },
+      ...(config.appleHelper === undefined ? {} : { reminders: apple }),
+    }
     const messages =
       config.messagesReader === undefined
         ? undefined
@@ -1499,6 +1516,7 @@ export async function runGate(
         now,
       })
     const state = () => ({
+      about,
       vendorKey: findKey,
       outside,
       seen,

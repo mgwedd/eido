@@ -53,7 +53,7 @@ import { stillKnown } from "../memory/known"
 import { wishesOf } from "../memory/wishes"
 import { carryAppleDetails, checkReply } from "./check"
 import type { AppleUpdateTarget } from "./check"
-import { draftBounds } from "./draft-recipients"
+import { draftBounds, withBareRecipients } from "./draft-recipients"
 import { isEmailKind } from "./email-connectors"
 import type { EmailConnectorChoice } from "./email-connectors"
 import { emptyContextPack } from "./empty-pack"
@@ -62,6 +62,7 @@ import { pinThingsList, thingsListFor } from "./things-list"
 import type { ThingsListReader } from "./things-list"
 import { recordProposalFailure } from "./failure-log"
 import type { ProposalLimiter } from "./limiter"
+import { unconfirmedOnceTaken } from "./unconfirmed"
 import {
   buildProposalRequest,
   referableMessages,
@@ -124,6 +125,8 @@ export interface ProposalRequest {
    * check like any other bad reply.
    */
   replyDraft?: boolean
+  /** The owner said `text` aloud: the gate keeps each intent waiting for them. */
+  spoken?: boolean
 }
 
 /** What the owner is asked to pick when the request does not settle an Apple calendar or list, or a Things list. */
@@ -476,9 +479,17 @@ function validConfig(config: ProposeConfig): void {
  * submit each intent to the gate with `origin: "reactive"`. A failed reply (schema, kind,
  * reference or gate refusal) is retried once with a note naming the failures; a second failure
  * rejects the request and writes a `proposal_failures` row. So is a reply with a time that is not on
- * the owner's clock (`onOwnersTime`), but a second one stands.
+ * the owner's clock (`onOwnersTime`), but a second one stands. Rejects with
+ * GateUnconfirmedError when it is not known whether the gate has a proposal, or when it fails after
+ * the gate took one.
  */
-export async function proposeIntents(
+export const proposeIntents = (
+  request: ProposalRequest,
+  deps: ProposeDeps
+): Promise<ProposalResult> =>
+  unconfirmedOnceTaken(deps.gate, (gate) => run(request, { ...deps, gate }))
+
+async function run(
   request: ProposalRequest,
   deps: ProposeDeps
 ): Promise<ProposalResult> {
@@ -671,6 +682,7 @@ export async function proposeIntents(
   const codes = new Set<string>()
   let failures: ProposalFailure[] = []
   let limited = 0
+  let hasPart = false
   // The memories that the reply at hand was written with.
   let memories = NO_MEMORIES
   // Once set, no later try has any: there is none left to go out of date.
@@ -735,7 +747,7 @@ export async function proposeIntents(
     // the approval card shows the owner when that is.
     if (checked.ok && (retried || failures.length === 0)) {
       failures = []
-      const chosen = placed.map((times) => times.intent)
+      const chosen = placed.map((times) => withBareRecipients(times.intent))
       const mailConnector = await emailConnectorFor(
         request,
         mailChoices,
@@ -829,6 +841,7 @@ export async function proposeIntents(
             origin: "reactive",
             sources,
             ...injection,
+            ...(request.spoken === true ? { spoken: true as const } : {}),
           })
           const title = intentTitle(intent)
           const held: ProposedIntent = {
@@ -868,6 +881,10 @@ export async function proposeIntents(
       }
     }
     for (const failure of failures) codes.add(failure.code)
+    // The gate has some of it, and may have run it. The model could word the same thing another way
+    // the second time, which would make it twice.
+    hasPart = [...stored.values()].some((one) => one.status !== "rejected")
+    if (hasPart) break
     if (stale) {
       // Written without them it always gets a try. That happens once at most.
       without = true
@@ -882,6 +899,14 @@ export async function proposeIntents(
       contextPackId: pack.id,
       failureCodes: [...codes],
     })
+  if (hasPart)
+    return {
+      intents: [...stored.values()],
+      retried: false,
+      limited,
+      status: "rejected",
+      reason: "part_failed",
+    }
   if (stored.size === 0 && unread.length > 0)
     return {
       ...base,

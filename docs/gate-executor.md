@@ -10,6 +10,14 @@ A trusted `UpstreamWriter` implements `buildRequest(intent)` and `intentFromRequ
 
 `WriteTransport` receives the trusted connector, operation and intent kind alongside exact request bytes and an idempotency key. The executor independently checks the host methods and path prefixes and requires exactly one matching pinned write route for the resolved operation. It rejects ambiguous routes, traversal and encoded delimiters, and rebuilds the HTTPS destination from the pinned host and path template with escaped dynamic values. The gate-owned transport must inject credentials from the vault, disable redirects, bound upstream work, sanitize results and handle revoked grants. Tokens and caller-controlled headers are absent from the writer contract. Actual provider adapters and credential-backed write transports are part of connector issues #20–#23; this module accepts their internal port without exposing a generic external-write endpoint. A uniquely pinned enabled write operation and a non-open connector are required immediately before dispatch, including undo.
 
+## What stands beside the payload
+
+A payload can name an event, an email or a reminder only by its id. The prepared approval (`POST /api/gate/approvals/:id/nonce`, and the answer to an edit) therefore carries an optional `about` (`GateApprovalAbout`, built in `phone/about.ts`), read anew each time: the event as eido stored it and the whole event as every guest is emailed it, from the same code that sends it; the subject, sender and date of each email that goes to the trash or comes back; the title and list of a reminder; and the gate's own notes and warnings, so an edited email is judged again.
+
+None of it is in the payload, its hash or the signature, and it decides nothing in the gate: what the owner signed is checked as before. `about.missing.waits` says that they cannot decide without the name, as for a changed or cancelled event and an email to the trash. The web app and the iPhone keep Approve off then, and also where such a kind comes without a name. A mailbox or Reminders that takes longer than 6 seconds counts as not read, and one the owner turned off is not read at all. eido's record of its events is kept only while the gate runs, so after a restart it can name and change none of the earlier ones.
+
+A paused connection lists all that differs from its pin in `update` of `GET /connector-settings`, line by line and bound to the hash of the manifest that is signed.
+
 ## What may run
 
 `runProblem` in `packages/gate/src/internal/decisions/run.ts` has the last word before a write is sent (ADR 0023). A step may have waited for days, so nothing is taken over from when it was proposed.

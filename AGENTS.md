@@ -6,6 +6,7 @@ Eido is a local-first executive assistant. Only the gate (`packages/gate`) holds
 
 ```
 apps/web               Next.js + shadcn/ui PWA, dark by default
+apps/ios               Eido for iPhone (SwiftUI): the chat, its cards and approvals with Face ID
 apps/helper            Eido Helper (Swift): EventKit, Messages and file helpers
 packages/schemas       JSON Schema source of truth for intents and extractions; codegen to src/generated
 packages/gate          tokens, policy, executor, audit (strict dependency allowlist)
@@ -36,6 +37,8 @@ pnpm turbo run //#check:deps         # one repo check alone; also //#check:deps-
 pnpm format:check                    # prettier --check (uncached; verify runs it as the cached //#format:check task)
 ```
 
+`apps/ios` is not part of `pnpm verify`: `.github/workflows/ios.yml` builds and tests it, and `apps/ios/README.md` has the commands.
+
 ## Working rules
 
 Work is worktree-driven, and claimed on an issue. Read the rule file before you do the thing it covers:
@@ -55,7 +58,7 @@ Work is worktree-driven, and claimed on an issue. Read the rule file before you 
 
 - Every external write needs the owner's yes, or an access rule of theirs that lets it run (ADR 0023). `KIND_ACCESS` in `packages/schemas/src/access/model.ts` says for each kind whether a tap is enough (nobody else is told and it can be undone) or the passkey is needed, and which party may run it unasked. A kind it does not list does not compile.
 - `decide` and `groupsOf` in `packages/schemas/src/access/` are the only code that says who gets what. Nothing else keeps a list of kinds, tools or people that may pass.
-- Opening access, for anyone and anywhere, takes the owner's passkey. Closing never does, and what was closed is kept beside the signed rules so that it can only take away.
+- Opening access, for anyone and anywhere, takes the owner's passkey. Closing never does, but adding to an existing group takes it even where that only closes (ADR 0023), and what was closed is kept beside the signed rules so that it can only take away.
 - An update opens nothing. A set of defaults (`ACCESS_EDITIONS`) never changes once it has shipped; a new default is a new edition.
 - Every text that goes to a party outside the Mac passes `maskText`, which hides passwords and sign-in codes whatever the rules say.
 - Who a stand-in stands for (`[Person KQR26]`, ADR 0025) is known only to the gate's sealed table and the owner's own session. Nothing given to a reader or to core says it, or confirms a guess at it, and a proposal that holds one always waits.

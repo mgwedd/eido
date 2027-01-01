@@ -3,6 +3,7 @@
 import * as React from "react"
 
 import { ConfirmButton } from "@/components/confirm/confirm-button"
+import { Exact } from "@/components/exact"
 import { Dot } from "@/components/things/marks"
 import { ProblemLine } from "@/components/trace-lines"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
@@ -98,7 +99,7 @@ function Lines({
       >
         {lines.map((line) => (
           <li key={line}>
-            <span aria-hidden>{sign}</span> {line}
+            <span aria-hidden>{sign}</span> <Exact>{line}</Exact>
           </li>
         ))}
       </ul>

@@ -457,7 +457,7 @@ function checkDeviceRegistration(
  * Enrols the native app's Secure Enclave device key (ADR 0016) with a Mac-issued enrolment code,
  * and signs the app in: the same code, challenge, transaction and recovery-key rules as
  * `enrolWithCode`, for a credential of kind `device`. Its later assertions must carry clientData
- * type `eido.device.get`.
+ * type `eido.device.login` to sign in or step up, and `eido.device.get` to approve.
  */
 export function enrolDeviceWithCode(
   db: DatabaseSync,

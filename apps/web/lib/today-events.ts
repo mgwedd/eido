@@ -199,8 +199,9 @@ export type UnavailableCause = Extract<
 
 /**
  * The banner text for an unavailable Apple Calendar, by cause. Only refused access asks the owner
- * to change a permission (the design's copy). The other two state what core knows, in plain
- * words; the design has no copy for them yet.
+ * to change a permission (the design's copy). The others state what core knows, in plain words; the
+ * design has no copy for them yet. Core gives `not_synced` only for a day a client asks for by date,
+ * which the web does not do; the reply's type still carries it.
  */
 export function unavailableMessage(cause: UnavailableCause): string {
   switch (cause) {
@@ -210,6 +211,8 @@ export function unavailableMessage(cause: UnavailableCause): string {
       return "Apple Calendar isn't responding right now."
     case "open":
       return "Apple Calendar isn't responding. eido has paused reading it after repeated failures."
+    case "not_synced":
+      return "eido hasn't read this day from Apple Calendar."
   }
 }
 

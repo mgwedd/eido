@@ -117,6 +117,51 @@ describe("confirmExtractionField", () => {
     expect(obligations[0]?.dueAt).toBe("2026-12-01")
   })
 
+  test("confirms a value only while it is the one that was shown", async () => {
+    const id = await insertExtraction(db, {
+      docId: docA,
+      schema: "extracted-fields",
+      status: "extracted",
+      fields: baseFields,
+      confidence: { action: 0.5, party: 0.95, amount: 0.5, due_date: 0.95 },
+      model: "test-model",
+      createdAt: "2026-11-01T00:00:00.000Z",
+    })
+    const stored = () =>
+      db.prepare("SELECT fields_json FROM extractions WHERE id = ?").get(id)
+    const before = stored()
+    const typed = { amount_minor: 10000, currency: "USD" }
+    for (const shown of [
+      { raw: "$100.00", typed: { amount_minor: 1000, currency: "USD" } },
+      { raw: "$100.00", typed: { amount_minor: 10000, currency: "CAD" } },
+      { raw: "$100.00" },
+      { raw: "$10.00", typed },
+    ])
+      await expect(
+        confirmExtractionField(db, { extractionId: id, field: "amount", shown })
+      ).rejects.toMatchObject({ code: "value_changed" })
+    expect(stored()).toEqual(before)
+
+    // Asked twice, as after a lost answer.
+    for (const now of ["2026-11-02T10:00:00.000Z", "2026-11-02T10:01:00.000Z"])
+      expect(
+        await confirmExtractionField(db, {
+          extractionId: id,
+          field: "amount",
+          shown: { raw: "$100.00", typed },
+          now,
+        })
+      ).toMatchObject({ ok: true, confirmedAt: now })
+    // A field that eido made nothing of holds only its words.
+    expect(
+      await confirmExtractionField(db, {
+        extractionId: id,
+        field: "action",
+        shown: { raw: "Pay invoice", typed: null },
+      })
+    ).toMatchObject({ ok: true, extractionConfirmed: true })
+  })
+
   test("confirms with edited amount string or object", async () => {
     const id = await insertExtraction(db, {
       docId: docA,

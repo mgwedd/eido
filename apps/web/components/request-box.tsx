@@ -14,7 +14,7 @@ import { unreadApps, type CoreApiProposalResponse } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Trace, TraceIcon, TraceLine } from "@eido/ui/components/trace"
 import { OutcomeLine, ProblemLine, RunningLine } from "@/components/trace-lines"
-import { MODEL_DOWN_TEXT } from "@/lib/ask"
+import { MODEL_DOWN_TEXT, UNCONFIRMED_TEXT } from "@/lib/ask"
 import { goToUnlock } from "@/lib/auth/unlock"
 import {
   proposalOutcome,
@@ -175,7 +175,8 @@ const LIST_CHOICES = {
  * reply or found nothing to do. The owner's words can still be kept as a to-do.
  */
 function canKeepAsTodo(outcome: RequestOutcome): boolean {
-  if (outcome.status === "unreachable") return false
+  if (outcome.status === "unreachable" || outcome.status === "unconfirmed")
+    return false
   if (outcome.status !== "answered") return true
   // Kept as written, a request would add again the part that was proposed.
   const { status, intents } = outcome.response
@@ -230,6 +231,8 @@ function OutcomeBody({
         Can&apos;t reach eido on the Mac. Nothing was proposed.
       </ProblemLine>
     )
+  if (outcome.status === "unconfirmed")
+    return <ProblemLine>{UNCONFIRMED_TEXT}</ProblemLine>
   if (outcome.status === "model_down")
     return <ProblemLine>{MODEL_DOWN_TEXT} Nothing was proposed.</ProblemLine>
   if (outcome.status === "limited")

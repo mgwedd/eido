@@ -1,6 +1,5 @@
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
-import { issueNonce } from "../approvals"
 import { renewable, renewIntent } from "../intents"
 import type { RenewResult } from "../intents"
 import { sendRefusalNow } from "../messages/proposal"
@@ -79,5 +78,5 @@ export async function again(
   const result = renewIntent(state.db, state.policy, id, at, messagesRefusal)
   if (!result.ok) return REFUSALS[result.code]
   if (result.created) state.push?.notifyPending()
-  return prepared(state, issueNonce(state.db, result.intentId, now()))
+  return prepared(state, result.intentId, now)
 }

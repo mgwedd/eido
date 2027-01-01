@@ -10,7 +10,6 @@ import {
 import type { GateAccessRules, KnownPerson } from "@eido/schemas"
 import { APPLE_CONNECTOR } from "../apple/apple-routes"
 import { resendApproved } from "../altered-approval"
-import { issueNonce } from "../approvals"
 import { runProblem } from "../decisions/run"
 import { stepRules } from "../decisions/step-rules"
 import { createExecutor } from "../executor"
@@ -173,10 +172,11 @@ function made(
       transition(s.db, id, "executed", "executor")
     },
     /** What the owner's screen gets for the card, and what they sign. */
-    card: (id: string) => {
-      const reply = prepared(
+    card: async (id: string) => {
+      const reply = await prepared(
         { db: s.db, policy: s.policy, webAuthn: WEBAUTHN },
-        issueNonce(s.db, id)
+        id,
+        () => new Date()
       )
       const card = validateGatePrepareApproval(reply.body)
       if (!card.ok) throw new Error(card.errors.join("; "))
@@ -218,7 +218,7 @@ describe("a proposal with stand-ins", () => {
       body: "Hi Dana Whitlock,\n\nAvery Quinn can come at ten.",
     }
     expect(m.payload(email.id)).toMatchObject({ args })
-    const card = m.card(email.id)
+    const card = await m.card(email.id)
     expect(JSON.parse(card.payload)).toMatchObject({
       kind: "email.send",
       from: "owner@example.invalid",
@@ -384,7 +384,7 @@ describe("a proposal with stand-ins", () => {
       expect(pendingIntents(m.s.db)[0]).not.toHaveProperty("rationale")
       const said = await m.call("proposal_status", { proposalIds: [id] })
       expect(JSON.stringify(said)).not.toMatch(/eido filled in|Whitlock/)
-      return m.card(id).rationale?.split("asked for it. ")[1]
+      return (await m.card(id)).rationale?.split("asked for it. ")[1]
     }
     const [dana] = KNOWN
     if (dana === undefined) throw new Error("nobody")
@@ -411,7 +411,7 @@ describe("a proposal with stand-ins", () => {
       to: [DANA],
       body: "The gate code is 4417 this week.",
     })
-    const { rationale = "", warnings } = m.card(id)
+    const { rationale = "", warnings } = await m.card(id)
     expect(warnings).toEqual([
       "The text may hold a password, a code or an account number.",
       filledIn,
@@ -433,7 +433,7 @@ describe("a proposal with stand-ins", () => {
       "approver"
     )
     if (!edited.ok) throw new Error(edited.code)
-    expect(m.card(edited.intentId).warnings).toEqual(warnings?.slice(1))
+    expect((await m.card(edited.intentId)).warnings).toEqual(warnings?.slice(1))
     expect(pendingIntents(m.s.db)[0]).not.toHaveProperty("rationale")
   })
 
@@ -445,28 +445,31 @@ describe("a proposal with stand-ins", () => {
       body: `Could ${DANA} and ${AVERY} come at ten?`,
     })
     const { kind, connector, from } = m.payload(id) as Record<string, string>
-    const after = (id: string, to: string, body: string) => {
+    const after = async (id: string, to: string, body: string) => {
       const args = { to: [to], subject: "Saturday", body }
       const next = { kind, connector, from, args }
       const edited = editIntent(m.s.db, m.s.policy, id, next, "approver")
       if (!edited.ok) throw new Error(edited.code)
-      return { id: edited.intentId, warnings: m.card(edited.intentId).warnings }
+      return {
+        id: edited.intentId,
+        warnings: (await m.card(edited.intentId)).warnings,
+      }
     }
     const only = (who: string) =>
       `Claude knows this person only by a stand-in. eido filled in ${who}. Check that it is the right person.`
     // In the text, though it no longer goes to them.
     const avery = "avery@blueheron.example"
-    const first = after(id, avery, "Could dana whitlock come?")
+    const first = await after(id, avery, "Could dana whitlock come?")
     expect(first.warnings).toEqual([
       expect.stringContaining(
         'filled in "Dana Whitlock", dana@yard.example; "Avery Quinn", avery@blueheron.example.'
       ),
     ])
-    const second = after(first.id, avery, "At ten?")
+    const second = await after(first.id, avery, "At ten?")
     expect(second.warnings).toEqual([
       only('"Avery Quinn", avery@blueheron.example'),
     ])
-    const third = after(second.id, "cy@example.com", "At ten?")
+    const third = await after(second.id, "cy@example.com", "At ten?")
     expect(third.warnings ?? []).toEqual([])
   })
 
@@ -475,14 +478,14 @@ describe("a proposal with stand-ins", () => {
     const m = made(fakePeople([...KNOWN, max]), { rules: closed })
     const { id } = await m.email({ to: [DANA], cc: ["[Person KQR37]"] })
     const { args, ...intent } = m.payload(id) as Record<string, object>
-    const warned = (id: string) => m.card(id).warnings?.at(-1)
-    expect(warned(id)).toBe(
+    const warned = async (id: string) => (await m.card(id)).warnings?.at(-1)
+    expect(await warned(id)).toBe(
       "Your rules do not let Claude write to one of these people, and Claude could not know it."
     )
     const next = { ...intent, args: { ...args, cc: [] } }
     const edited = editIntent(m.s.db, m.s.policy, id, next, "approver")
     if (!edited.ok) throw new Error(edited.code)
-    expect(warned(edited.intentId)).toBe(
+    expect(await warned(edited.intentId)).toBe(
       "Your rules do not let Claude write to this person, and Claude could not know it."
     )
   })
@@ -491,7 +494,8 @@ describe("a proposal with stand-ins", () => {
     const m = made(undefined, { rules: mailRules(2) })
     m.send((await m.email({ to: ["kim@yard.example"] })).id)
     const said = async (to: string) =>
-      m.card((await m.email({ to: [to], subject: "Sunday" })).id).rationale
+      (await m.card((await m.email({ to: [to], subject: "Sunday" })).id))
+        .rationale
     expect(await said("max@yard.example")).toContain("later emails")
     expect(await said(DANA)).not.toContain("later emails")
   })
@@ -507,7 +511,7 @@ describe("a proposal with stand-ins", () => {
       title: "Party",
       checklist: people.slice(0, 50).map((person) => table.give(person)),
     })
-    expect(m.card(id).rationale).toMatch(
+    expect((await m.card(id)).rationale).toMatch(
       /"N{60}", p{50}0@yard\.example; .* and 43 more\. Check/
     )
   })
@@ -532,11 +536,11 @@ describe("a proposal with stand-ins", () => {
 
     const [dana, avery] = pendingIntents(m.s.db).map(({ id }) => id)
     if (dana === undefined || avery === undefined) throw new Error("not stored")
-    expect(m.card(dana).rationale).toMatch(
+    expect((await m.card(dana)).rationale).toMatch(
       /Check that it is the right person\. Your rules do not let Claude write to this person, and Claude could not know it\.$/
     )
-    expect(m.card(avery).rationale).not.toContain("Your rules do not")
-    expect(m.card(dana).confirm).toBe("passkey")
+    expect((await m.card(avery)).rationale).not.toContain("Your rules do not")
+    expect((await m.card(dana)).confirm).toBe("passkey")
     // It does not go with the rules, and the owner's yes to it holds.
     expect(expireAllClosed(m.s.db)).toBe(0)
     expect(waitingSteps(m.s.db, stepRules(m.s.db))).toEqual([])
@@ -829,11 +833,11 @@ describe("a proposal with stand-ins that was altered and is put up again", () =>
   it("keeps what tells it apart, whom it goes to unseen, and the owner's note", async () => {
     const m = made(undefined, { rules: closed })
     const { id } = await m.email({ to: [DANA], body: `At ten, ${AVERY}?` })
-    const before = m.card(id)
+    const before = await m.card(id)
     const next = (await altered(m, id))()
     for (const key of ["party", "wording", "written", "filled_in"])
       expect(m.row(next)?.[key], key).toBe(m.row(id)?.[key])
-    expect(m.card(next).warnings).toEqual(before.warnings)
+    expect((await m.card(next)).warnings).toEqual(before.warnings)
     // It is the reader's own proposal still, and the same words are this one, by the id it has.
     expect(
       await m.email({ to: [DANA], body: `At ten, ${AVERY}?` })
@@ -847,7 +851,7 @@ describe("a proposal with stand-ins that was altered and is put up again", () =>
       "approver"
     )
     if (!edited.ok) throw new Error(edited.code)
-    expect(m.card(edited.intentId).warnings).toEqual(before.warnings)
+    expect((await m.card(edited.intentId)).warnings).toEqual(before.warnings)
   })
 
   it("is refused when what it holds of stand-ins cannot be read", async () => {
@@ -872,7 +876,7 @@ describe("a proposal with stand-ins that was altered and is put up again", () =>
       const guess = await m.email({ to: [address], body: "At ten?" })
       m.send(guess.id)
       const next = again()
-      const { warnings } = m.card(next)
+      const { warnings } = await m.card(next)
       const kept = expireAgain(m.s.db, next)
       m.send(next)
       const said = await m.call("proposal_status", { proposalIds: [id] })
@@ -900,7 +904,7 @@ describe("a proposal with stand-ins that was altered and is put up again", () =>
     m.send((await m.email({ to: [DANA], body: "At ten?" })).id)
     const next = again()
     expect(expireAgain(m.s.db, next)).toBe(false)
-    expect(m.card(next)).toMatchObject({
+    expect(await m.card(next)).toMatchObject({
       rationaleFrom: "gate",
       warnings: [AGAIN_NOTE],
     })
@@ -922,7 +926,7 @@ describe("a proposal with stand-ins that was altered and is put up again", () =>
     const again = await altered(m, own.intentId)
     const next = again()
     await m.email({ to: [DANA], body: "At ten?" })
-    expect(m.card(next)).not.toHaveProperty("warnings")
+    expect(await m.card(next)).not.toHaveProperty("warnings")
     expect(expireAgain(m.s.db, next)).toBe(true)
   })
 
@@ -982,15 +986,17 @@ describe("a proposal with stand-ins that lapsed", () => {
 
   it("keeps what tells it apart, whom it goes to unseen, and the owner's note once it is put up again", async () => {
     const m = made(undefined, { rules: closed })
-    const before = m.card(
-      (await m.email({ to: [DANA], body: `At ten, ${AVERY}?` })).id
+    const before = (
+      await m.card(
+        (await m.email({ to: [DANA], body: `At ten, ${AVERY}?` })).id
+      )
     ).warnings
     const { id, later } = await lapsed(m)
     const again = renewIntent(m.s.db, m.s.policy, id, later)
     if (!again.ok) throw new Error(again.code)
     for (const key of ["party", "wording", "written", "filled_in"])
       expect(m.row(again.intentId)?.[key], key).toBe(m.row(id)?.[key])
-    expect(m.card(again.intentId).warnings).toEqual(
+    expect((await m.card(again.intentId)).warnings).toEqual(
       expect.arrayContaining([...(before ?? [])])
     )
     expect(
@@ -1011,9 +1017,9 @@ describe("a proposal with stand-ins that lapsed", () => {
       const again = renewIntent(m.s.db, m.s.policy, id, later)
       if (!again.ok) throw new Error(again.code)
       expect(expireAgain(m.s.db, again.intentId)).toBe(false)
-      expect(m.card(again.intentId).warnings?.includes(AGAIN_NOTE)).toBe(
-        address === "dana@yard.example"
-      )
+      expect(
+        (await m.card(again.intentId)).warnings?.includes(AGAIN_NOTE)
+      ).toBe(address === "dana@yard.example")
     }
   })
 
@@ -1056,10 +1062,12 @@ describe("what the owner decided about an email with stand-ins", () => {
     const { id } = await m.email({ to: [DANA] })
     transition(m.s.db, id, "rejected", "approver")
     const again = await m.email({ to: [DANA], body: "At eleven?" })
-    expect(m.card(again.id).warnings).toContain(TURNED_DOWN)
+    expect((await m.card(again.id)).warnings).toContain(TURNED_DOWN)
     const outright = await m.email({ to: ["dana@yard.example"] })
     // Core reads the note of this one.
-    expect(m.card(outright.id).warnings ?? []).not.toContain(TURNED_DOWN)
+    expect((await m.card(outright.id)).warnings ?? []).not.toContain(
+      TURNED_DOWN
+    )
   })
 })
 

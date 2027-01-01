@@ -6,6 +6,8 @@ import type { SendMailOptions } from "nodemailer"
 import type { Vault } from "../vault/vault"
 import type { BridgeConfig } from "./config"
 import { sendOutcomeUnknown } from "../mail-send"
+import { mailSummary } from "../mail-summary"
+import type { MailSummary } from "../mail-summary"
 import { BridgeError, notOpened, smtpError, smtpRefused } from "./errors"
 import { messageIdOf } from "./headers"
 import { readRows } from "./rows"
@@ -143,6 +145,11 @@ export interface ProtonBridge {
    * taken for the approved one.
    */
   find(messageId: string, sha256?: string): Promise<FoundMessage | undefined>
+  /**
+   * Subject, sender and date of each message, by id: the one `locate` finds. Only envelopes are
+   * read. A message that is not there is left out.
+   */
+  summaries(messageIds: readonly string[]): Promise<Map<string, MailSummary>>
   /**
    * Whether anyone wrote in the thread of this message after `since`: a message in the searched
    * folders or in Sent whose References or In-Reply-To names the thread's root, the message this
@@ -717,6 +724,45 @@ export function createProtonBridge({
               return true
         }
         return false
+      }),
+
+    summaries: (messageIds) =>
+      withImap(async (client) => {
+        const found = new Map<string, MailSummary>()
+        for (const id of messageIds) {
+          const [ref] = await candidates(client, id)
+          if (ref === undefined) continue
+          const lock = await client.getMailboxLock(ref.folder, {
+            readOnly: true,
+          })
+          try {
+            const [message] = await client.fetchAll(
+              String(ref.uid),
+              { uid: true, envelope: true },
+              { uid: true }
+            )
+            const envelope = message?.envelope
+            if (envelope === undefined || message?.uid !== ref.uid) continue
+            const [sender] = envelope.from ?? []
+            const from = [
+              sender?.name,
+              sender?.address === undefined ? undefined : `<${sender.address}>`,
+            ]
+              .filter((part) => part !== undefined && part !== "")
+              .join(" ")
+            found.set(
+              id,
+              mailSummary({
+                subject: envelope.subject,
+                from,
+                date: envelope.date,
+              })
+            )
+          } finally {
+            lock.release()
+          }
+        }
+        return found
       }),
 
     appendDraft: (raw) =>

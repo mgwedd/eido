@@ -165,6 +165,16 @@ describe("readAskStream", () => {
     expect(end).toEqual({ status: "error", reason: "busy" })
   })
 
+  test("an unconfirmed change keeps its own reason", async () => {
+    const unconfirmed = { error: { code: "unconfirmed", message: "x" } }
+    expect(
+      await readAskStream(
+        body([event("error", unconfirmed)]),
+        collect().hearing
+      )
+    ).toEqual({ status: "error", reason: "unconfirmed" })
+  })
+
   test("a session that ended while the answer was written says so", async () => {
     const end = await readAskStream(
       body([

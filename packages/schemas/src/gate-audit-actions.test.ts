@@ -41,6 +41,14 @@ describe("gateAuditActionLabel", () => {
       "undo.refused.item_changed",
       "Not undone: the item changed in Things since eido changed it",
     ],
+    [
+      "undo.refused.item_unreadable",
+      "Not undone: eido could not read the item in Things",
+    ],
+    [
+      "execute.failed.old_text_not_kept",
+      "Did not work: what stood there could not be kept for Undo",
+    ],
     ["execute.failed.upstream_error", "Did not work"],
     [
       "routine.refused.account",

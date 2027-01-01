@@ -22,6 +22,7 @@ import {
   SheetTitle,
 } from "@eido/ui/components/sheet"
 import { Skeleton } from "@eido/ui/components/skeleton"
+import { ApprovalAbout, ApprovalNotes } from "@/components/approval-about"
 import {
   AskedBy,
   BodyLoadedProvider,
@@ -54,6 +55,7 @@ import { FlowLine } from "@/components/things/marks"
 import { OutcomeLine, ProblemLine, RunningLine } from "@/components/trace-lines"
 import { useKeydown } from "@/hooks/use-keydown"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
+import { heldBecause, saysMore, warnsAnew } from "@/lib/approval/about"
 import { useSecondPressOver } from "@/hooks/use-second-press"
 import {
   prepareApproval,
@@ -453,6 +455,7 @@ function OpenApproval({
     !isConfirm &&
     readable &&
     prepared !== undefined &&
+    heldBecause(prepared) === undefined &&
     bodies.isLoaded(prepared) &&
     !busy &&
     !offline &&
@@ -571,13 +574,14 @@ function OpenApproval({
           .join(" "),
       })
     }
-    const shown = prepared.warnings ?? []
-    if (result.value.warnings?.some((warning) => !shown.includes(warning))) {
-      // The edit gave the gate something to warn of, and nothing is signed unseen.
+    // The gate judged the edited one again, and nothing it says now is signed unseen.
+    if (saysMore(result.value, prepared)) {
       setEditOpen(false)
       return onReplaced(
         result.value.intentId,
-        "Edit saved. It has a warning now, so it still waits."
+        warnsAnew(result.value, prepared)
+          ? "Edit saved. It has a warning now, so it still waits."
+          : "Edit saved. Read it again before you approve."
       )
     }
     const signed = await confirmStep(result.value)
@@ -610,8 +614,7 @@ function OpenApproval({
     setAction({ status: "signing" })
     const result = await confirmFieldIntent(
       prepared,
-      confirmData.extractionId,
-      confirmData.field,
+      confirmData,
       correction ?? undefined
     )
     if (result.ok)
@@ -807,6 +810,7 @@ function OpenApproval({
                       })}
                 />
               </BodyLoadedProvider>
+              <ApprovalAbout prepared={prepared} />
             </WholeProvider>
           </QueueFactsProvider>
           <WhyItWaits of={prepared} />
@@ -856,6 +860,9 @@ function OpenApproval({
         </div>
       ) : null}
       <NotShown />
+      {prepared && readable ? (
+        <ApprovalNotes prepared={prepared} onRetry={readAgain} />
+      ) : null}
       {mayApprove && strength === "tap" ? (
         <p id={`effect-${intent.id}`} className="text-sm text-muted-foreground">
           {tapEffect([intent.kind])}

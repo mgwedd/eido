@@ -207,6 +207,7 @@ async function proposeRoute(
     }
   }
   const result = propose(gate.db, gate.policy, {
+    ...(proposal.id === undefined ? {} : { id: proposal.id }),
     intent: proposal.intent,
     ...(messages === undefined ? {} : { messages }),
     origin: proposal.origin,
@@ -220,6 +221,8 @@ async function proposeRoute(
     ...(proposal.rationale === undefined
       ? {}
       : { rationale: proposal.rationale }),
+    ...(proposal.spoken === undefined ? {} : { spoken: proposal.spoken }),
+    ...(proposal.waits === undefined ? {} : { waits: proposal.waits }),
     ...(proposal.injection === undefined
       ? {}
       : { injection: proposal.injection }),
@@ -257,7 +260,9 @@ async function proposeRoute(
     )
       gate.notifyPending?.()
     if (result.tier === "auto" && execute !== undefined) {
-      await execute(result.intentId)
+      // The intent is stored, so the answer says how far it got and never that it failed: one that
+      // was started and has no end is listed for the owner to settle.
+      await execute(result.intentId).catch(() => undefined)
     }
     const stored: GateProposeResult = {
       id: result.intentId,
