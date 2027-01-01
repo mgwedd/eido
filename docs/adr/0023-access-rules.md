@@ -216,6 +216,10 @@ The first promise is that eido always looks for them and always hides what it fi
 
 eido suggests a change to a rule from how the owner answered, counting answers and quoting nothing. After eight changes of one kind that they opened, read and approved within thirty days, with none turned down or edited, it offers to ask less, and only for a kind that a tap approves and that may run unasked. After four, all turned down, it offers to stop them. A change they edited is not one they turned down: they wanted it, in their own words, so neither is offered then. What ended without them, because it closed or came too late, does not count. An approval less than three seconds after the card was opened does not count. A suggestion does nothing by itself: asking less is an opening, which the owner signs. One that was declined is not offered again.
 
+### Amendment: an overview of many mails
+
+An assistant's question can be narrowed to some of the mails (#1460, ADR 0018). It draws on a mail only where this function gives that party a summary of it or more, so a mail that is closed, or whose subject is kept back, adds nothing and is not pointed out. `about` matches only the words the party is given of a mail, and `days` goes only by dates it is given. The answer is still held to the shortest summary allowed of anything it drew on, so an overview for a reader who gets summaries can be short. Neither this nor `look` uses a model outside the Mac.
+
 ## What this borrows
 
 - **From policy languages** such as XACML, Rego and Cedar: rules are data, kept apart from the code that enforces them; one place decides and many places ask; the stricter answer wins where rules clash; and two sets of rules can be compared, so "does this open anything" has an answer before the change is made.

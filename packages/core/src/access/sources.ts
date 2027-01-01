@@ -7,29 +7,36 @@ import {
   maskParts,
   maskText,
   maskedText,
+  searchWords,
   seeZone,
+  summaryCap,
   tokenize,
   widest,
   withoutPlace,
   wordsHeld,
 } from "@eido/schemas"
 import type {
+  AccessArea,
   AccessDecision,
   GateAssistantApart,
   GateAssistantAskAnswer,
+  GateAssistantMailScope,
   MaskOptions,
 } from "@eido/schemas"
-import type { AskAccess, SourceView } from "../ask/types"
+import type { AskAccess, OpenHits, SourceView } from "../ask/types"
 import { inPeriod } from "../index/search"
 import { sourcesOf } from "./areas"
+import { readSummary } from "./cache"
 import { parseAddress } from "../propose/draft-recipients"
 import { factsOf } from "./facts"
 import { listedOn } from "./listed"
 import { judgedUnit } from "./model"
 import type { AccessModel } from "./model"
+import { owedPlaces } from "./owed"
 import { onStep } from "./pace"
 import { accessTo, judgementsFor, namesSensitive, topicsIn } from "./rules"
 import type { AccessRules } from "./rules"
+import { summaryLength } from "./summary"
 import { MAX_TEXT, breathe, namesOn, readOf } from "./text"
 import { matchesOf } from "./topics"
 import type { AccessTopic } from "./topics"
@@ -43,12 +50,26 @@ import type { AccessUnit, Candidate, PlacedUnit, UnitReader } from "./units"
 // again from the facts, and hides in the answer what looks like something the owner hides: it is not
 // told who is on a source. What the party itself wrote by stand-in is left out too, with the replies
 // to it (ADR 0025): the model would read who they are, and "yes" is an answer.
+//
+// A question with a `mail` scope draws on those mails and nothing else, through the same code: only
+// which mails are looked at differs. They are read newest first, each as the summary kept of it for
+// this reader where there is one, so that many fit in one prompt.
 
 /** How often a word in the title counts, and how many words an ordinary text has: for ranking. */
 const TITLE_COUNTS = 5
 const USUAL_WORDS = 300
 /** An answer in its own words is a summary, so less than one opens no source. */
 const ANSWER_FROM = 30
+/** The most mails one scoped question reads, the newest ones. */
+export const SCOPE_MAILS = 20
+const SCOPE_DAYS = 30
+/** The furthest back a scope goes, also for a mail whose date the reader does not get. */
+const SCOPE_MOST_DAYS = 365
+const DAY_MS = 86_400_000
+const SCOPE_NOTE =
+  "These are mails the question was narrowed to, the newest of them. There may be others."
+/** The longest summary there is, for a reader who may have every word. */
+const LONGEST_SUMMARY = 4_000
 
 export type UsedSource = GateAssistantAskAnswer["used"][number]
 
@@ -71,6 +92,9 @@ export function createAskSources(deps: {
   wanted?: (unit: PlacedUnit, topics: readonly AccessTopic[]) => void
   /** Stands in for the length of a search's step. */
   stepMs?: number
+  /** The mails the question is answered over. Without it, everything is searched. */
+  scope?: GateAssistantMailScope | undefined
+  now?: () => number
 }): AskSources {
   const { db, reader, model, party } = deps
   const { layers, terms, flags } = deps.rules
@@ -249,6 +273,7 @@ export function createAskSources(deps: {
 
   type Open = {
     unit: AccessUnit
+    level: AccessDecision
     view: SourceView
     passwords: readonly string[]
     /** Closed while the model has not said what it is about. */
@@ -289,6 +314,7 @@ export function createAskSources(deps: {
     const passwords = reader.passwordsOf(unit)
     return {
       unit,
+      level,
       view: viewOf(unit, level, passwords),
       passwords,
       closed,
@@ -296,65 +322,206 @@ export function createAskSources(deps: {
     }
   }
 
-  const access: AskAccess = {
-    sources: ACCESS_AREAS.filter(
-      (area) => widest(layers, area, party).see >= ANSWER_FROM
-    ).flatMap(sourcesOf),
-    async search(query, enough) {
-      const answer = await onStep(
-        deps.signal,
-        async (over) => {
-          const words = [...new Set(tokenize(query.terms.join(" ")))]
-          const { found, spelled } = reader.candidates(words, access.sources)
-          const byItem = new Map<string, Open | undefined>()
-          const hits: { candidate: Candidate; open: Open }[] = []
-          for (const candidate of found) {
-            if (hits.length >= enough) break
-            await breathe()
-            if (over.aborted) break
-            const placed = reader.placed({
-              kind: "document",
-              sha256: candidate.sha256,
+  /** Every item found so far, so that no other one is read twice. */
+  const byItem = new Map<string, Open | undefined>()
+
+  /**
+   * An item at a place that holds every word in what the party is given of it, and that it may be
+   * answered from now. `dated` is whether it is in the time asked for, going by a date it is given.
+   */
+  function hitAt(
+    sha256: string,
+    placed: PlacedUnit,
+    words: readonly string[],
+    dated: (open: Open) => boolean
+  ): { item: string; open: Open } | undefined {
+    const item = keyOf(placed)
+    if (!byItem.has(item)) byItem.set(item, opened(placed))
+    const open = byItem.get(item)
+    if (
+      open === undefined ||
+      !dated(open) ||
+      fitOf(sha256, open, words) === undefined
+    )
+      return undefined
+    if (open.needed !== undefined) unjudged.set(item, [placed, open.needed])
+    return open.closed ? undefined : { item, open }
+  }
+
+  /** Answers on a whole step, and only then asks for what was not judged. */
+  async function timed(
+    find: (over: AbortSignal) => Promise<OpenHits>
+  ): Promise<OpenHits> {
+    const answer = await onStep(deps.signal, find, deps.stepMs)
+    // Only now, so that nothing else runs while it is timed.
+    for (const [unit, topics] of unjudged.values()) deps.wanted?.(unit, topics)
+    return answer
+  }
+
+  const searchAll: AskAccess["search"] = (query, enough) =>
+    timed(async (over) => {
+      const words = [...new Set(tokenize(query.terms.join(" ")))]
+      const { found, spelled } = reader.candidates(words, access.sources)
+      const hits: { candidate: Candidate; open: Open }[] = []
+      for (const candidate of found) {
+        if (hits.length >= enough) break
+        await breathe()
+        if (over.aborted) break
+        const placed = reader.placed({
+          kind: "document",
+          sha256: candidate.sha256,
+        })
+        if (placed === undefined) continue
+        const hit = hitAt(
+          candidate.sha256,
+          placed,
+          words,
+          // Whoever is not given a date cannot find it by asking for one either.
+          (open) => !open.view.when || inPeriod(candidate.occurredAt, query)
+        )
+        if (hit === undefined) continue
+        itemOf.set(candidate.sha256, hit.item)
+        hits.push({ candidate, open: hit.open })
+      }
+      deps.signal.throwIfAborted()
+      given = [...new Set(hits.flatMap(({ open }) => open.passwords))]
+      // What one gives away may be the word that another was found by.
+      const left = hits.flatMap(({ candidate: { sha256 }, open }) => {
+        const score = fitOf(sha256, open, words)
+        return score === undefined ? [] : [{ sha256, score, open }]
+      })
+      return {
+        hits: left
+          .map(({ sha256, score }) => ({ sha256, score }))
+          .sort((a, b) => b.score - a.score),
+        views: new Map(left.map(({ sha256, open }) => [sha256, open.view])),
+        spelled,
+      }
+    })
+
+  /**
+   * How the model reads a mail of a scope: as the summary kept of it for a reader this is hidden
+   * from, where there is one, and hidden in again as any text is.
+   */
+  function summedView({ unit, level, view }: Open): SourceView {
+    const length = summaryLength(
+      seeZone(level.see) === "summary"
+        ? summaryCap(level.see, unit.length)
+        : LONGEST_SUMMARY
+    )
+    const kept =
+      length === 0
+        ? undefined
+        : readSummary(
+            db,
+            unit,
+            length,
+            { hide: level.hide, terms, flags, listed: listedOn(layers, unit) },
+            model.modelId
+          )
+    return kept === undefined
+      ? view
+      : {
+          ...view,
+          item: (whole) => view.item({ title: whole.title, text: kept.text }),
+        }
+  }
+
+  /**
+   * The mails of a scope, newest first. The words a plan would search for play no part: the scope
+   * is the asker's argument and nothing else.
+   */
+  const searchScope = (
+    { about, days = SCOPE_DAYS, owed }: GateAssistantMailScope,
+    enough: number
+  ): Promise<OpenHits> =>
+    timed(async (over) => {
+      const at = (deps.now ?? Date.now)()
+      const since = new Date(at - SCOPE_MOST_DAYS * DAY_MS)
+      const from = new Date(at - days * DAY_MS).toISOString()
+      const period = { after: { at: from, day: from.slice(0, 10) } }
+      const words = searchWords(about)
+      // Words that come to nothing must not come to every mail.
+      const places =
+        about !== undefined && words.length === 0
+          ? []
+          : reader.refs({
+              area: "email",
+              since,
+              ...(about === undefined ? {} : { about }),
             })
-            if (placed === undefined) continue
-            const item = keyOf(placed)
-            if (!byItem.has(item)) byItem.set(item, opened(placed))
-            const open = byItem.get(item)
-            if (
-              open === undefined ||
-              // Whoever is not given a date cannot find it by asking for one either.
-              (open.view.when && !inPeriod(candidate.occurredAt, query)) ||
-              fitOf(candidate.sha256, open, words) === undefined
+      const waiting =
+        owed === true
+          ? new Set(
+              owedPlaces(db, "email", since, new Date(at)).flatMap((ref) =>
+                ref.kind === "document" ? [ref.sha256] : []
+              )
             )
-              continue
-            if (open.needed !== undefined)
-              unjudged.set(item, [placed, open.needed])
-            if (open.closed) continue
-            itemOf.set(candidate.sha256, item)
-            hits.push({ candidate, open })
-          }
-          deps.signal.throwIfAborted()
-          given = [...new Set(hits.flatMap(({ open }) => open.passwords))]
-          // What one gives away may be the word that another was found by.
-          const left = hits.flatMap(({ candidate: { sha256 }, open }) => {
-            const score = fitOf(sha256, open, words)
-            return score === undefined ? [] : [{ sha256, score, open }]
-          })
-          return {
-            hits: left
-              .map(({ sha256, score }) => ({ sha256, score }))
-              .sort((a, b) => b.score - a.score),
-            views: new Map(left.map(({ sha256, open }) => [sha256, open.view])),
-            spelled,
-          }
-        },
-        deps.stepMs
+          : undefined
+      const hits: { sha256: string; date: string; open: Open }[] = []
+      for (const ref of places) {
+        if (hits.length >= Math.min(enough, SCOPE_MAILS)) break
+        if (ref.kind !== "document" || waiting?.has(ref.sha256) === false)
+          continue
+        await breathe()
+        if (over.aborted) break
+        const placed = reader.placed(ref)
+        if (placed === undefined) continue
+        const date = placed.changed ?? ""
+        const hit = hitAt(
+          ref.sha256,
+          placed,
+          words,
+          (open) =>
+            // A file that came with a mail is not one of the mails.
+            open.unit.within === undefined &&
+            (!open.view.when || inPeriod(date, period))
+        )
+        if (hit === undefined) continue
+        itemOf.set(ref.sha256, hit.item)
+        hits.push({ sha256: ref.sha256, date, open: hit.open })
+      }
+      deps.signal.throwIfAborted()
+      given = [...new Set(hits.flatMap(({ open }) => open.passwords))]
+      // What one gives away may be the word that another was found by.
+      const left = hits.filter(
+        ({ sha256, open }) => fitOf(sha256, open, words) !== undefined
       )
-      // Only now, so that nothing else runs while it is timed.
-      for (const [unit, topics] of unjudged.values())
-        deps.wanted?.(unit, topics)
-      return answer
-    },
+      // Those without a date come after, in an order that says nothing of when they came.
+      left.sort(
+        (a, b) =>
+          Number(b.open.view.when) - Number(a.open.view.when) ||
+          (a.open.view.when
+            ? b.date.localeCompare(a.date)
+            : a.sha256.localeCompare(b.sha256))
+      )
+      return {
+        hits: left.map(({ sha256 }, i) => ({
+          sha256,
+          score: left.length - i,
+        })),
+        views: new Map(
+          left.map(({ sha256, open }) => [sha256, summedView(open)])
+        ),
+        // No passage is picked out: each mail is read from its start.
+        spelled: new Set(),
+      }
+    })
+
+  const { scope } = deps
+  const areas: readonly AccessArea[] =
+    scope === undefined ? ACCESS_AREAS : ["email"]
+  const access: AskAccess = {
+    sources: areas
+      .filter((area) => widest(layers, area, party).see >= ANSWER_FROM)
+      .flatMap(sourcesOf),
+    ...(scope === undefined
+      ? { search: searchAll }
+      : {
+          plan: { terms: [], wants: "summarize" as const },
+          note: SCOPE_NOTE,
+          search: (_query, enough) => searchScope(scope, enough),
+        }),
   }
 
   return {

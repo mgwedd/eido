@@ -48,7 +48,7 @@
               },
               {
                 "title": "GateAssistantAskJob",
-                "description": "A question for core's Ask on the local model only (#1338). The question is the remote assistant's text: core fences it as untrusted material in every prompt. `layers` is the owner's access rules: core leaves out any source they do not open to this party, and the gate checks the ones it used (ADR 0023). `apart` is left out as well.",
+                "description": "A question for core's Ask on the local model only (#1338). The question is the remote assistant's text: core fences it as untrusted material in every prompt. `layers` is the owner's access rules: core leaves out any source they do not open to this party, and the gate checks the ones it used (ADR 0023). `apart` is left out as well. With `mail`, the question is answered over the mails in that scope and over nothing else.",
                 "type": "object",
                 "properties": {
                   "kind": {
@@ -74,6 +74,27 @@
                   },
                   "apart": {
                     "$ref": "gate-assistant-apart.schema.json"
+                  },
+                  "mail": {
+                    "title": "GateAssistantMailScope",
+                    "description": "The mails the question is answered over, as the agent's argument had it. Code builds the scope from this alone. Nothing else is searched, also when nothing is in it.",
+                    "type": "object",
+                    "properties": {
+                      "about": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "days": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 365
+                      },
+                      "owed": {
+                        "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false
                   }
                 },
                 "required": ["kind", "question", "party", "layers"],
