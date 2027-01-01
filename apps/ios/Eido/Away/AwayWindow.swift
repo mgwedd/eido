@@ -68,8 +68,8 @@ final class AwayAnchor: UIView {
         window.rootViewController = content
         // Solid from the start: what it stands over may be a session that waits for the gate's word.
         window.backgroundColor = UIColor(Palette.background)
-        // What is under it is not read out. The first says so for this window's own views only, so the app's
-        // window under it is also taken out of what VoiceOver reads.
+        // What is under it is not read out, and the app's window under it is taken out of the accessibility
+        // elements too: by the first line alone the chat is still among what the interface tests walk.
         window.accessibilityViewIsModal = true
         below?.accessibilityElementsHidden = true
         shown = window
