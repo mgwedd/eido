@@ -502,8 +502,9 @@ fi
 if [[ -z "$PUBLIC_URL" ]]; then
   [[ -n "$TAILSCALE" ]] || die "Tailscale CLI not found; pass --public-url https://<this-mac>.<tailnet>.ts.net"
   # The DNS name is the first "DNSName" after "Self" in tailscale status --json.
+  # awk reads to the end: leaving early would kill tailscale with SIGPIPE.
   DNS_NAME="$("$TAILSCALE" status --json \
-    | awk '/"Self"[[:space:]]*:/ { self = 1 } self && /"DNSName"/ { sub(/.*"DNSName"[[:space:]]*:[[:space:]]*"/, ""); sub(/".*/, ""); print; exit }')"
+    | awk '/"Self"[[:space:]]*:/ { self = 1 } self && !done && /"DNSName"/ { sub(/.*"DNSName"[[:space:]]*:[[:space:]]*"/, ""); sub(/".*/, ""); print; done = 1 }')"
   DNS_NAME="${DNS_NAME%.}"
   [[ -n "$DNS_NAME" ]] || die "Tailscale did not report this Mac's DNS name; is MagicDNS on? Or pass --public-url"
   PUBLIC_URL="https://$DNS_NAME"
