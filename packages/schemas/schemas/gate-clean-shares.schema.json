@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateCleanShares",
+  "description": "The saved texts, newest first.",
+  "type": "object",
+  "properties": {
+    "shares": {
+      "type": "array",
+      "items": {
+        "$ref": "gate-clean-share.schema.json"
+      }
+    }
+  },
+  "required": ["shares"],
+  "additionalProperties": false
+}

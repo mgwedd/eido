@@ -3,12 +3,18 @@ import { act, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { AccessEditor } from "../components/access/access-editor"
+import { NameForm } from "../components/inbox/change-sentence"
 import { KeyForm } from "../components/inference-key-form"
 import { ProtonDriveView } from "../components/proton-drive-view"
 import { QueueEditForm } from "../components/queue-edit-sheet"
 import { UnsavedWorkProvider } from "../components/things/context"
+import RoutinesThing from "../components/things/routines"
+import MemoriesCard from "../components/things/memories"
 import { accessView } from "./fixtures/access"
+import { rentNote, routinesView } from "./fixtures/routines"
+import { memoriesCore } from "./memories-core"
 import { json, stubOwnerGate } from "./owner-gate"
+import { answerFetch } from "./thing-harness"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -49,12 +55,15 @@ const show = (form: ReactNode) =>
   })
 const type = (selector: string, value: string) =>
   act(() => {
-    const input = container.querySelector<HTMLInputElement>(selector)
+    const input = container.querySelector<
+      HTMLInputElement | HTMLTextAreaElement
+    >(selector)
     if (input === null) throw new Error(`no ${selector}`)
-    Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value"
-    )?.set?.call(input, value)
+    const proto =
+      input instanceof HTMLInputElement
+        ? HTMLInputElement.prototype
+        : HTMLTextAreaElement.prototype
+    Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(input, value)
     input.dispatchEvent(new Event("input", { bubbles: true }))
   })
 
@@ -81,6 +90,23 @@ test("an edited proposal, until it is as it was", async () => {
   type(`[id="${title ?? ""}"]`, "Pay the rent")
   expect(unsaved.size).toBe(1)
   type(`[id="${title ?? ""}"]`, "Pay rent")
+  expect(unsaved.size).toBe(0)
+})
+
+test("a name being typed for a group of mail, until it is as it was", async () => {
+  await show(
+    <NameForm
+      label="Group name"
+      initial="Receipts"
+      problem={() => undefined}
+      onSave={() => undefined}
+      onCancel={() => undefined}
+    />
+  )
+  expect(unsaved.size).toBe(0)
+  type("input", "Bills")
+  expect(unsaved.size).toBe(1)
+  type("input", "Receipts")
   expect(unsaved.size).toBe(0)
 })
 
@@ -113,6 +139,45 @@ test("a settings form that something was typed in, a secret too", async () => {
   expect(unsaved.size).toBe(0)
   type('input[type="password"]', "own words")
   expect(unsaved.size).toBe(1)
+})
+
+test("a changed routine and a sentence for a new one, until each is let go of", async () => {
+  answerFetch(({ path }) =>
+    path === "/api/gate/routines" ? routinesView() : undefined
+  )
+  const press = (name: string) =>
+    act(() => {
+      const button = [...container.querySelectorAll("button")].find((one) =>
+        one.textContent.startsWith(name)
+      )
+      if (button === undefined) throw new Error(`no ${name}`)
+      button.click()
+    })
+  await show(<RoutinesThing params={{ routine: rentNote.id }} size="card" />)
+  press("alert me")
+  expect(unsaved.size).toBe(0)
+  press("Show it quietly")
+  press("All routines")
+  expect(unsaved.size).toBe(1)
+  press("Note to the landlord")
+  press("Discard")
+  expect(unsaved.size).toBe(0)
+  press("All routines")
+  press("New routine")
+  type("textarea", "Every Friday, look up what waits")
+  expect(unsaved.size).toBe(1)
+  press("All routines")
+  expect(unsaved.size).toBe(0)
+})
+
+test("a memory being written, until the box is empty again", async () => {
+  memoriesCore()
+  await show(<MemoriesCard params={{}} size="card" />)
+  expect(unsaved.size).toBe(0)
+  type("input", "I like tea")
+  expect(unsaved.size).toBe(1)
+  type("input", "")
+  expect(unsaved.size).toBe(0)
 })
 
 test("a provider's key, until it was sent and the field is empty again", async () => {

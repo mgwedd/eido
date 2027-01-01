@@ -14,7 +14,7 @@ import {
 
 // What eido recommends when the owner draws a line (ADR 0023). Said once, and it stops nothing.
 
-const RISKY: readonly AccessArea[] = ["money", "texts"]
+const RISKY: readonly AccessArea[] = ["money", "texts", "memories"]
 
 /** What to say about a line that was just drawn, or undefined when there is nothing to add. */
 export function adviceFor(
@@ -37,7 +37,10 @@ export function adviceFor(
     parts.topic !== undefined &&
     areasFor(parts).some((area) => RISKY.includes(area))
   )
-    return "Not recommended in Money or Texts. It’s your choice."
+    return "Not recommended in Money, Texts or Memories. It’s your choice."
+  // No setting opens these, so any line here says so, however thin.
+  if (thing === areaThing("memories"))
+    return "eido keeps these to itself unless you open them. It’s your choice."
   return level.see >= 30 && thing === areaThing("texts")
     ? "These are other people’s words too. It’s your choice."
     : undefined

@@ -1,4 +1,4 @@
-import type { GateEditRequest } from "@eido/schemas"
+import type { EmailRepliesChoice, GateEditRequest } from "@eido/schemas"
 import { mailAccountValue, parseMailAccount } from "@/lib/queue/mail-account"
 import { recipientDomains, stillUsed } from "@/lib/queue/recipient-domains"
 
@@ -429,11 +429,13 @@ const removedWhenEmpty = (field: EditField) =>
  * sensitivity mark, ids, hashes, flags) is kept as it was. Another From account sets the connector
  * and the address together. How eido counts a domain stays only while the email goes there: one
  * the owner types here was not on the card, so it carries no answer. Switching All day rewrites Starts and Ends too, so
- * the pair stays a valid all-day or timed event. Emptying an optional field removes it.
+ * the pair stays a valid all-day or timed event. Emptying an optional field removes it. `replies`
+ * is what the owner set on the card itself.
  */
 export function buildEditedIntent(
   payload: string,
-  values: Readonly<Record<string, string>>
+  values: Readonly<Record<string, string>>,
+  replies?: EmailRepliesChoice
 ): GateEditRequest["intent"] | undefined {
   const parsed = parse(payload)
   if (parsed === undefined) return undefined
@@ -470,6 +472,7 @@ export function buildEditedIntent(
   return {
     ...whole,
     ...account,
+    ...(replies === undefined ? {} : { replies }),
     ...(domains.length === 0 ? {} : { recipientDomains: domains }),
     args,
   }

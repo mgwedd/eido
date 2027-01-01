@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateCleanType",
+  "description": "The word a stand-in uses for the detail it replaces.",
+  "type": "string",
+  "enum": [
+    "Person",
+    "Company",
+    "Amount",
+    "Date",
+    "Place",
+    "Account",
+    "Number",
+    "Email",
+    "Phone",
+    "Address",
+    "Link",
+    "Private sentence",
+    "Detail"
+  ]
+}

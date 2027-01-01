@@ -3,15 +3,19 @@ import { ChevronRight } from "lucide-react"
 
 import { Exact } from "@/components/exact"
 
-// The one visual rule: solid is so, dashed waits for the owner, a gap or red is stopped.
+// The one visual rule: solid is so (and pulses while it is being done), dashed waits for the
+// owner, a gap or red is stopped, an empty ring is over or not in use. Dashed in grey is still to
+// come.
 
-export type Mark = "so" | "waits" | "stopped" | "past"
+export type Mark = "so" | "busy" | "waits" | "stopped" | "past" | "next"
 
 const DOT: Readonly<Record<Mark, string>> = {
   so: "size-3 bg-flow",
+  busy: "size-3 animate-pulse bg-flow motion-reduce:animate-none",
   waits: "size-3.5 border-2 border-dashed border-wait bg-card",
   stopped: "size-3 border-2 border-destructive bg-card",
   past: "size-3 border-2 border-muted-foreground bg-card",
+  next: "size-3.5 border-2 border-dashed border-muted-foreground bg-card",
 }
 
 /** Decoration only: the row beside it says the same in words. */
@@ -22,6 +26,15 @@ export function Dot({ mark }: { mark: Mark }) {
       data-mark={mark}
       className={`shrink-0 rounded-full ${DOT[mark]}`}
     />
+  )
+}
+
+/** A mark in a column of its own, so what stands beside any of them lines up. */
+export function MarkColumn({ mark }: { mark: Mark }) {
+  return (
+    <span className="flex h-6 w-3.5 shrink-0 items-center justify-center">
+      <Dot mark={mark} />
+    </span>
   )
 }
 
@@ -104,7 +117,10 @@ export function ThingRows(props: React.ComponentProps<"ul">) {
   return <ul {...props} className="flex flex-col divide-y [&>li]:min-w-0" />
 }
 
-/** One row: a mark or icon, a title, one line of detail, and what can be done on the right. */
+/**
+ * One row: a mark or icon, a title, one line of detail, and what can be done on the right. With large
+ * text that goes on a line of its own, so no word of the title is cut in two.
+ */
 export function ThingRow({
   mark,
   title,
@@ -117,15 +133,17 @@ export function ThingRow({
   children?: React.ReactNode
 }) {
   return (
-    <div className="flex min-h-12 items-center gap-3 py-1.5">
-      {mark}
-      <div className="min-w-0 flex-1">
-        <div className="font-medium break-words">{title}</div>
-        {detail !== undefined && (
-          <div className="text-sm break-words text-muted-foreground">
-            {detail}
-          </div>
-        )}
+    <div className="flex min-h-12 flex-wrap items-center justify-end gap-x-3 gap-y-1 py-1.5">
+      <div className="flex min-w-0 flex-1 basis-28 items-center gap-3">
+        {mark}
+        <div className="min-w-0 flex-1">
+          <div className="font-medium break-words">{title}</div>
+          {detail !== undefined && (
+            <div className="text-sm break-words text-muted-foreground">
+              {detail}
+            </div>
+          )}
+        </div>
       </div>
       {children}
     </div>

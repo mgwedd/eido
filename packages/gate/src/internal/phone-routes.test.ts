@@ -45,6 +45,7 @@ import type {
   GateAuditAction,
   GateIntentInjection,
   Intent,
+  StackSetup,
   ConnectorManifest,
 } from "@eido/schemas"
 import type { Body, GateRequest, Handler, Reply } from "./http"
@@ -147,6 +148,8 @@ type Options = {
   query?: URLSearchParams
   undo?: (id: string) => Promise<ExecutionResult>
   execute?: (id: string) => Promise<ExecutionResult>
+  /** Runs after the request is let in and before its body is here. */
+  whileSending?: () => void
 }
 
 async function call(
@@ -190,7 +193,10 @@ async function call(
       ...(options.cookie === undefined ? {} : { cookie: options.cookie }),
       ...(method === "POST" && contentType !== null ? { contentType } : {}),
     },
-    body: () => Promise.resolve(body),
+    body: () => {
+      options.whileSending?.()
+      return Promise.resolve(body)
+    },
   }
   return handler(request)
 }
@@ -1716,6 +1722,18 @@ describe("phoneHandler: session", () => {
     expect((await call("GET", "/approvals", { cookie })).status).toBe(401)
   })
 
+  it("answers 401 when the passkey is revoked while the body is on its way", async () => {
+    enrol(auth)
+    const cookie = await signIn()
+    const narrow = (whileSending?: () => void) =>
+      call("POST", "/control/narrow", { cookie, body: {}, whileSending })
+    expect((await narrow()).status).toBe(400)
+    const late = await narrow(() => {
+      revokeCredential(s.db, "admin", auth.credentialId)
+    })
+    expect(late.status).toBe(401)
+  })
+
   it("refuses a login signed over a challenge it did not issue", async () => {
     enrol(auth)
     const reply = await call("POST", "/auth/login", {
@@ -1939,7 +1957,7 @@ describe("phoneHandler: approvals", () => {
   })
 
   it("says who a waiting email goes to and which file it is, and only on the phone's list", async () => {
-    const DANA = "Dana Whitlock <dana@example.invalid>"
+    const DANA = "dana@example.invalid"
     const others = ["b@example.invalid", "c@example.invalid"]
     const words = { subject: "Secret plan", body: "Whisper this" }
     const long = `${"n".repeat(280)}@example.invalid`
@@ -1967,8 +1985,8 @@ describe("phoneHandler: approvals", () => {
       ],
       [{ kind: "email.draft", args: { to: [], ...words } }, undefined],
       [
-        sample("email.reply", { to: ["b\u202e@example.invalid"] }),
-        "Reply to b\ufffd@example.invalid",
+        sample("email.reply", { to: ["b@example.invalid"] }),
+        "Reply to b@example.invalid",
       ],
       [
         sample("email.forward", { to: [long] }),
@@ -3831,7 +3849,7 @@ describe("phoneHandler: approvals", () => {
 
   describe("edit", () => {
     it("lists an edited one at the time and place it was first asked for", async () => {
-      const askedAt = "2026-10-01T09:00:00.000Z"
+      const askedAt = new Date(Date.now() - 3_600_000).toISOString()
       const original = pendingSend()
       s.db
         .prepare("UPDATE intents SET created_at = ? WHERE id = ?")
@@ -4426,8 +4444,8 @@ describe("phoneHandler: connector re-pin (#97)", () => {
       body: { manifestHash: manifestHash(shown) },
     })
 
-  async function prepare(cookie: string) {
-    const reply = await ask(cookie)
+  async function prepare(cookie: string, shown?: ConnectorManifest) {
+    const reply = await ask(cookie, shown)
     const checked = validateGateRepinPrepared(reply.body)
     if (!checked.ok) throw new Error(`re-pin not prepared: ${reply.status}`)
     return checked.value
@@ -4467,6 +4485,36 @@ describe("phoneHandler: connector re-pin (#97)", () => {
     const { row } = await files()
     expect(row).toMatchObject({ enabled: false, manifestHash: pinnedHash })
     expect(row.drift).toEqual({ added: ["bulk_move"], removed: ["trash_file"] })
+  })
+
+  it("lists all that would change when the tools are the same and only what one may do differs", async () => {
+    enrol(auth)
+    const looser = manifest(
+      "files",
+      FILE_OPS.map((o) =>
+        o.name === "trash_file" ? { ...o, defaultTier: "auto" as const } : o
+      ),
+      2
+    )
+    // Keys in another order are no change.
+    const { breaker, backoff } = looser.health
+    state.reviewedManifest = () => ({ ...looser, health: { breaker, backoff } })
+    expect(
+      disableOutdatedPin(s.db, "files", state.reviewedManifest("files"))
+    ).toBe(true)
+    const { cookie, row } = await files()
+    expect(row).toMatchObject({
+      enabled: false,
+      drift: { added: [], removed: [] },
+      update: {
+        manifestHash: manifestHash(looser),
+        added: [`trash_file: defaultTier "auto"`],
+        removed: [`trash_file: defaultTier "approval"`],
+      },
+    })
+    expect((await prepare(cookie, looser)).payloadHash).toBe(
+      row.update?.manifestHash
+    )
   })
 
   it("prepares a re-pin from the file the reviewed-manifest command writes", async () => {
@@ -5437,6 +5485,12 @@ describe("tierRefusal", () => {
 
 describe("phoneHandler: admin routes (#659)", () => {
   const JOBS = { processes: [], tasks: [] }
+  const SETUP: StackSetup = {
+    install: { platform: "darwin", plane: "single" },
+    facts: [],
+    records: [],
+    repaired: [],
+  }
   const seen: string[] = []
 
   beforeEach(() => {
@@ -5448,7 +5502,6 @@ describe("phoneHandler: admin routes (#659)", () => {
         return Promise.resolve(value)
       }
     state.supervisor = {
-      doctor: answer("doctor", { checks: [] }),
       jobs: answer("jobs", JOBS),
       start: answer("start", JOBS),
       stop: answer("stop", JOBS),
@@ -5460,6 +5513,18 @@ describe("phoneHandler: admin routes (#659)", () => {
       writeSettings: answer("writeSettings", { sha256: null, settings: {} }),
       loginItem: answer("loginItem", { enabled: false }),
       setLoginItem: answer("setLoginItem", { enabled: true }),
+      update: answer("update", { daily: false, looking: false }),
+      lookForUpdate: answer("lookForUpdate", { daily: false, looking: false }),
+      offerUpdateAgain: answer("offerUpdateAgain", {
+        daily: false,
+        looking: false,
+      }),
+      updateSeen: answer("updateSeen", { daily: false, looking: false }),
+      startUpdate: answer("startUpdate", { daily: false, looking: false }),
+      setup: answer("setup", SETUP),
+      recordSetup: answer("recordSetup", SETUP),
+      changeSettings: answer("changeSettings", SETUP),
+      repair: answer("repair", SETUP),
     }
   })
 
@@ -5478,28 +5543,54 @@ describe("phoneHandler: admin routes (#659)", () => {
 
   it.each([
     ["GET", "/admin/stack"],
-    ["GET", "/admin/doctor"],
     ["GET", "/admin/models"],
     ["POST", "/admin/stack/start"],
     ["POST", "/admin/models/small/use"],
     ["GET", "/admin/login-item"],
     ["POST", "/admin/login-item"],
+    ["GET", "/setup"],
+    ["POST", "/setup/records"],
+    ["POST", "/setup/settings"],
+    ["POST", "/setup/repairs"],
   ])("refuses %s %s without a session", async (method, path) => {
     const reply = await call(method, path, { body: { names: ["core"] } })
     expect([reply.status, code(reply)]).toEqual([401, "unauthenticated"])
     expect(seen).toEqual([])
   })
 
-  it("reads the stack, doctor and models with a session alone", async () => {
+  it("shows the setup with a session, and repairs or changes a setting only after a step-up", async () => {
+    enrol(auth)
+    const cookie = await signIn()
+    expect((await call("GET", "/setup", { cookie })).status).toBe(200)
+    const repair = { repair: "start-core" }
+    const body = { set: [{ key: "EIDO_FILES_SYNC", value: "1" }] }
+    for (const [path, wanted] of [
+      ["/setup/repairs", repair],
+      ["/setup/settings", body],
+    ] as const) {
+      const refused = await call("POST", path, { cookie, body: wanted })
+      expect([refused.status, code(refused)]).toEqual([403, "step_up_required"])
+    }
+    expect(seen).toEqual(["setup []"])
+    await elevate(cookie)
+    expect(
+      (await call("POST", "/setup/repairs", { cookie, body: repair })).status
+    ).toBe(202)
+    expect(seen.at(-1)).toBe(`repair ${JSON.stringify([repair])}`)
+    const changed = await call("POST", "/setup/settings", { cookie, body })
+    expect(changed.status).toBe(202)
+    expect(seen.at(-1)).toBe(`changeSettings ${JSON.stringify([body])}`)
+  })
+
+  it("reads the stack and models with a session alone", async () => {
     enrol(auth)
     const cookie = await signIn()
     expect((await call("GET", "/admin/stack", { cookie })).body).toEqual({
       supervisor: "available",
       jobs: JOBS,
     })
-    expect((await call("GET", "/admin/doctor", { cookie })).status).toBe(200)
     expect((await call("GET", "/admin/models", { cookie })).status).toBe(200)
-    expect(seen).toEqual(["jobs []", "doctor []", "models []"])
+    expect(seen).toEqual(["jobs []", "models []"])
   })
 
   it.each([
@@ -5585,8 +5676,8 @@ describe("phoneHandler: admin routes (#659)", () => {
     expect((await call("GET", "/admin/stack", { cookie })).body).toEqual({
       supervisor: "unavailable",
     })
-    const doctor = await call("GET", "/admin/doctor", { cookie })
-    expect([doctor.status, code(doctor)]).toEqual([
+    const models = await call("GET", "/admin/models", { cookie })
+    expect([models.status, code(models)]).toEqual([
       503,
       "supervisor_unavailable",
     ])
@@ -5670,7 +5761,7 @@ describe("phoneHandler: enrolment codes from the web app (#660)", () => {
       cookie,
       body: { approval: first.request },
     })
-    expect(stale.status).toBe(403)
+    expect([stale.status, code(stale)]).toEqual([409, "stale"])
     const used = await call("POST", "/admin/enrolment-codes", {
       cookie,
       body: { approval: second.request },
@@ -5803,6 +5894,20 @@ describe("phoneHandler: Google sign-in (#662)", () => {
     expect(reply.body).toEqual({
       publicKey: getWebSessionPublicKey(s.db),
     })
+  })
+})
+
+describe("GET /auth/web-session", () => {
+  it("invariant: a page can tell that the device behind its cookie was removed", async () => {
+    enrol(auth)
+    const { webSessionToken } = startSession(s.db, auth.credentialId, at)
+    const ask = async (cookie?: string) =>
+      (await call("GET", "/auth/web-session", { cookie })).body
+    const cookie = `a=1; eido_web_session=${webSessionToken}`
+    expect(await ask(cookie)).toEqual({ live: true })
+    expect(await ask()).toEqual({ live: false })
+    s.db.exec(`UPDATE credentials SET revoked_at = '${START.toISOString()}'`)
+    expect(await ask(cookie)).toEqual({ live: false })
   })
 })
 

@@ -1,12 +1,12 @@
 import type { DatabaseSync } from "node:sqlite"
 import { writeQueueFor } from "../db/write-queue"
 import { LIVE_DOCUMENT_PREDICATE } from "../index/heads"
-import { TOPIC_LINE, hideKey, summaryMaker } from "./summary"
+import { TOPIC_LINE, keptAs, summaryMaker } from "./summary"
 import type { HiddenFrom, SummaryReader } from "./summary"
 import { topicKey } from "./topics"
 import type { AccessTopic, Sure } from "./topics"
-import { unitKey } from "./units"
-import type { AccessUnit } from "./units"
+import { memoryVersion, unitKey } from "./units"
+import type { AccessUnit, UnitRef } from "./units"
 
 // What the model on the Mac made of an item, kept beside the index (ADR 0023). A read names the
 // item's version and the topic's definition, so neither an older text nor an older definition is
@@ -69,7 +69,7 @@ export function readSummary(
     .get(
       unitKey(unit),
       unit.version,
-      hideKey(hidden.hide),
+      keptAs(hidden),
       summaryMaker(modelId, hidden),
       length,
       length
@@ -79,10 +79,32 @@ export function readSummary(
     : { cap: Number(row["cap"]), text: String(row["text"]) }
 }
 
+/** Whether everything the item was read from is still there. */
+function isThere(db: DatabaseSync, { ref, version, sources }: Unit): boolean {
+  if (ref.kind === "transaction")
+    return (
+      db
+        .prepare("SELECT 1 FROM transactions WHERE id = ?")
+        .get(ref.transaction) !== undefined
+    )
+  // A memory has no document to go with it: the store drops its row when it goes or changes.
+  if (ref.kind === "memory") {
+    const text = db
+      .prepare("SELECT text FROM memories WHERE id = ?")
+      .get(ref.memory)?.["text"]
+    return typeof text === "string" && memoryVersion(text) === version
+  }
+  const live = db.prepare(
+    `SELECT 1 FROM documents d JOIN document_text t ON t.sha256 = d.sha256
+     WHERE d.sha256 = ? AND ${LIVE_DOCUMENT_PREDICATE}`
+  )
+  return sources.every((sha256) => live.get(sha256) !== undefined)
+}
+
 /**
  * Runs `save` with the item's row at this version, dropping what an older version left. Nothing is
- * kept when a document behind the item went away meanwhile: a text the owner unsent while the
- * model was reading it must not come back as a summary.
+ * kept when what is behind the item went away meanwhile: a text the owner unsent, or a memory they
+ * deleted or changed, while the model was reading it must not come back as a summary.
  */
 function keep(
   db: DatabaseSync,
@@ -91,18 +113,9 @@ function keep(
 ): Promise<boolean> {
   return writeQueueFor(db).run(() => {
     const item = unitKey(unit)
-    const live = db.prepare(
-      `SELECT 1 FROM documents d JOIN document_text t ON t.sha256 = d.sha256
-       WHERE d.sha256 = ? AND ${LIVE_DOCUMENT_PREDICATE}`
-    )
     db.exec("SAVEPOINT access_cache")
     try {
-      const whole =
-        unit.ref.kind === "transaction"
-          ? db
-              .prepare("SELECT 1 FROM transactions WHERE id = ?")
-              .get(unit.ref.transaction) !== undefined
-          : unit.sources.every((sha256) => live.get(sha256) !== undefined)
+      const whole = isThere(db, unit)
       if (whole) {
         db.prepare(
           "DELETE FROM access_items WHERE item = ? AND version <> ?"
@@ -161,26 +174,58 @@ export function writeSummary(
   return keep(db, unit, (item) => {
     db.prepare(
       "INSERT OR REPLACE INTO access_summaries (item, cap, hide, maker, text) VALUES (?, ?, ?, ?, ?)"
-    ).run(item, cap, hideKey(hidden.hide), summaryMaker(modelId, hidden), text)
+    ).run(item, cap, keptAs(hidden), summaryMaker(modelId, hidden), text)
   })
 }
 
-/** The items a summary is kept of: the version it was made from, and a document behind each. */
+/** What the items of memories are called; each is one memory. */
+const MEMORY_ITEM = unitKey({ area: "memories", id: "" })
+
+/** Starts the id of the new part of a reply that a remote assistant hears (ADR 0026). */
+export const REPLY_ID = "reply:"
+const REPLY_KEY = unitKey({ area: "email", id: REPLY_ID })
+/** What was made of a reply is kept this long, since the rules do not say when nobody hears it. */
+const REPLIES_KEPT_MS = 86_400_000
+
+/** Drops what was made of replies more than a day ago. */
+export function dropReplies(db: DatabaseSync, now: number): Promise<void> {
+  return writeQueueFor(db).run(() => {
+    db.prepare(
+      "DELETE FROM access_items WHERE substr(item, 1, ?) = ? AND made_at < ?"
+    ).run(
+      REPLY_KEY.length,
+      REPLY_KEY,
+      new Date(now - REPLIES_KEPT_MS).toISOString()
+    )
+  })
+}
+
+/**
+ * The items a summary is kept of: the version it was made from, and where each is read. That is a
+ * document behind it, or the memory itself, which has none. A payment is never summed up. A reply
+ * is not among them: an email the owner approved opens it, not the rules these are held against.
+ */
 export const summarized = (
   db: DatabaseSync
-): { item: string; version: string; sha256: string }[] =>
+): { item: string; version: string; ref: UnitRef }[] =>
   db
     .prepare(
       `SELECT i.item, i.version, min(s.sha256) AS sha256
-       FROM access_items i JOIN access_sources s ON s.item = i.item
-       WHERE i.item IN (SELECT item FROM access_summaries) GROUP BY i.item`
+       FROM access_items i LEFT JOIN access_sources s ON s.item = i.item
+       WHERE i.item IN (SELECT item FROM access_summaries) AND substr(i.item, 1, ?) <> ?
+       GROUP BY i.item`
     )
-    .all()
-    .map((row) => ({
-      item: String(row["item"]),
-      version: String(row["version"]),
-      sha256: String(row["sha256"]),
-    }))
+    .all(REPLY_KEY.length, REPLY_KEY)
+    .map((row) => {
+      const item = String(row["item"])
+      return {
+        item,
+        version: String(row["version"]),
+        ref: item.startsWith(MEMORY_ITEM)
+          ? { kind: "memory", memory: item.slice(MEMORY_ITEM.length) }
+          : { kind: "document", sha256: String(row["sha256"]) },
+      }
+    })
 
 /** Drops the summaries of an item that none of these readers may be given. */
 export async function dropSummaries(
@@ -192,14 +237,15 @@ export async function dropSummaries(
     .prepare("SELECT cap, hide FROM access_summaries WHERE item = ?")
     .all(item)
     .map((row) => ({ cap: Number(row["cap"]), hide: String(row["hide"]) }))
-    .filter(
-      ({ cap, hide }) =>
-        !readers.some(
-          (reader) =>
-            (!reader.line || cap === TOPIC_LINE) &&
-            reader.hide.every((kind) => hide.split(" ").includes(kind))
-        )
-    )
+    .filter(({ cap, hide }) => {
+      const kept = hide.split(" ")
+      return !readers.some(
+        (reader) =>
+          (!reader.line || cap === TOPIC_LINE) &&
+          (reader.bare === true) === kept.includes("bare") &&
+          reader.hide.every((kind) => kept.includes(kind))
+      )
+    })
   if (closed.length === 0) return
   await writeQueueFor(db).run(() => {
     const drop = db.prepare(

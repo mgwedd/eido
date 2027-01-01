@@ -21,9 +21,11 @@ import type {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   MIRA,
+  MIRA_CHAT,
   syncTexts,
   text,
 } from "./connectors/messages/messages.test-support"
+import { ownerFetch, serveSignedIn } from "./api/session.test-support"
 import { markSentComplete } from "./connectors/mail/sent"
 import { markLookedThrough } from "./extraction/extraction.test-support"
 import { ingestBatch } from "./index/ingest"
@@ -43,7 +45,6 @@ import {
   dataPlaneEnv,
   onDeviceSocketPath,
   runDataPlane,
-  serveDataPlane,
 } from "./main"
 import type { DataPlane } from "./main"
 
@@ -85,6 +86,8 @@ type FakeGate = {
   seen: string[]
   /** What it was asked to send to a reader outside eido. */
   sent: GateOutsideRequest[]
+  /** JSON bodies of the `POST /intents` requests, each of which it stores as waiting. */
+  proposals: unknown[]
   /** Hands core a remote assistant's question and resolves with core's answer. */
   askAssistant: (
     question: string,
@@ -143,6 +146,7 @@ async function startFakeGate(
   const inForce: GateAccessInForce = { layers: [rules], terms: [] }
   const seen: string[] = []
   const sent: GateOutsideRequest[] = []
+  const proposals: unknown[] = []
   let holdPoll: (response: ServerResponse) => void = () => undefined
   const poll = new Promise<ServerResponse>((resolve) => (holdPoll = resolve))
   let answered: (answer: unknown) => void = () => undefined
@@ -166,6 +170,12 @@ async function startFakeGate(
         if (!checked.ok) throw new Error("core sent an invalid request")
         sent.push(checked.value)
         void held().then(() => response.end(JSON.stringify(outside)))
+      } else if (line === "POST /intents") {
+        proposals.push(JSON.parse(body) as unknown)
+        response.writeHead(201)
+        response.end(
+          JSON.stringify({ id: "int-1", tier: "approval", state: "pending" })
+        )
       } else if (line.startsWith("GET /assistant/work")) {
         holdPoll(response)
       } else if (line === `POST /assistant/work/${ASSISTANT_JOB}`) {
@@ -183,6 +193,7 @@ async function startFakeGate(
     socketPath,
     seen,
     sent,
+    proposals,
     askAssistant: async (question, layers) => {
       const held = await poll
       held.end(
@@ -233,9 +244,9 @@ async function startLocalModel(
 }
 
 /** A plane with one indexed message the question finds, asked once. */
-async function askPlane(env: Record<string, string>) {
+async function askPlane(env: Record<string, string>, rest: object = {}) {
   const served = await servePlane(env)
-  const answered = await served.ask()
+  const answered = await served.ask(undefined, rest)
   await served.close()
   return answered
 }
@@ -274,20 +285,19 @@ async function servePlane(env: Record<string, string>) {
     nextCursor: "{}",
   })
   markLookedThrough(plane.db, "a".repeat(64))
-  const api = await serveDataPlane(plane, config.api)
+  const api = await serveSignedIn(plane, config.api)
   const post = async (
     path: string,
     body: unknown,
     headers: Record<string, string> = {}
   ) => {
-    const response = await fetch(
-      `http://127.0.0.1:${String(api.port)}${path}`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json", ...headers },
-        body: JSON.stringify(body),
-      }
-    )
+    // Signed in as the owner, unless the caller brings a cookie of its own.
+    const send = headers["cookie"] === undefined ? ownerFetch : fetch
+    const response = await send(`http://127.0.0.1:${String(api.port)}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    })
     const answer: unknown = await response.json()
     return { status: response.status, answer }
   }
@@ -296,7 +306,7 @@ async function servePlane(env: Record<string, string>) {
     ask: (headers?: Record<string, string>, rest: object = {}) =>
       post("/ask", { question: QUESTION, ...rest }, headers),
     get: async (path: string): Promise<unknown> =>
-      (await fetch(`http://127.0.0.1:${String(api.port)}${path}`)).json(),
+      (await ownerFetch(`http://127.0.0.1:${String(api.port)}${path}`)).json(),
     speak: () => post("/voice/turn", { transcript: QUESTION }),
     /** A new conversation's id. */
     create: async (): Promise<string> => {
@@ -413,6 +423,29 @@ describe("a question over the data plane", () => {
     expect(localSteps(local.model)).toEqual(["ask.route"])
   })
 
+  // What the owner agreed to on their device goes with each question, beside the rules.
+  it.each([
+    [{ outside: [] }, 0],
+    [{ outside: ["openai"] }, 0],
+    [{ outside: ["openai", "anthropic"] }, 1],
+    [{}, 1],
+  ])(
+    "invariant: asks no AI outside but those the question names: %j",
+    async (agreed, calls) => {
+      gate = await startFakeGate(openTo("anthropic"))
+      const local = await startLocalModel([
+        ROUTE_SEARCH,
+        "The invoice was paid [M1].",
+      ])
+      model = local.model
+
+      const { status } = await askPlane(envFor(gate, local), agreed)
+
+      expect(status).toBe(200)
+      expect(gate.sent).toHaveLength(calls)
+    }
+  )
+
   it("stays on this Mac when it was spoken, whatever the rules open", async () => {
     gate = await startFakeGate(WIDE_OPEN)
     const local = await startLocalModel([PLAN, "The invoice was paid [M1]."])
@@ -443,6 +476,25 @@ describe("a question over the data plane", () => {
     expect(answer).not.toHaveProperty("readBy")
     expect(answer).not.toHaveProperty("alsoAsked")
     expect(localSteps(local.model)).toEqual(["ask.route", "ask.answer"])
+    expect(gate.seen).not.toContain(OUTSIDE)
+  })
+
+  it("invariant: a question that says a memory asks no outside AI", async () => {
+    gate = await startFakeGate(WIDE_OPEN)
+    const local = await startLocalModel([
+      ROUTE_SEARCH,
+      "The invoice was paid [M1].",
+    ])
+    model = local.model
+
+    const served = await servePlane(envFor(gate, local))
+    await plane?.memories?.save("I like tea", { origin: "list" })
+    const { answer } = await served.ask(undefined, {
+      question: `I like tea. ${QUESTION}`,
+    })
+    await served.close()
+
+    expect(answer).toMatchObject(ANSWERED)
     expect(gate.seen).not.toContain(OUTSIDE)
   })
 
@@ -567,6 +619,135 @@ describe("a question over the data plane", () => {
   })
 })
 
+describe("a change asked for in Ask", () => {
+  const TODO = { kind: "things.add_todo", args: { title: "Water the plants" } }
+
+  it.each([
+    [{ spoken: true }, { spoken: true }],
+    [{ spoken: false }, {}],
+    [{}, {}],
+  ])("with %j reaches the gate with %j", async (asked, marked) => {
+    gate = await startFakeGate(CLOSED_RULES)
+    const local = await startLocalModel([
+      JSON.stringify({ route: "propose" }),
+      JSON.stringify({ result: "intents", intents: [TODO] }),
+    ])
+    model = local.model
+    const { status, answer } = await askPlane(
+      {
+        EIDO_GATE_SOCKET: gate.socketPath,
+        EIDO_LLAMA_HOST: "127.0.0.1",
+        EIDO_LLAMA_PORT: local.port,
+      },
+      { question: "Add a to-do to water the plants", ...asked }
+    )
+    expect(status).toBe(200)
+    expect(answer).toMatchObject({ route: "propose" })
+    expect(gate.proposals).toEqual([
+      {
+        intent: TODO,
+        origin: "reactive",
+        sources: expect.any(Object) as unknown,
+        ...marked,
+      },
+    ])
+  })
+
+  describe("sent again", () => {
+    const ID = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    const ASKED = { question: "Add a to-do to water the plants", askId: ID }
+
+    /** Core's API over a plane whose model writes `replies`; `restart` forgets what it remembers. */
+    async function served(replies: string[]) {
+      gate = await startFakeGate(CLOSED_RULES)
+      const local = await startLocalModel(replies)
+      model = local.model
+      const env = {
+        EIDO_GATE_SOCKET: gate.socketPath,
+        EIDO_LLAMA_HOST: "127.0.0.1",
+        EIDO_LLAMA_PORT: local.port,
+      }
+      const config = dataPlaneConfig({
+        EIDO_DATA_DIR: join(dir, "data"),
+        EIDO_CORE_PORT: "0",
+        ...env,
+      })
+      const running = (plane = runDataPlane(config, env))
+      let api = await serveSignedIn(running, config.api)
+      return {
+        turns: () => running.conversation?.getTurns("ask") ?? [],
+        restart: async () => {
+          await api.close()
+          api = await serveSignedIn(running, config.api)
+        },
+        close: () => api.close(),
+        post: async (path: string, body: object) => {
+          const url = `http://127.0.0.1:${String(api.port)}${path}`
+          const response = await ownerFetch(url, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          })
+          const answer: unknown = await response.json()
+          return { status: response.status, answer }
+        },
+      }
+    }
+
+    const PROPOSE = JSON.stringify({ route: "propose" })
+    const PROPOSED = JSON.stringify({ result: "intents", intents: [TODO] })
+
+    it("with its askId proposes once, and is unconfirmed after a restart", async () => {
+      const core = await served([PROPOSE, PROPOSED, PROPOSE, PROPOSED])
+      const first = await core.post("/ask", ASKED)
+      expect(first.status).toBe(200)
+      expect(await core.post("/ask", ASKED)).toEqual(first)
+      await core.restart()
+      expect(await core.post("/ask", ASKED)).toMatchObject({
+        status: 503,
+        answer: { error: { code: "unconfirmed" } },
+      })
+      expect(gate?.proposals).toHaveLength(1)
+      expect(core.turns().map(({ id, role }) => [role, id === ID])).toEqual([
+        ["user", true],
+        ["assistant", false],
+      ])
+      await core.close()
+    })
+
+    it("after a failure that proposed nothing runs again, with the question in the thread once", async () => {
+      const core = await served([PROPOSE, PROPOSED, PROPOSE, PROPOSED])
+      await gate?.close()
+      expect(await core.post("/ask", ASKED)).toMatchObject({
+        status: 503,
+        answer: { error: { code: "gate_unavailable" } },
+      })
+      gate = await startFakeGate(CLOSED_RULES)
+      expect((await core.post("/ask", ASKED)).status).toBe(200)
+      expect(gate.proposals).toHaveLength(1)
+      expect(core.turns().map(({ role }) => role)).toEqual([
+        "user",
+        "assistant",
+      ])
+      const [, , routed] = model?.completions() ?? []
+      const said = JSON.stringify(routed?.turns).split(ASKED.question)
+      expect(said).toHaveLength(2)
+      await core.close()
+    })
+
+    it("as a request with a pick keeps the mark that it was said aloud", async () => {
+      const core = await served([PROPOSED])
+      await core.post("/proposals", {
+        text: ASKED.question,
+        picks: { thingsList: "inbox" },
+        spoken: true,
+      })
+      expect(gate?.proposals).toMatchObject([{ spoken: true }])
+      await core.close()
+    })
+  })
+})
+
 describe("work nobody asked for", () => {
   it("sums up a Proton mail thread on this Mac, whatever the rules open", async () => {
     gate = await startFakeGate(WIDE_OPEN)
@@ -679,12 +860,12 @@ describe("prepared replies", () => {
       nextCursor: "{}",
     })
     markSentComplete(db, "gmail")
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     try {
       plane.scheduleReplyObligations()
       await vi.waitFor(
         async () => {
-          const response = await fetch(
+          const response = await ownerFetch(
             `http://127.0.0.1:${String(api.port)}/replies/prepared`
           )
           expect(await response.json()).toMatchObject({
@@ -709,6 +890,7 @@ describe("prepared replies", () => {
   }, 30_000)
 
   const LADDER_REPLY = JSON.stringify({
+    topic: "The ladder",
     summary: ["Mira asks for the ladder."],
     ask: { text: "Bring the ladder", cite: "m1" },
     deadline: null,
@@ -734,12 +916,12 @@ describe("prepared replies", () => {
         "Can you bring the ladder?"
       ),
     ])
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     try {
       plane.scheduleReplyObligations()
       await vi.waitFor(
         async () => {
-          const response = await fetch(
+          const response = await ownerFetch(
             `http://127.0.0.1:${String(api.port)}/replies/prepared`
           )
           expect(await response.json()).toMatchObject({
@@ -757,6 +939,20 @@ describe("prepared replies", () => {
         },
         { timeout: 20_000, interval: 50 }
       )
+      const waiting = await ownerFetch(
+        `http://127.0.0.1:${String(api.port)}/texts/waiting`
+      )
+      expect(await waiting.json()).toMatchObject({
+        conversations: [
+          {
+            chat: MIRA_CHAT,
+            brief: { topic: "The ladder" },
+            preparation: "ready",
+            drafts: 1,
+          },
+        ],
+        total: 1,
+      })
     } finally {
       await api.close()
     }

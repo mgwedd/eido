@@ -4,7 +4,6 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   readdirSync,
   rmSync,
   statSync,
@@ -22,7 +21,6 @@ import {
   clearStaleSocket,
   prepareSocketDir,
   serveSupervisor,
-  writeAtomic,
 } from "./supervisor-server.ts"
 
 const uid = process.getuid?.() ?? -1
@@ -202,28 +200,5 @@ describe.skipIf(process.platform === "win32")("serveSupervisor", () => {
         uid
       )
     ).rejects.toThrow(/is open to other users/)
-  })
-})
-
-describe("writeAtomic", () => {
-  it.skipIf(process.platform === "win32")(
-    "replaces the file at 0600 and leaves no temp file",
-    () => {
-      const dir = tempDir()
-      const path = join(dir, "stack.env")
-      writeFileSync(path, "old\n", { mode: 0o644 })
-      writeAtomic(path, "new\n")
-      expect(readFileSync(path, "utf8")).toBe("new\n")
-      expect(statSync(path).mode & 0o777).toBe(0o600)
-      expect(readdirSync(dir)).toEqual(["stack.env"])
-    }
-  )
-
-  it("removes the temp file when the rename fails", () => {
-    const dir = tempDir()
-    const target = join(dir, "taken")
-    mkdirSync(join(target, "child"), { recursive: true })
-    expect(() => writeAtomic(target, "x")).toThrow()
-    expect(readdirSync(dir)).toEqual(["taken"])
   })
 })

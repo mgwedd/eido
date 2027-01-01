@@ -8,10 +8,11 @@ import {
   withControlView,
 } from "./control-checkpoint"
 import {
+  ControlApprovalStale,
   approvedControlValue,
   controlApprovalChallenge,
+  endPreparedChanges,
   prepareControlApproval,
-  supersedePrepared,
   withControlApproval,
 } from "./control-approvals"
 import type {
@@ -106,7 +107,7 @@ export type OwnerTable<T> = {
   approved: (db: DatabaseSync) => T
   /**
    * Replaces the value in force with one that lets through less. Needs no signature. `replaces` is
-   * as for `prepare`. What was prepared for signing before is worthless from then on.
+   * as for `prepare`. It ends any change prepared before it.
    */
   narrow: (db: DatabaseSync, value: unknown, replaces?: string) => T
 }
@@ -125,7 +126,11 @@ export type OwnerTableOptions<T> = {
   validate: (value: unknown) => ValidationResult<T>
   /** The rules the schema cannot say; returns what is wrong, or undefined. */
   problem?: (value: T) => string | undefined
-  /** Runs inside the signing transaction, before the value is stored; throws to refuse it. */
+  /**
+   * Throws to refuse a value that was made for another state. Runs inside the signing transaction,
+   * before the value is stored. It also says why an approval has ended: a closing ends the one that
+   * was prepared before it.
+   */
   current?: (db: DatabaseSync, value: T) => void
   /** Whether `after` lets through no more than `before`. Without it only a signature changes it. */
   narrower?: (before: T, after: T) => boolean
@@ -236,26 +241,31 @@ export function ownerTable<T>(options: OwnerTableOptions<T>): OwnerTable<T> {
     set(db, value, authorization) {
       const parsed = checked(value)
       const hash = payloadHash(parsed)
-      return withControlApproval(
-        db,
-        "policy.set",
-        target,
-        hash,
-        authorization,
-        (approvalRefHash, approvalId) => {
-          options.current?.(db, parsed)
-          db.prepare(
-            `INSERT INTO ${table} (singleton, payload_json, payload_hash, approval_id) VALUES (1, ?, ?, ?) ON CONFLICT(singleton) DO UPDATE SET payload_json = excluded.payload_json, payload_hash = excluded.payload_hash, approval_id = excluded.approval_id`
-          ).run(canonicalize(parsed), hash, approvalId)
-          const audit = append(db, {
-            actor: "approver",
-            action,
-            target,
-            detailHash: detail(hash, approvalRefHash),
-          })
-          return { result: parsed, auditSeq: audit.seq }
-        }
-      )
+      try {
+        return withControlApproval(
+          db,
+          "policy.set",
+          target,
+          hash,
+          authorization,
+          (approvalRefHash, approvalId) => {
+            options.current?.(db, parsed)
+            db.prepare(
+              `INSERT INTO ${table} (singleton, payload_json, payload_hash, approval_id) VALUES (1, ?, ?, ?) ON CONFLICT(singleton) DO UPDATE SET payload_json = excluded.payload_json, payload_hash = excluded.payload_hash, approval_id = excluded.approval_id`
+            ).run(canonicalize(parsed), hash, approvalId)
+            const audit = append(db, {
+              actor: "approver",
+              action,
+              target,
+              detailHash: detail(hash, approvalRefHash),
+            })
+            return { result: parsed, auditSeq: audit.seq }
+          }
+        )
+      } catch (error) {
+        if (error instanceof ControlApprovalStale) options.current?.(db, parsed)
+        throw error
+      }
     },
 
     approved,
@@ -264,14 +274,17 @@ export function ownerTable<T>(options: OwnerTableOptions<T>): OwnerTable<T> {
       const parsed = checked(value)
       const before = approved(db)
       // Asked again after an answer that got lost: it is so already.
-      if (canonicalize(before ?? null) === canonicalize(parsed)) return parsed
+      if (canonicalize(before ?? null) === canonicalize(parsed)) {
+        endPreparedChanges(db, "policy.set", target)
+        return parsed
+      }
       if (replaces !== undefined) checkReplaces(before, replaces)
       return refusedOpening(db, target, () =>
         controlTransaction(db, "narrowing", () => {
           if (options.narrower?.(approved(db), parsed) !== true)
             throw new OpensAccess(name)
           storeNarrowing(db, target, parsed)
-          supersedePrepared(db, "policy.set", target)
+          endPreparedChanges(db, "policy.set", target)
           return parsed
         })
       )

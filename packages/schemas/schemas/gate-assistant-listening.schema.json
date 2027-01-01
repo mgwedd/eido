@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAssistantListening",
+  "description": "Response of GET /assistant/listening on the phone listener: every email whose replies a remote assistant hears now, newest first, for the owner to look over and stop (ADR 0026).",
+  "type": "object",
+  "properties": {
+    "verified": {
+      "type": "boolean",
+      "description": "Whether the gate can verify what the owner stopped. While it cannot, nobody hears anything, and stopping all of them starts the record afresh."
+    },
+    "conversations": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "title": "GateAssistantListeningConversation",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "party": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "to": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 150,
+            "items": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 320
+            }
+          },
+          "subject": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "see": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "The most it gets of a reply from anyone the email went to, under the rules in force now. A reply from someone the owner closed, or on a topic they closed, can get less."
+          },
+          "hide": {
+            "type": "array",
+            "maxItems": 6,
+            "items": {
+              "$ref": "access-hide.schema.json"
+            }
+          },
+          "byRules": {
+            "type": "boolean",
+            "description": "The owner's rules for email give it some of these people's mail in any case, so stopping this does not close that."
+          },
+          "since": {
+            "type": "string",
+            "minLength": 20,
+            "maxLength": 30
+          },
+          "until": {
+            "type": "string",
+            "minLength": 20,
+            "maxLength": 30
+          },
+          "lastReadAt": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 20,
+                "maxLength": 30
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it was last given something of a reply here"
+          }
+        },
+        "required": [
+          "id",
+          "party",
+          "to",
+          "subject",
+          "see",
+          "hide",
+          "byRules",
+          "since",
+          "until",
+          "lastReadAt"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["verified", "conversations"],
+  "additionalProperties": false
+}

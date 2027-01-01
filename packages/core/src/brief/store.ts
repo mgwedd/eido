@@ -169,6 +169,33 @@ export function getLatestBrief(db: DatabaseSync): Brief | undefined {
   return row === undefined ? undefined : toBrief(row)
 }
 
+/** Replaces the text of every stored line about these obligations; the rest of a brief stays. */
+export function rewordLines(
+  db: DatabaseSync,
+  obligationIds: readonly number[],
+  wording: string
+): void {
+  const ids = new Set(obligationIds.map(String))
+  const update = db.prepare("UPDATE briefs SET lines_json = ? WHERE id = ?")
+  const rows = db
+    .prepare(
+      `SELECT id, lines_json FROM briefs WHERE EXISTS (
+         SELECT 1 FROM json_each(lines_json) WHERE value ->> '$.ledger.type' = 'obligation'
+           AND value ->> '$.ledger.id' IN (SELECT value FROM json_each(?)))`
+    )
+    .all(JSON.stringify([...ids]))
+  for (const row of rows) {
+    const lines = parseLines(text(row, "lines_json")).map((line) =>
+      line.kind !== "more" &&
+      line.ledger.type === "obligation" &&
+      ids.has(line.ledger.id)
+        ? { ...line, text: wording }
+        : line
+    )
+    update.run(JSON.stringify(lines), text(row, "id"))
+  }
+}
+
 /** The end of the newest stored window, or undefined on the first run. */
 export function latestWindowEnd(db: DatabaseSync): string | undefined {
   const row = db

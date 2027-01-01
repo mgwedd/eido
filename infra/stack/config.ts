@@ -92,7 +92,7 @@ export const OVERRIDES = [
   // The second, smaller model (`llama use ID --small`): its profile id and its loopback port.
   "EIDO_LLAMA_SMALL_MODEL",
   "EIDO_LLAMA_SMALL_PORT",
-  // `1`: doctor and the Admin page also ask GitHub for a newer version (update-check.ts).
+  // `1`: eido asks GitHub once a day whether there is a newer version (infra/update).
   "EIDO_UPDATE_CHECK",
   // The one 1Password host `host plane` lets the gate reach (`infra/host/egress.ts`).
   "EIDO_OP_ACCOUNT_HOST",
@@ -198,7 +198,7 @@ function passThrough(
 /** The path each process answers its health check on. */
 export const HEALTH_PATHS = {
   gate: "/passkey/status",
-  core: "/connectors/health",
+  core: "/healthz",
   web: "/healthz",
 } as const satisfies Record<ProcessName, string>
 
@@ -446,10 +446,17 @@ export const pidFilePath = (config: StackConfig, name: ProcessName): string =>
 
 /**
  * What the stack remembers of its last start, in the run directory: the commit it runs, why the
- * last start failed, what `heal` still owes (heal-state.ts), and GitHub's last answer (update-check.ts).
+ * last start failed, what `heal` still owes (heal-state.ts), the setting that is being tried and
+ * why the last one was put back (setup-routes.ts), and whether the owner wants the serve routes (cli.ts,
+ * `routesMark`).
  */
 export type RunFile =
-  "running-commit" | "start-failed" | "heal.json" | "update-check.json"
+  | "running-commit"
+  | "start-failed"
+  | "heal.json"
+  | "setting-trying"
+  | "setting-put-back"
+  | "serve-routes"
 
 export const runFilePath = (config: StackConfig, name: RunFile): string =>
   pathsFor(config.platform).join(config.runDir, name)
@@ -662,18 +669,14 @@ export function buildStackConfig(input: ConfigInput): StackConfig {
       String(ports.web),
     ],
     // EIDO_TAILNET_HOST is read by next.config.ts: it lets `next dev` serve HMR and dev assets to
-    // the tailnet origin. Split: the gate is the plane's, and the agent's environment carries
-    // none of stack.env, so web is told where it listens (apps/web/lib/auth/web-session.ts).
+    // the tailnet origin. Web is told where the gate listens (apps/web/lib/auth/web-session.ts):
+    // it reads no stack.env of its own, and the owner may have chosen the port.
     env: {
       EIDO_TAILNET_HOST: tailnetHost,
       // Prod serves a copy of the build, so a later build never empties what it serves (web-build.ts).
       ...(mode === "prod" ? { EIDO_WEB_DIST_DIR: WEB_LIVE_DIR } : {}),
-      ...(plane === "split"
-        ? {
-            EIDO_GATE_PHONE_HOST: LOOPBACK,
-            EIDO_GATE_PHONE_PORT: String(ports.gate),
-          }
-        : {}),
+      EIDO_GATE_PHONE_HOST: LOOPBACK,
+      EIDO_GATE_PHONE_PORT: String(ports.gate),
     },
     port: ports.web,
     healthUrl: healthUrl("web", ports.web),

@@ -48,7 +48,7 @@ export function parseCoreRoleKey(value: string): KeyObject {
   return key
 }
 
-/** The configured key, or null when unset (core then does not enforce roles). Throws if invalid. */
+/** The configured key, or null when unset (core then goes by the gate's session alone). Throws if invalid. */
 export function coreRoleKeyFromEnv(
   env: Readonly<Record<string, string | undefined>> = process.env
 ): KeyObject | null {

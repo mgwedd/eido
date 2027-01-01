@@ -90,6 +90,7 @@ describe("what a change does, one line for each rule", () => {
       "- Documents for eido: may change nothing",
       "+ Email for Claude: sends without asking to businesses you’ve emailed before, and asks for the rest",
       "+ Rowan Hale in email for Claude: sends to them without asking, and asks for the rest",
+      "+ Rowan Hale in texts for Claude: may ask to make changes",
       "+ Calendar for Claude: may ask to make changes",
       "+ To-dos for Claude: changes them without asking",
     ])
@@ -195,6 +196,44 @@ describe("what a change does, one line for each rule", () => {
     ])
     expect(goneRules(saved, next)).toEqual(["Garden"])
     expect(goneRules(saved, saved)).toEqual([])
+  })
+
+  test("a real name that starts or stops to show has a line of its own, which holds everywhere", () => {
+    const listed = { ...ROWAN, showName: true as const }
+    // Nothing is open at all: the name waits there all the same, so the signature covers it.
+    for (const dial of [0, 3]) {
+      const off = bare(dial)
+      const on = saveGroup(off, listed)
+      expect(said(off, on)).toEqual([
+        "+ Rowan Hale for Claude: their real name always shows, everywhere",
+      ])
+      expect(said(on, off)).toEqual([
+        "- Rowan Hale for Claude: their real name no longer always shows",
+      ])
+      expect(said(on, removeGroup(on, ROWAN.id))).toEqual([
+        "- Rowan Hale for Claude: their real name no longer always shows",
+      ])
+      expect(rows(off, on)[0]?.pair).toEqual({
+        party: "claude",
+        thing: "group:rowan-hale",
+      })
+    }
+  })
+
+  test("another address for a real name that shows is told apart from what it opens", () => {
+    const saved = accessRules({
+      groups: [{ ...ROWAN, showName: true }],
+      lines: [line("group:rowan-hale", { see: 100, hide: [] })],
+    })
+    const next = saveGroup(saved, {
+      ...ROWAN,
+      showName: true,
+      match: ["rowan@example.com", "rowan@example.org"],
+    })
+    expect(said(saved, next)).toEqual([
+      "+ Rowan Hale for Claude: their real name always shows, everywhere",
+      "+ Rowan Hale in email and texts for Claude: every word of more than before",
+    ])
   })
 
   test("the dial is said by its names, and only when it turned", () => {
@@ -412,6 +451,7 @@ describe("the offers of the newest defaults", () => {
           party,
           area: "email" as const,
           ...level,
+          setsAside: false,
         }))
       )
     expect(to("claude", "claude")).toBe("Claude")
@@ -427,6 +467,7 @@ describe("the offers of the newest defaults", () => {
         area: "email",
         before: LEVEL(0),
         after: LEVEL(see),
+        setsAside: false,
       })
     expect(offer("eido", 0)).toEqual({
       name: "Email for eido",
@@ -530,6 +571,7 @@ describe("what was switched off before the rules", () => {
       "propose_reminder_complete",
       "propose_calendar_event",
       "propose_calendar_event_update",
+      "propose_routine",
     ].map(toolWords)
     expect(new Set(words).size).toBe(words.length)
     // "Switches on what you had off: seeing events, writing email."
@@ -621,5 +663,6 @@ test("every area has a name in a line", () => {
     "Documents for Claude",
     "Calendar for Claude",
     "To-dos for Claude",
+    "Memories for Claude",
   ])
 })

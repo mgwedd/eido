@@ -14,6 +14,8 @@ import {
   altered,
   emailPayload,
 } from "./fixtures/altered-approval"
+import { bothGroups, sortPayload } from "./fixtures/inbox"
+import { canonical } from "./inbox-stub"
 import { describeStates } from "./render-states"
 import { WAITING_TEST_TIMEOUT_MS, waitUntil } from "./wait-until"
 
@@ -214,6 +216,28 @@ describe("a change altered after it was approved", slow, () => {
     await shows("It is not what you approved. Nothing was signed.")
     expect(signApproval).not.toHaveBeenCalled()
     expect(onSettled).not.toHaveBeenCalled()
+  })
+
+  test("goes to its own card when the gate says something beside it that was not on screen", async () => {
+    gate({
+      [GET]: [ready()],
+      [RESEND]: [
+        {
+          body: {
+            ...prepared(),
+            about: {
+              version: 1,
+              notes: [{ text: "Someone it goes to is new.", warns: true }],
+            },
+          },
+        },
+      ],
+    })
+    await render(SEND)
+    press(SEND)
+    await waitUntil(() => open.mock.calls.length > 0, "nothing opened")
+    expect(open).toHaveBeenCalledWith("waiting", { intent: NEXT_ID })
+    expect(signApproval).not.toHaveBeenCalled()
   })
 
   test("keeps both choices after a cancelled passkey prompt", async () => {
@@ -417,6 +441,30 @@ describe("a change altered after it was approved", slow, () => {
     press("Review it again")
     await waitUntil(() => open.mock.calls.length > 0, "nothing opened")
     expect(open).toHaveBeenCalledWith("waiting", { intent: NEXT_ID })
+    expect(signApproval).not.toHaveBeenCalled()
+  })
+
+  test("sends one that clears an inbox to where its senders are read first", async () => {
+    const payload = canonical(sortPayload(bothGroups, "gmail"))
+    const calls = gate({
+      [GET]: [
+        ready({
+          // The row's own kind was altered too.
+          kind: "email.archive",
+          approved: { payload, cut: false },
+          became: {
+            payload: sortPayload(bothGroups, "proton-mail"),
+            cut: false,
+          },
+        }),
+      ],
+      [RESEND]: [{ body: { ...prepared(payload), kind: "email.sort" } }],
+    })
+    await render("Discard")
+    press("Review it again")
+    await waitUntil(() => open.mock.calls.length === 1, "nothing was opened")
+    expect(open).toHaveBeenCalledWith("waiting", { intent: NEXT_ID })
+    expect(calls).toContain(RESEND)
     expect(signApproval).not.toHaveBeenCalled()
   })
 

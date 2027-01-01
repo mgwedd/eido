@@ -8,7 +8,7 @@ import type {
 import { removeApnsTokensOfDevice } from "./apns-tokens"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
-import { consumeEnrolmentCode } from "./enrolment"
+import { consumeEnrolmentCode, endUnusedCodes } from "./enrolment"
 import type { ConsumeRefusal } from "./enrolment"
 import { newNonce } from "./nonces"
 import {
@@ -457,7 +457,7 @@ function checkDeviceRegistration(
  * Enrols the native app's Secure Enclave device key (ADR 0016) with a Mac-issued enrolment code,
  * and signs the app in: the same code, challenge, transaction and recovery-key rules as
  * `enrolWithCode`, for a credential of kind `device`. Its later assertions must carry clientData
- * type `eido.device.get`.
+ * type `eido.device.login` to sign in or step up, and `eido.device.get` to approve.
  */
 export function enrolDeviceWithCode(
   db: DatabaseSync,
@@ -662,6 +662,7 @@ export function revokeCredential(
     db.prepare(
       "UPDATE credentials SET revoked_at = ? WHERE credential_id = ?"
     ).run(new Date().toISOString(), credentialId)
+    endUnusedCodes(db, new Date())
     audit(db, surface, "credential.revoked", credentialId, "revoked")
     removeApnsTokensOfDevice(db, credentialId)
     return { ok: true }

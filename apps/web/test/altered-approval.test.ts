@@ -31,6 +31,32 @@ function reply(body: unknown, status = 200) {
 afterEach(() => vi.unstubAllGlobals())
 
 describe("alteredView", () => {
+  test("a text's name changed and its number did not: the change is marked, not lost", () => {
+    const message = (name: string) =>
+      shown(
+        text({
+          kind: "messages.send",
+          args: { to: "+15555550101", name, text: "On my way." },
+        })
+      )
+    const view = alteredView(
+      altered({
+        kind: "messages.send",
+        approved: message("Sam Rivera"),
+        became: message("Sam Riviera"),
+      })
+    )
+    expect(view.spoken).toBe("To: Rivera became Riviera.")
+    expect(view.became?.[0]).toEqual({
+      label: "To",
+      pieces: [
+        { text: "\u2068Sam ", changed: false },
+        { text: "Riviera", changed: true },
+        { text: "\u2069 (+15555550101)", changed: false },
+      ],
+    })
+  })
+
   test("marks the amount in both versions and keeps the rest apart", () => {
     const view = alteredView(altered())
     expect(view).toMatchObject({
@@ -81,6 +107,39 @@ describe("alteredView", () => {
     expect(view.same.map((field) => field.label)).not.toContain("To")
     // Where it was going is what the owner approved, never what it was turned into.
     expect(view.to).toBe("office@marina.example.invalid")
+  })
+
+  test("shows how much of the replies was to be heard, and what that became", () => {
+    const email = (see: number) =>
+      text({
+        kind: "email.send",
+        replies: { see, hide: ["amounts"], days: 30 },
+        args: { to: ["a@example.invalid"], subject: "The plot", body: "Hi" },
+      })
+    const words = ({ approved, became }: ReturnType<typeof alteredView>) =>
+      [approved, became].map((fields) =>
+        fields
+          ?.find(({ label }) => label === "Replies")
+          ?.pieces.map((piece) => piece.text)
+          .join("")
+      )
+    expect(
+      words(
+        alteredView(
+          altered({ approved: shown(email(45)), became: shown(email(100)) })
+        )
+      )
+    ).toEqual([
+      "Claude gets a short summary of the replies, for 30 days after it is sent, with amounts hidden.",
+      "Claude gets every word of the replies, for 30 days after it is sent, with amounts hidden.",
+    ])
+    // It is signed from here too, so it is in view where nothing in it was altered.
+    const same = alteredView(
+      altered({ approved: shown(email(45)), became: shown(email(45)) })
+    ).same
+    expect(same.find(({ label }) => label === "Replies")?.value).toContain(
+      "Claude gets a short summary of the replies"
+    )
   })
 
   test("shows a field that was added, and one that was taken out", () => {

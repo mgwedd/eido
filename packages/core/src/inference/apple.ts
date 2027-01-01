@@ -19,10 +19,12 @@ import type {
 // one with `AppleDeclinedError`, on which its caller goes on without it:
 // - a request with a fenced block (#281), a tool, token probabilities or a seed, which the helper's
 //   plain-prompt protocol cannot carry or honour;
+// - a request marked `onMac`: it holds what the owner told eido about themselves (ADR 0027), which
+//   only a model that eido runs itself may read;
 // - a request that does not fit the model's 8,192-token context (macOS 27.2; macOS 26 has 4,096 and
 //   answers a prompt past that with `context_exceeded`, which is declined too);
 // - a model that is unavailable here, or a helper that is down, slow, or answers anything but a reply.
-// The first three are decided before the helper sees any prompt text. The model's availability is
+// The first four are decided before the helper sees any prompt text. The model's availability is
 // asked with a request that carries none. A caller's abort is passed on as it is.
 //
 // Nothing here logs or throws a prompt or a reply: `onFallback` gets one fixed word.
@@ -42,6 +44,8 @@ export const APPLE_DEFAULT_REPLY_TOKENS = 1024
 export type AppleFallbackReason =
   /** A tool, token probabilities or a seed: the on-device model cannot serve them. */
   | "unsupported_request"
+  /** It holds the owner's memories (`onMac`), which no model outside eido reads. */
+  | "holds_memories"
   /** A fenced block, which only llama-server can render as tokens. */
   | "fenced_input"
   | "over_context"
@@ -313,6 +317,7 @@ export function createAppleOnDeviceClient(
 
   return {
     async complete(req, opts) {
+      if (req.onMac === true) throw decline("holds_memories")
       if (
         (req.tools !== undefined && req.tools.length > 0) ||
         req.includeTokenProbabilities === true ||

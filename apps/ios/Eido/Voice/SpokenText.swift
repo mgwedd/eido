@@ -16,10 +16,12 @@ enum SpokenText {
                 .map(\.text)
                 .joined()
         }
+        spoken = CardLinks.spoken(spoken)
         spoken = spoken.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         // Removing a tag leaves a space before the punctuation that followed it.
         spoken = spoken.replacing(/\s+([.,;:!?])/) { String($0.output.1) }
         if answer.possiblyTruncated, !spoken.isEmpty { spoken += " " + truncated }
+        if AskPresentation.hasChangeForMac(answer) { spoken += " " + AskPresentation.confirmedOnMac }
         return spoken
     }
 }

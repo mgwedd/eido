@@ -43,6 +43,19 @@ struct AskRestoreTests {
         }
     }
 
+    /// What the last question sent, without the random name each question gets.
+    private func askedBody(_ transport: FakeTransport, typed: Bool? = nil) throws -> [String: String] {
+        let post = try #require(transport.requests.last { $0.httpMethod == "POST" })
+        var sent = try #require(post.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        #expect(sent.removeValue(forKey: "outside") as? [String] == [], "nothing was agreed to, and that is said")
+        #expect(sent.removeValue(forKey: "typed") as? Bool == typed, "only words typed here say so")
+        var body = try #require(sent as? [String: String])
+        let askId = body.removeValue(forKey: "askId")
+        let name = try #require(askId)
+        #expect(UUID(uuidString: name) != nil && name == name.lowercased())
+        return body
+    }
+
     @Test("the most recent thread comes back as question and answer pairs")
     func restoresTheThread() async throws {
         let (ask, transport) = try ask(Self.core([
@@ -90,8 +103,7 @@ struct AskRestoreTests {
         ask.draft = "next"
         ask.send()
         #expect(await waitUntil { !ask.isPending })
-        let post = try #require(transport.requests.last { $0.httpMethod == "POST" })
-        let body = try #require(post.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] })
+        let body = try askedBody(transport)
         #expect(body == ["question": "next", "conversationId": "c2"])
     }
 
@@ -106,8 +118,7 @@ struct AskRestoreTests {
         ask.draft = "first"
         ask.send()
         #expect(await waitUntil { !ask.isPending })
-        let post = try #require(transport.requests.last { $0.httpMethod == "POST" })
-        let body = try #require(post.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] })
+        let body = try askedBody(transport)
         #expect(body == ["question": "first"])
     }
 
@@ -132,8 +143,7 @@ struct AskRestoreTests {
         ask.draft = "q"
         ask.send()
         #expect(await waitUntil { !ask.isPending })
-        let post = try #require(transport.requests.last { $0.httpMethod == "POST" })
-        let body = try #require(post.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] })
+        let body = try askedBody(transport, typed: true)
         #expect(body == ["question": "q"])
     }
 

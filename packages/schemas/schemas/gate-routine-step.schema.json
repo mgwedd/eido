@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateRoutineStep",
+  "description": "One thing a routine does. `brief`, `ask` and `write` are worked out on the Mac when it runs. `email` and `todo` are the owner's own words with blanks such as {date}, which the gate fills in itself. Every change is proposed and decided by the access rules in force at that moment.",
+  "oneOf": [
+    {
+      "title": "GateRoutineBrief",
+      "description": "Makes the morning brief for the day.",
+      "type": "object",
+      "properties": { "do": { "const": "brief" } },
+      "required": ["do"],
+      "additionalProperties": false
+    },
+    {
+      "title": "GateRoutineAsk",
+      "description": "Reads and sums up: answers this question from the owner's own material, with the model on the Mac.",
+      "type": "object",
+      "properties": {
+        "do": { "const": "ask" },
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "pattern": "\\S"
+        }
+      },
+      "required": ["do", "question"],
+      "additionalProperties": false
+    },
+    {
+      "title": "GateRoutineWrite",
+      "description": "Has the model on the Mac write a change from this request, as the request box does. What it wrote always waits for the owner.",
+      "type": "object",
+      "properties": {
+        "do": { "const": "write" },
+        "request": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "pattern": "\\S"
+        }
+      },
+      "required": ["do", "request"],
+      "additionalProperties": false
+    },
+    {
+      "title": "GateRoutineEmail",
+      "description": "Proposes an email in the owner's own words. It waits for the passkey every time.",
+      "type": "object",
+      "properties": {
+        "do": { "const": "email" },
+        "account": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "The connector it is sent from."
+        },
+        "to": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": { "type": "string", "minLength": 3, "maxLength": 254 }
+        },
+        "cc": {
+          "type": "array",
+          "maxItems": 10,
+          "items": { "type": "string", "minLength": 3, "maxLength": 254 }
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "\\S"
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10000,
+          "pattern": "\\S"
+        }
+      },
+      "required": ["do", "account", "to", "subject", "body"],
+      "additionalProperties": false
+    },
+    {
+      "title": "GateRoutineTodo",
+      "description": "Proposes a to-do in the owner's own words.",
+      "type": "object",
+      "properties": {
+        "do": { "const": "todo" },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "\\S"
+        },
+        "notes": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "dueInDays": { "type": "integer", "minimum": 0, "maximum": 365 }
+      },
+      "required": ["do", "title"],
+      "additionalProperties": false
+    }
+  ]
+}

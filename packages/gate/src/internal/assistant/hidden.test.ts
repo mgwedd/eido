@@ -20,6 +20,8 @@ import { propose } from "../intents"
 import { sample, setup, signedAccess } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { ArgumentError } from "./args"
+import { ADA, choice, emailRules, hearing } from "./replies.test-support"
+import type { CoreReply } from "./replies.test-support"
 import {
   ALL_OPEN,
   contextOf,
@@ -752,6 +754,228 @@ describe("invariant: what is hidden from a party changes no answer it gets", () 
       expect(
         await answers(s, rules, world, { now: monday + hour * 3_600_000 })
       ).toEqual(first)
+  })
+})
+
+describe("invariant: what is hidden of a reply changes no answer about it", () => {
+  const BEA = "bea@example.org"
+  const FEES = "fees"
+  /** A reply as it is in the mailbox. */
+  type Written = {
+    id: string
+    from: string
+    who: string
+    subject: string
+    text: string
+    summary: string
+    hours: number
+    /** It is about what the plot costs. */
+    fees: boolean
+  }
+  const written = (id: string, over: Partial<Written> = {}): Written => ({
+    id,
+    from: ADA,
+    who: "Ada Byron",
+    subject: "Re: The plot",
+    text: "Tuesday works for me.",
+    summary: "Tuesday works.",
+    hours: 1,
+    fees: false,
+    ...over,
+  })
+  const MAIL = [
+    written("r1"),
+    written("r2", { from: BEA, who: "Bea Holt", hours: 2 }),
+    written("r3", { hours: 3, fees: true, summary: "It costs more now." }),
+  ]
+  const LISTED = 5
+
+  /** What an answer is under some rules, for this mail. Core lists the newest, as the real one does. */
+  async function mailbox(rules: GateAccessRules, chosen: Level) {
+    const m = await hearing(emailRules({ act: 1 }))
+    current = m
+    const { id } = await m.email({ cc: [BEA], replies: "every_word" })
+    const edited = m.edit(id, (email) => ({
+      ...email,
+      replies: choice({ see: chosen.see, hide: [...chosen.hide] }),
+    }))
+    const sent = edited.ok ? edited.intentId : id
+    await m.allow(sent)
+    m.sign(rules)
+    return async (mail: readonly Written[]): Promise<string> => {
+      m.mail.instead = undefined
+      m.mail.during = (job) => {
+        if (job.kind !== "look_replies") return
+        const [asked] = job.conversations
+        const newest = mail
+          .filter(({ from }) => asked?.people.includes(from) === true)
+          .sort((a, b) => b.hours - a.hours)
+        m.mail.more = newest.length > LISTED
+        m.mail.conversation = {
+          ...m.mail.conversation,
+          maybe: mail.some(
+            ({ from }) =>
+              ![...(asked?.people ?? []), ...(asked?.closed ?? [])].includes(
+                from
+              )
+          ),
+        }
+        m.mail.replies = newest.slice(0, LISTED).map((one): CoreReply => ({
+          id: one.id,
+          from: one.from,
+          fact: {
+            length: one.text.length,
+            matches: {
+              topics: [{ group: FEES, sure: one.fees ? 95 : 2 }],
+              unjudged: [],
+            },
+          },
+          text: {
+            who: one.who,
+            names: [one.who],
+            when: at(0, one.hours),
+            about: one.subject,
+            text: one.text,
+            summary: one.summary,
+          },
+        }))
+      }
+      return JSON.stringify(await m.replies(id))
+    }
+  }
+
+  const person = {
+    id: "ada",
+    kind: "person" as const,
+    name: "Ada",
+    match: [ADA],
+    about: "",
+    areas: [],
+  }
+  const topic = {
+    id: FEES,
+    kind: "topic" as const,
+    name: "Fees",
+    match: [],
+    about: "what the plot costs",
+    areas: ["email" as const],
+  }
+  const line = (thing: string, over: object) => ({
+    party: "claude",
+    thing,
+    ...over,
+  })
+  const inbox: [string, GateAccessRules][] = [
+    ["a closed inbox", emailRules({ act: 1 }, { groups: [topic] })],
+    [
+      "Ada closed",
+      emailRules(
+        { act: 1 },
+        {
+          groups: [person, topic],
+          lines: [line("group:ada", { see: 0, hide: [] })],
+        }
+      ),
+    ],
+    [
+      "nothing Claude may do with Ada",
+      emailRules(
+        { act: 1 },
+        { groups: [person, topic], lines: [line("group:ada", { act: 0 })] }
+      ),
+    ],
+    [
+      "a closed subject",
+      emailRules(
+        { act: 1 },
+        {
+          groups: [topic],
+          lines: [line(`group:${FEES}`, { see: 0, hide: [] })],
+        }
+      ),
+    ],
+  ]
+  const changed = (id: string, to: Partial<Written> | undefined) =>
+    change(MAIL, id, to)
+  type Hidden = (chosen: Level, rules: string) => boolean
+  const adaClosed: Hidden = (_, rules) => rules.includes("Ada")
+  const CHANGED: [string, Hidden, Written[]][] = [
+    [
+      "whether Ada answered",
+      adaClosed,
+      MAIL.filter(({ from }) => from !== ADA),
+    ],
+    [
+      "how often Ada answered",
+      adaClosed,
+      [
+        ...MAIL,
+        ...Array.from({ length: 8 }, (_, i) =>
+          written(`more${String(i)}`, { hours: 10 + i })
+        ),
+      ],
+    ],
+    [
+      "a reply on the closed subject",
+      (_, rules) => rules === "a closed subject",
+      changed("r3", undefined),
+    ],
+    [
+      "who wrote it",
+      ({ see, hide }) => see <= 10 || hide.includes("people"),
+      changed("r1", { who: "Cy Marsh" }),
+    ],
+    [
+      "when it came",
+      (chosen) => !datesShown(chosen),
+      changed("r1", { hours: 7 }),
+    ],
+    [
+      "its subject",
+      ({ see }) => see <= 20,
+      changed("r1", { subject: "Re: The shed roof" }),
+    ],
+    ["its summary", ({ see }) => see <= 29, changed("r1", { summary: "No." })],
+    [
+      "its words",
+      ({ see }) => see < 96,
+      changed("r1", { text: "Tuesday is too early for me." }),
+    ],
+  ]
+  const levels = ([5, 15, 25, 45, 100] as const).flatMap((see) =>
+    ([[], ["when"], ["people"]] as AccessHide[][]).map((hide) => ({
+      see,
+      hide,
+    }))
+  )
+  const each = inbox.flatMap(([name, rules]) =>
+    levels.map((level) => [name, level, rules] as const)
+  )
+
+  it.each(each)(
+    "invariant: with %s and %j chosen",
+    async (name, chosen, rules) => {
+      const answer = await mailbox(rules, chosen)
+      const before = await answer(MAIL)
+      for (const [what, hidden, mail] of CHANGED)
+        if (hidden(chosen, name)) expect(await answer(mail), what).toBe(before)
+    }
+  )
+
+  it("can fail: where nothing is hidden, the answer tells of each change", async () => {
+    const answer = await mailbox(emailRules({ act: 1 }), { see: 45, hide: [] })
+    const before = await answer(MAIL)
+    const told = async (mail: readonly Written[]) =>
+      (await answer(mail)) !== before
+    const same: string[] = []
+    for (const [what, , mail] of CHANGED)
+      if (!(await told(mail))) same.push(what)
+    // A summary is given in place of the words.
+    expect(same).toEqual(["its words"])
+    const every = await mailbox(emailRules({ act: 1 }), { see: 100, hide: [] })
+    expect(
+      await every(changed("r1", { text: "Tuesday is too early." }))
+    ).not.toBe(await every(MAIL))
   })
 })
 

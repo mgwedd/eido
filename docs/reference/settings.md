@@ -12,13 +12,13 @@ Each entry gives: what it does, the default, the allowed values, how to change i
 
 How a setting is changed depends on where the process that reads it gets its environment:
 
-- **`stack.env`**: a file of `KEY=value` lines in the stack directory (mode 0600). It is written by `pnpm stack:setup`, by `llama use <id>` and by the supervisor settings endpoint; you can also edit it by hand. Only allowlisted keys are accepted, and an environment variable of the same name wins over the file. Secrets never go in it: client secrets, the Bridge password and tokens stay in the gate vault, and the Auth0 values stay in `apps/web/.env.local`. A change applies when the process that reads it restarts.
+- **`stack.env`**: a file of `KEY=value` lines in the stack directory (mode 0600). It is written by `pnpm stack:setup`, by `llama use <id>` and by the supervisor settings endpoint; you can also edit it by hand. Only allowlisted keys are accepted, and an environment variable of the same name wins over the file. eido writes the file whole or not at all, and its last line says `# END`, so a file that was cut short is noticed. While any line cannot be read, or eido's own first or last line is damaged, nothing starts with what is left, since a limit you set may be what is lost. eido never guesses at a setting: the doctor names what is damaged, and `pnpm stack:setup` changes nothing and says what to correct. The settings eido last started with are in `stack.env.last-start` for you to compare; what you set after that start is not in it. Secrets never go in it: client secrets, the Bridge password and tokens stay in the gate vault, and the Auth0 values stay in `apps/web/.env.local`. A change applies when the process that reads it restarts.
 - **Supervisor settings endpoint**: `GET /settings` and `POST /settings` on the supervisor's local socket. A write must carry the current `expectedSha256` (otherwise `409 stale_settings`), each key is validated, and an empty value removes the key. No page in the web app writes settings in general. The gate reads the file for the Ask panel through `GET /settings/stack` on its data-plane listener: each key as set or unset, and a value only for a port, a flag, a count, a time of day or a fixed word (ADR 0015). The only gate caller is the Bridge pin flow, which writes `EIDO_BRIDGE_CERT_SHA256` after a signed approval.
-- **Refused by the API**: these keys can be written only by the local setup command, never through the settings endpoint: `EIDO_EVENTKIT_HELPER`, `EIDO_EVENTKIT_HELPER_SHA256`, `EIDO_DEV_VAULT`, `EIDO_GATE_VAULT_FILE`, `EIDO_STACK_PLANE` and `EIDO_CORE_ROLE_PUBLIC_KEY`. Moving the gate between login and plane daemons is a host change, and the core role key decides who may write to core.
+- **Refused by the API**: these keys can be written only by a command in a terminal on the Mac or by hand, never through the settings endpoint: `EIDO_EVENTKIT_HELPER`, `EIDO_EVENTKIT_HELPER_SHA256`, `EIDO_PASS_CLI_PATH`, `EIDO_PASS_CLI_SHA256`, `EIDO_OP_CLI_PATH`, `EIDO_OP_CLI_SHA256`, `EIDO_OP_ACCOUNT_HOST`, `EIDO_BWS_CLI_PATH`, `EIDO_BWS_CLI_SHA256`, `EIDO_BWS_SERVER_URL`, `EIDO_FILE_HELPER_PATH`, `EIDO_FILE_HELPER_SHA256`, `EIDO_LLAMA_SERVER_BIN`, `EIDO_MODEL_LOCK`, `EIDO_DEV_VAULT`, `EIDO_GATE_VAULT_FILE`, `EIDO_GATE_KEYCHAIN_PATH`, `EIDO_STACK_PLANE`, `EIDO_CORE_ROLE_PUBLIC_KEY`, and the six that say what the signature on an update is checked against (ADR 0029): `EIDO_GATE_DATA_DIR`, `EIDO_GATE_CONTROL_SOCKET`, `EIDO_TAILNET_HOST`, `EIDO_EDGE_PORT`, `EIDO_WEBAUTHN_ORIGIN` and `EIDO_WEBAUTHN_RP_ID`. Moving the gate between login and plane daemons is a host change, and the core role key decides who may write to core.
 - **Shell environment only**: names that are not in the `stack.env` allowlist are read from the environment of the process that runs the code. The login agent passes only `PATH` and `EIDO_STACK_DIR`, so these work only for a stack or tool started from a shell that exports them.
 - **Set by the stack**: the stack computes the value and passes it to the child process; you do not set it.
 
-A port is a whole number from 1 to 65535. A `stack.env` value must be one line, cannot contain both quote characters, and an empty value removes the key.
+A port is a whole number from 1 to 65535. A `stack.env` value must be one line, cannot contain both quote characters or text after a closing quote, and an empty value removes the key.
 
 ## Stack and ports
 
@@ -55,7 +55,7 @@ The MagicDNS name of the Mac on the tailnet. The web proxy uses it for `allowedD
 
 - Default: read from `tailscale status --json`.
 - Values: a host name.
-- Change: `stack.env` (restart).
+- Change: `stack.env` (restart), on the Mac only; the settings endpoint refuses it.
 - Risk: a wrong value breaks passkeys and phone access. Use `example.invalid` style names in examples only.
 
 ### `EIDO_EDGE_PORT`
@@ -64,7 +64,7 @@ The HTTPS port `tailscale serve` exposes on the tailnet.
 
 - Default: 8443.
 - Values: a port.
-- Change: `stack.env` (restart).
+- Change: `stack.env` (restart), on the Mac only; the settings endpoint refuses it.
 - Risk: low; it must be free on the Mac.
 
 ### `EIDO_WEB_PORT`
@@ -87,18 +87,27 @@ The directory under `apps/web` the web app is served from.
 
 ### `EIDO_RUNNING_COMMIT`
 
-The commit the running web app was started from, shown in "Is eido healthy". A build whose files did not change comes from a cache, so the commit baked into it can be older than what runs.
+The commit the running web app was started from, shown in "Is eido healthy" and named on `/healthz`, where an open page sees that eido was updated. A build whose files did not change comes from a cache, so the commit baked into it can be older than what runs. During an update the gate and core get it too, and name it in their answer to `GET /trial` (ADR 0029).
 
 - Default: set by the stack, from the commit it records at each start.
 - Values: a git commit.
 - Change: set by the stack.
 - Risk: none; do not set it by hand.
 
+### `EIDO_TRIAL`
+
+`1` starts the gate or core as a trial of a new version (ADR 0029): it opens and migrates its database, checks its settings, answers `GET /trial` on its own loopback port with 503 to everything else, and does nothing more. The web app gets it too, and then does not name its version on `/healthz`, so that an open page does not load itself from a version that may not stay.
+
+- Default: unset, a live start.
+- Values: `1` or unset. Any other value stops the start, so a misspelled trial never goes live.
+- Change: set by the updater, for the length of one trial. `stack.env` refuses it.
+- Risk: a gate or core started with it serves nothing until it is started again without it.
+
 ### `EIDO_UPDATE_CHECK`
 
-Whether doctor and the Admin Status page also ask GitHub if eido has a newer version. It is off until you turn it on, because it is a request that leaves this Mac. The question is `git ls-remote` for this public repository's `main`, the read that `git pull` starts with. It is asked at most once a day, only when you open one of the two, never on a timer; without an answer they go on without it.
+Whether eido looks once a day for a newer version of itself. It is off until you turn it on, because it is a request that leaves this Mac. The button on the update card looks at any time, also when this is off. Nothing is ever installed without your passkey.
 
-It is not telemetry. It goes only to the repository eido comes from, over https, without your SSH key or a password git has stored, and carries nothing about you, this Mac or how you use eido. GitHub sees what it sees of any git client: your IP address and git's version. Whether the pulled code runs, and whether the dependencies are current, is read on this Mac and is always checked.
+A look fetches this public repository's `main` with git and asks GitHub's API for the test results of its newest commit. It is not telemetry. It goes only to the repository eido comes from, over https, without your SSH key or a password git has stored, and carries nothing about you, this Mac or how you use eido. GitHub sees your IP address and the kind of client. Whether a version you pulled runs yet, and whether the dependencies are current, is read on this Mac and is always checked.
 
 - Default: unset, which is off.
 - Values: `1` (ask) or `0`.
@@ -194,7 +203,7 @@ The gate's data directory: the control database, the audit log and the files tha
 
 - Default: `<stack dir>/gate`. Required by the gate.
 - Values: an absolute directory.
-- Change: `stack.env` (restart).
+- Change: `stack.env` (restart), on the Mac only; the settings endpoint refuses it.
 - Risk: high. Moving it hides the audit log and approvals from the gate; nothing is migrated.
 
 ### `EIDO_GATE_SOCKET`
@@ -212,7 +221,7 @@ The gate's control socket for signed control changes (`docs/gate-signed-control-
 
 - Default: `<run dir>/gate-control.sock`. Required by the gate.
 - Values: an absolute path.
-- Change: `stack.env` (restart).
+- Change: `stack.env` (restart), on the Mac only; the settings endpoint refuses it.
 - Risk: medium; the socket carries signed control requests only.
 
 ### `EIDO_DATA_DIR`
@@ -230,7 +239,7 @@ The macOS keychain file that holds the gate vault.
 
 - Default: set by `pnpm stack:setup` when the Keychain vault is used.
 - Values: an absolute path. Exactly one of this and `EIDO_GATE_VAULT_FILE` is set.
-- Change: `stack.env` (restart).
+- Change: `stack.env` (restart), on the Mac only; the settings endpoint refuses it.
 - Risk: high. It is where every token lives; see `infra/keychain-vault.md`.
 
 ### `EIDO_GATE_KEYCHAIN_UNLOCK`
@@ -294,7 +303,7 @@ Turns on web push and names the sender in the VAPID header.
 - Default: unset, which means push is off. It needs a vault.
 - Values: `mailto:name@example.invalid` or an `https://` URL.
 - Change: `stack.env` (restart).
-- Risk: low. Pushes say only that something needs you: how many cards wait, that a write did not run, that a connector stopped, that a recovery started, or that someone your rules let work without asking made a hundred changes in ten minutes, with who and where. They never say which or what. See `docs/push-reliability.md`.
+- Risk: low. Pushes say only that something needs you: how many cards wait, that a write did not run, that a routine has something to show or did not do a step, that a connector stopped, that a recovery started, or that someone your rules let work without asking made a hundred changes in ten minutes, with who and where. They never say which or what. See `docs/push-reliability.md`.
 
 ### `EIDO_PUSH_WINDOW_MS`
 
@@ -352,12 +361,12 @@ The file the gate reads for the time of the last successful backup, shown in "Is
 
 ### `EIDO_CORE_ROLE_PUBLIC_KEY`
 
-The key core trusts to verify that a write came from the web app (ADR 0010).
+The key core trusts to verify a role assertion from the web app (ADR 0010).
 
-- Default: unset, so core does not enforce roles.
+- Default: unset, so the gate's passkey session is the only way in to core.
 - Values: base64 of an Ed25519 SPKI public key; set it together with `EIDO_WEB_ROLE_PRIVATE_KEY`.
 - Change: the local setup command only (the settings API refuses it).
-- Risk: high. Trusting or clearing it changes who may write to core.
+- Risk: high. Trusting or clearing it changes who may use core.
 
 ## Connectors: Google, Proton, SimpleFIN, Apple
 
@@ -453,7 +462,7 @@ How many hours apart core asks Google Drive what changed. A question to Ask also
 
 ### `EIDO_THINGS_SYNC_MINUTES`
 
-How many minutes apart core reads your Things to-dos. The morning brief, a question to Ask and the request box also read them first when the last read is over 2 minutes old, and so does the Mac waking up.
+How many minutes apart core reads your Things to-dos. A routine that reads them, such as the morning brief, a question to Ask and the request box also read them first when the last read is over 2 minutes old, and so does the Mac waking up.
 
 - Default: 10.
 - Values: a positive integer.
@@ -645,7 +654,7 @@ Which Apple calendars core reads.
 The path of the Eido Helper (Swift, EventKit) the gate uses for Apple Calendar.
 
 - Default: unset.
-- Values: an absolute path; set it together with `EIDO_EVENTKIT_HELPER_SHA256`. `pnpm install:eventkit-helper` prints both lines; they go in `stack.env` under the stack directory (`~/Library/Application Support/eido-dev/stack.env` by default).
+- Values: an absolute path; set it together with `EIDO_EVENTKIT_HELPER_SHA256`. `pnpm install:eventkit-helper` writes both to `stack.env`.
 - Change: the local setup command only (the settings API refuses it).
 - Risk: high. launchd runs this binary as the Helper's own LaunchAgent, and the gate checks it on disk and asks the running agent for its hash before every call; the pin below is what makes that safe.
 
@@ -685,9 +694,9 @@ The relay's agent port, which the gate long-polls for tool calls. Unset means th
 The most the connector may offer, as a comma-separated list of surfaces. Within it, your access rules decide what the assistant gets and may do (the "Who gets what" card; ADR 0023).
 
 - Default: unset, which allows every surface; the access rules then decide.
-- Values: any of `status`, `things`, `calendar_busy`, `calendar`, `reminders`, `proposals`, `replies`, `answers`, `email`, `look`. Set it only together with `EIDO_ASSISTANT_RELAY_URL`; an unknown name stops the gate from starting.
+- Values: any of `status`, `things`, `calendar_busy`, `calendar`, `reminders`, `proposals`, `replies`, `answers`, `email`, `texts`, `look`. Set it only together with `EIDO_ASSISTANT_RELAY_URL`; an unknown name stops the gate from starting.
 - Change: `stack.env` (restart).
-- Risk: medium to high. It caps what the access rules can open; set it to keep a surface off even for someone who has your phone and your passkey.
+- Risk: medium to high. It caps what the access rules can open; set it to keep a surface off even for someone who has your phone and your passkey. Without `email`, `propose_routine` takes no routine that writes an email, looks something up, or starts or ends on a mail or a bill.
 
 ## Messages
 
@@ -743,8 +752,8 @@ Turns on local file sync.
 The path of the native file helper the gate uses for file reads (ADR 0006).
 
 - Default: unset.
-- Values: an absolute path; set it together with `EIDO_FILE_HELPER_SHA256`. `scripts/install-file-helper.ts` prints both lines.
-- Change: `stack.env` (restart).
+- Values: an absolute path; set it together with `EIDO_FILE_HELPER_SHA256`. `pnpm install:file-helper` writes both to `stack.env`.
+- Change: `stack.env` (restart), on the Mac only; the settings endpoint refuses it.
 - Risk: high. The gate runs this binary; the pin makes that safe.
 
 ### `EIDO_FILE_HELPER_SHA256`
@@ -753,7 +762,7 @@ The pin of the file helper binary.
 
 - Default: unset.
 - Values: 64 lowercase hex characters.
-- Change: `stack.env` (restart).
+- Change: `stack.env` (restart), on the Mac only; the settings endpoint refuses it.
 - Risk: the gate refuses a binary that does not match.
 
 ### `EIDO_PASS_CLI_PATH`
@@ -899,7 +908,7 @@ The lock file that records the pinned build and model hashes.
 
 - Default: `infra/model.lock` in the checkout.
 - Values: an absolute path.
-- Change: `stack.env`.
+- Change: `stack.env`, on the Mac only; the settings endpoint refuses it.
 - Risk: medium. It is what makes the model install verifiable.
 
 ### `EIDO_LLAMA_SERVER_BIN`
@@ -908,7 +917,7 @@ The llama-server binary.
 
 - Default: `<stack dir>/llama.cpp/<build>/llama-server` (`llama-server.exe` on Windows).
 - Values: an absolute path.
-- Change: `stack.env`; the injection eval also reads it.
+- Change: `stack.env`, on the Mac only; the settings endpoint refuses it. The injection eval also reads it.
 - Risk: medium. The gate allowlist and pf rules expect the pinned build.
 
 ### `EIDO_HEADROOM_URL`
@@ -1029,7 +1038,7 @@ The owner's sign-in address.
 
 - Default: none.
 - Values: exactly one address, trimmed and lowercased. It cannot also be in `EIDO_ASSISTANT_EMAILS`.
-- Change: `apps/web/.env.local`; restart the web app.
+- Change: `web.env.local` in the stack directory once an update has put a version there, `apps/web/.env.local` in the checkout before that; then `pnpm stack:update`.
 - Risk: high. The app refuses to start on a missing or invalid value, but only when `AUTH0_DOMAIN` is set or this variable is present (otherwise it runs passkey-only, issue 679). Error messages never contain the addresses. See `docs/auth0-setup.md`.
 
 ### `EIDO_ASSISTANT_EMAILS`
@@ -1038,16 +1047,16 @@ The addresses that may sign in as an assistant.
 
 - Default: none.
 - Values: a comma list of addresses.
-- Change: `apps/web/.env.local`; restart the web app.
+- Change: `web.env.local` in the stack directory once an update has put a version there, `apps/web/.env.local` in the checkout before that; then `pnpm stack:update`.
 - Risk: high; an assistant gets the assistant role.
 
 ### `EIDO_WEB_ROLE_PRIVATE_KEY`
 
 The key the web app signs core role assertions with (ADR 0010).
 
-- Default: unset, so core does not enforce roles.
+- Default: unset, so core goes by the gate's passkey session alone.
 - Values: base64 of an Ed25519 PKCS#8 DER private key. Set it together with core's `EIDO_CORE_ROLE_PUBLIC_KEY`. A set but invalid key makes startup throw. The assertion lasts 10 minutes and travels in the `eido_core_role` cookie.
-- Change: `apps/web/.env.local`; restart.
+- Change: `web.env.local` in the stack directory, or `apps/web/.env.local` before the first update; then `pnpm stack:update`.
 - Risk: high. It is read by the web process only.
 
 ### `EIDO_WEB_SESSION_PUBLIC_KEY`
@@ -1065,7 +1074,7 @@ The WebAuthn relying party id for passkeys.
 
 - Default: the tailnet host. Required by the gate.
 - Values: a host name.
-- Change: `stack.env` (restart).
+- Change: `stack.env` (restart), on the Mac only; the settings endpoint refuses it.
 - Risk: high. Changing it makes every enrolled passkey unusable until you enrol again (`pnpm stack:gate enrol-code`; the code is single-use and expires after ten minutes).
 
 ### `EIDO_WEBAUTHN_ORIGIN`
@@ -1074,7 +1083,7 @@ The origin the browser sees when it signs in with a passkey.
 
 - Default: `https://<tailnet host>:<edge port>`. Required by the gate.
 - Values: an `https` origin.
-- Change: `stack.env` (restart).
+- Change: `stack.env` (restart), on the Mac only; the settings endpoint refuses it.
 - Risk: high; same effect as `EIDO_WEBAUTHN_RP_ID`.
 
 ## Backup
@@ -1216,7 +1225,7 @@ A Theme choice: three buttons that set the theme on this device only. Pressing D
 
 ### Notifications
 
-A "Push on this device" switch that subscribes or unsubscribes this device for push. Its status reads Subscribed, Not subscribed, Blocked in browser settings, Add to Home Screen first, or Not supported in this browser. It needs `EIDO_PUSH_VAPID_SUBJECT` on the gate. Pushes say only that something needs you: how many cards wait, that a write did not run, that a connector stopped, that a recovery started, or that someone your rules let work without asking made a hundred changes in ten minutes, with who and where. They never say which or what.
+A "Push on this device" switch that subscribes or unsubscribes this device for push. Its status reads Subscribed, Not subscribed, Blocked in browser settings, Add to Home Screen first, or Not supported in this browser. It needs `EIDO_PUSH_VAPID_SUBJECT` on the gate. Pushes say only that something needs you: how many cards wait, that a write did not run, that a routine has something to show or did not run, that a connector stopped, that a recovery started, or that someone your rules let work without asking made a hundred changes in ten minutes, with who and where. They never say which or what.
 
 ### Devices and passkeys
 
@@ -1224,9 +1233,10 @@ The enrolled passkeys, by short fingerprint, with a way to add a device and to r
 
 ### Access
 
-Three cards about who may read or do what.
+Four cards about who may read or do what.
 
-- **Who gets what** (`/?open=access`): the access rules for Claude and for eido itself, in every area (ADR 0023). It has the main dial, a picture of who gets what with a list beside it, the selected line with what it gets, hides and may do, and a test bench. "Guide me" asks the same in four steps: who gets it, which area, from whom or about what, and how much. The bar at the bottom names what opens and what closes. Opening is confirmed with your passkey, closing with a tap. What newer defaults would open is one list to pick from and sign once. Explanations are in tooltips; what a signature opens is always in view. The old address `/settings/assistant` leads here. How the rules work is in [behavior.md](behavior.md#who-gets-what).
+- **Who gets what** (`/?open=access`): the access rules for Claude and for eido itself, in every area (ADR 0023). It has the main dial, a table of who gets what (areas down the side, eido, Claude and any models across the top, your own rules marked with a dot), and under the row of the cell you pick its rule. Dragging a cell sideways (or `+` and `-` on the keyboard) gives more or less at once, without opening it. The open rule has the same bar, larger, and a line each for what it hides and what it may change (for a model: when it is asked), with the choices in a menu; at full size also the rule as a sentence and a test bench. On a phone with more than three columns a swipe scrolls the table, so there the bar is in the open rule. "Add a model" gives a model that gets nothing yet a column. In a card, "People and topics" opens the full size, where rules for those are. "Guide me" asks the same in four steps: who gets it, which area, from whom or about what, and how much. The bar at the bottom names what opens and what closes. Opening is confirmed with your passkey, closing with a tap. After a save the bar says what is in force now, and "Put back" puts the rules from before in a draft. What newer defaults would open is one list to pick from and sign once. A person or company in the rules can be marked so that their real name always shows, also where people are hidden (ADR 0025); that is signed too. Explanations are in tooltips; what a signature opens is always in view. Below the rules are the emails whose replies Claude hears, each with a Stop (ADR 0026). The old address `/settings/assistant` leads here. How the rules work is in [behavior.md](behavior.md#who-gets-what).
+- **Hidden names** (`/?open=names`): whom Claude knows only by a stand-in, whose name always shows, and starting over (ADR 0025). What it does is in [behavior.md](behavior.md#who-gets-what).
 - **Password manager** (`/?open=pass`): model keys eido reads from 1Password, Bitwarden or Proton Pass ([password-managers.md](../password-managers.md)).
 - **Proton Drive**: shared folders eido may read and search ([proton-drive.md](../proton-drive.md)).
 

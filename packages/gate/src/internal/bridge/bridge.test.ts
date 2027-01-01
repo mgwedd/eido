@@ -9,12 +9,17 @@ import {
   rawSha256,
   smtpOptions,
 } from "./bridge"
-import type { ProtonBridge } from "./bridge"
+import type { EntryPage, ProtonBridge } from "./bridge"
 import type { BridgeConfig } from "./config"
 import { BridgeError } from "./errors"
 import { closedPort, rawMessage, startFakeBridge } from "./fake-bridge"
 import { createTestCertificate } from "./test-certificate"
-import type { FakeBridge, FakeBridgeOptions, FakeMailbox } from "./fake-bridge"
+import type {
+  FakeBridge,
+  FakeBridgeOptions,
+  FakeMailbox,
+  FakeMessage,
+} from "./fake-bridge"
 
 const USER = "assistant@example.invalid"
 const PASSWORD = "synthetic-bridge-password-3c9e"
@@ -188,6 +193,7 @@ describe("certificate pinning against an implicit-TLS fake Bridge", () => {
       implicitTls: { cert: cert.cert, key: cert.key },
     })
     opened.push(fake)
+    const trust: boolean[] = []
     const vault = new InMemoryVault()
     await vault.set(BRIDGE_PASSWORD_KEY, PASSWORD)
     const bridge = createProtonBridge({
@@ -202,8 +208,9 @@ describe("certificate pinning against an implicit-TLS fake Bridge", () => {
         searchFolders: ["INBOX"],
       },
       vault,
+      onCertificate: (trusted) => trust.push(trusted),
     })
-    return { fake, bridge }
+    return { fake, bridge, trust }
   }
 
   it("connects through the pinned certificate on IMAP and SMTP", async () => {
@@ -232,6 +239,18 @@ describe("certificate pinning against an implicit-TLS fake Bridge", () => {
     ).rejects.toMatchObject({ code: "handshake_failed" })
     expect(fake.imapLines.some((line) => line.includes("LOGIN"))).toBe(false)
     expect(fake.smtpLines.some((line) => line.startsWith("AUTH"))).toBe(false)
+  })
+
+  it("says whether Bridge still shows the pinned certificate", async () => {
+    const same = await bridgeFor(pinned)
+    await same.bridge.listFolders()
+    expect(same.trust).toEqual([true])
+    const changed = await bridgeFor(other)
+    await expect(changed.bridge.listFolders()).rejects.toThrow()
+    expect(changed.trust).toEqual([false])
+    const unpinned = await bridgeFor(pinned, other.sha256)
+    await expect(unpinned.bridge.listFolders()).rejects.toThrow()
+    expect(unpinned.trust).toEqual([false])
   })
 })
 
@@ -608,6 +627,19 @@ describe("reads against the fake Bridge", () => {
     })
   })
 
+  it("names messages by their envelopes and leaves out one that is not there", async () => {
+    const { bridge } = await start({ mailboxes: mailboxes() })
+    const found = await bridge.summaries([
+      "<second@example.invalid>",
+      "<nobody@example.invalid>",
+    ])
+    expect([...found.keys()]).toEqual(["<second@example.invalid>"])
+    expect(found.get("<second@example.invalid>")).toMatchObject({
+      subject: "Two",
+      from: "Sender <sender@example.invalid>",
+    })
+  })
+
   it("matches the exact Message-ID, not a substring of another one", async () => {
     const { bridge } = await start({ mailboxes: mailboxes() })
     expect(await bridge.locate("second@example")).toBeUndefined()
@@ -628,6 +660,42 @@ describe("reads against the fake Bridge", () => {
   it("does not locate a fallback id whose UID the folder does not hold", async () => {
     const { bridge } = await start({ mailboxes: mailboxes() })
     expect(await bridge.locate("proton:INBOX:1700000001:5")).toBeUndefined()
+  })
+
+  it("locates one message that is in several folders, and none when another has its id", async () => {
+    const { bridge, fake } = await start({
+      mailboxes: {
+        ...mailboxes(),
+        Archive: box(1700000004, [{ uid: 1, raw: first }]),
+      },
+    })
+    const id = "<first@example.invalid>"
+    expect(await bridge.locate(id)).toEqual({ folder: "INBOX", uid: 3 })
+    const other = rawMessage({ messageId: id, subject: "One", body: "other" })
+    fake.mailboxes
+      .get("Archive")
+      ?.messages.push({ uid: 2, raw: other, flags: [] })
+    await expect(bridge.locate(id)).rejects.toMatchObject({
+      code: "id_shared",
+    })
+  })
+
+  it("locates no message by a fallback id that another has as its Message-ID", async () => {
+    const id = "proton:INBOX:1700000001:3"
+    const { bridge } = await start({
+      mailboxes: {
+        ...mailboxes(),
+        Archive: box(1700000004, [
+          {
+            uid: 1,
+            raw: rawMessage({ messageId: id, subject: "One", body: "other" }),
+          },
+        ]),
+      },
+    })
+    await expect(bridge.locate(id)).rejects.toMatchObject({
+      code: "id_shared",
+    })
   })
 
   it("with a hash, finds only the message with exactly those bytes", async () => {
@@ -754,6 +822,167 @@ describe("listFlags against the fake Bridge", () => {
       code: "busy",
     })
     await running
+  })
+})
+
+describe("threadMoved against the fake Bridge", () => {
+  const SINCE = new Date("2026-12-20T10:00:00.500Z")
+  const BEFORE = "2026-12-20T10:00:00Z"
+  const AFTER = "2026-12-20T10:00:01Z"
+  // The message a reply answers: the third of its thread.
+  const target = rawMessage({
+    messageId: "<target@example.invalid>",
+    subject: "Three",
+    body: "lorem",
+    references: "<root@example.invalid> <parent@example.invalid>",
+    inReplyTo: "<parent@example.invalid>",
+  })
+  const mail = (
+    names: { references?: string; inReplyTo?: string },
+    received = AFTER,
+    messageId = "<later@example.invalid>"
+  ) => ({
+    uid: 0,
+    raw: rawMessage({ messageId, subject: "Later", body: "ipsum", ...names }),
+    received,
+  })
+  type Mail = ReturnType<typeof mail>
+  const folder = (messages: Mail[], listFlags: string[] = []): FakeMailbox => ({
+    uidValidity: 17,
+    uidNext: messages.length + 1,
+    messages: messages.map((message, at) => ({
+      ...message,
+      uid: at + 1,
+      flags: [],
+    })),
+    listFlags,
+  })
+  const original: Mail = { uid: 0, raw: target, received: BEFORE }
+  const moved = async (boxes: Record<string, FakeMailbox>) => {
+    const { fake, bridge } = await start({ mailboxes: boxes })
+    const answer = await bridge.threadMoved(
+      "<target@example.invalid>",
+      rawSha256(target),
+      SINCE
+    )
+    return { fake, answer }
+  }
+  const answersTarget = { inReplyTo: "<target@example.invalid>" }
+
+  it.each<[string, Record<string, FakeMailbox>, boolean]>([
+    [
+      "someone answered it",
+      { INBOX: folder([original, mail(answersTarget)]) },
+      true,
+    ],
+    [
+      "someone wrote elsewhere in its thread, in a folded header",
+      {
+        INBOX: folder([original]),
+        Archive: folder([
+          mail({
+            references: "<root@example.invalid>\r\n <sibling@example.invalid>",
+          }),
+        ]),
+      },
+      true,
+    ],
+    [
+      "the owner answered it",
+      {
+        INBOX: folder([original]),
+        "Sent mail": folder([mail(answersTarget)], ["\\Sent"]),
+      },
+      true,
+    ],
+    ["nobody wrote", { INBOX: folder([original]) }, false],
+    [
+      "an answer was there already, that same day",
+      { INBOX: folder([original, mail(answersTarget, BEFORE)]) },
+      false,
+    ],
+    [
+      "a new message names only a lookalike of its id",
+      {
+        INBOX: folder([
+          original,
+          mail({ inReplyTo: "<target@example.invalid.example.com>" }),
+          mail({ references: "<x-root@example.invalid>" }),
+        ]),
+      },
+      false,
+    ],
+    [
+      "the answer is a draft, in Trash or spam, also where All Mail lists it",
+      {
+        INBOX: folder([original]),
+        Archive: folder(
+          [
+            mail(answersTarget, AFTER, "<draft@example.invalid>"),
+            mail(answersTarget, AFTER, "<trash@example.invalid>"),
+            mail(answersTarget, AFTER, "<spam@example.invalid>"),
+          ],
+          ["\\All"]
+        ),
+        Drafts: folder(
+          [mail(answersTarget, AFTER, "<draft@example.invalid>")],
+          ["\\Drafts"]
+        ),
+        Trash: folder(
+          [mail(answersTarget, AFTER, "<trash@example.invalid>")],
+          ["\\Trash"]
+        ),
+        Spam: folder(
+          [mail(answersTarget, AFTER, "<spam@example.invalid>")],
+          ["\\Junk"]
+        ),
+      },
+      false,
+    ],
+  ])("when %s", async (_case, boxes, expected) => {
+    expect((await moved(boxes)).answer).toBe(expected)
+  })
+
+  it("opens folders read-only and fetches only the ids of what it finds", async () => {
+    const { fake } = await moved({
+      INBOX: folder([original, mail(answersTarget)]),
+    })
+    expect(destructive(fake.imapCommands)).toEqual([])
+    expect(fake.imapCommands.some((c) => c.startsWith("SELECT"))).toBe(false)
+    // The message itself is found too, by the ids it names, and dropped by its date.
+    expect(fake.imapCommands).toContain(
+      "UID FETCH 1,2 (UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (message-id references in-reply-to)])"
+    )
+  })
+
+  it("answers while core holds the one mail read", async () => {
+    const { bridge } = await start({
+      mailboxes: { INBOX: folder([original]) },
+      fetchDelayMs: 50,
+    })
+    const page = bridge.fetchRaw("INBOX", 1, 1)
+    expect(
+      await bridge.threadMoved(
+        "<target@example.invalid>",
+        rawSha256(target),
+        SINCE
+      )
+    ).toBe(false)
+    expect((await page)?.messages).toHaveLength(1)
+  })
+
+  it("says no when the message is gone or its bytes are another's, and throws when Bridge is away", async () => {
+    const { fake, bridge } = await start({
+      mailboxes: { INBOX: folder([original]) },
+    })
+    const ask = (id: string, sha256: string) =>
+      bridge.threadMoved(id, sha256, SINCE)
+    expect(await ask("<gone@example.invalid>", rawSha256(target))).toBe(false)
+    expect(await ask("<target@example.invalid>", rawSha256(first))).toBe(false)
+    await fake.close()
+    await expect(
+      ask("<target@example.invalid>", rawSha256(target))
+    ).rejects.toBeInstanceOf(BridgeError)
   })
 })
 
@@ -983,5 +1212,207 @@ describe("connection failures", () => {
       .catch((e: unknown) => e)
     expect(String(error)).not.toContain("wrong-password-0b1d")
     expect(JSON.stringify(error)).not.toContain("wrong-password-0b1d")
+  })
+})
+
+describe("listEntries against the fake Bridge", () => {
+  const entry = (uid: number, fields: Partial<FakeMessage> = {}) => ({
+    uid,
+    flags: [],
+    raw: rawMessage({
+      protonId: `Id-${uid}==`,
+      messageId: `<${uid}@example.invalid>`,
+      from: "Shop <News@Shop.Example.com>",
+      subject: "Lorem",
+      body: "Ipsum",
+    }),
+    received: "2026-10-03T09:00:00Z",
+    ...fields,
+  })
+  const folder = (messages: FakeMessage[]): FakeMailbox => ({
+    uidValidity: 1700000001,
+    uidNext: (messages.at(-1)?.uid ?? 0) + 1,
+    messages,
+  })
+
+  it("answers who, where and when, and changes no flag", async () => {
+    const { fake, bridge } = await start({
+      mailboxes: {
+        INBOX: folder([
+          entry(4, { flags: ["\\Flagged"] }),
+          entry(9, {
+            flags: ["\\Seen"],
+            // The sender's own Date is left out of it, and so is a header it smuggled.
+            raw: Buffer.from(
+              [
+                "X-Pm-Internal-Id:",
+                ` ${"A".repeat(86)}==`,
+                "Received: from example.invalid",
+                "X-Pm-Internal-Id: Id-4==",
+                'From: "boss@example.com" <evil@example.net>',
+                "Date: Mon, 19 Oct 2099 09:00:00 +0000",
+                "",
+                "Ipsum",
+              ].join("\r\n")
+            ),
+          }),
+          // One that Bridge could not build has no id and no sender.
+          entry(12, { raw: Buffer.from("Subject: failed\r\n\r\nIpsum") }),
+        ]),
+      },
+    })
+    expect(await bridge.listEntries("INBOX", 1, 500)).toEqual({
+      uidValidity: "1700000001",
+      entries: [
+        {
+          uid: 4,
+          id: "Id-4==",
+          messageId: "<4@example.invalid>",
+          from: "news@shop.example.com",
+          date: "2026-10-03T09:00:00.000Z",
+          seen: false,
+          starred: true,
+        },
+        {
+          uid: 9,
+          id: `${"A".repeat(86)}==`,
+          messageId: null,
+          from: "evil@example.net",
+          date: "2026-10-03T09:00:00.000Z",
+          seen: true,
+          starred: false,
+        },
+        {
+          uid: 12,
+          id: null,
+          messageId: null,
+          from: "",
+          date: "2026-10-03T09:00:00.000Z",
+          seen: false,
+          starred: false,
+        },
+      ],
+      next: null,
+    })
+    expect(fake.imapCommands).toContain("EXAMINE INBOX")
+    expect(fake.imapCommands.join("\n")).not.toMatch(/SELECT|BODY\[/)
+  })
+
+  it.each([
+    ["Two Words==", null],
+    ["x".repeat(257), null],
+    ["x".repeat(256), "x".repeat(256)],
+  ])("takes no id that Bridge would not write (%#)", async (protonId, id) => {
+    const { bridge } = await start({
+      mailboxes: {
+        INBOX: folder([
+          entry(1, {
+            raw: rawMessage({
+              protonId,
+              messageId: `<${"m".repeat(2000)}@example.invalid>`,
+              from: `${"a".repeat(320)}@example.com`,
+              subject: "Lorem",
+              body: "Ipsum",
+            }),
+          }),
+        ]),
+      },
+    })
+    expect((await bridge.listEntries("INBOX", 1, 5))?.entries).toMatchObject([
+      { id, messageId: null, from: "" },
+    ])
+  })
+
+  it("pages through twenty thousand messages with no gap or repeat", async () => {
+    const messages = Array.from({ length: 20_000 }, (_, n) =>
+      entry(3 * n + 5, { envelopeFrom: "NIL" })
+    )
+    const { fake, bridge } = await start({
+      mailboxes: { INBOX: folder(messages) },
+    })
+    const uids: number[] = []
+    let from: number | null = 1
+    let pages = 0
+    while (from !== null) {
+      const page: EntryPage | undefined = await bridge.listEntries(
+        "INBOX",
+        from,
+        500
+      )
+      if (page === undefined) throw new Error("no page")
+      uids.push(...page.entries.map((one) => one.uid))
+      from = page.next
+      pages += 1
+    }
+    expect(uids).toEqual(messages.map(({ uid }) => uid))
+    expect(pages).toBe(40)
+    // Finding the start of a page costs a few one-line answers, never a list of the folder.
+    const fetches = fake.imapCommands.filter((sent) =>
+      /^(UID )?FETCH/.test(sent)
+    )
+    expect(fetches.length).toBeLessThan(40 * 18)
+    expect(fetches.filter((sent) => sent.includes(":*"))).toEqual([])
+  }, 60_000)
+
+  it.each([
+    [1, [4, 9], 10],
+    [5, [9, 12], null],
+    [12, [12], null],
+    [13, [], null],
+  ])("starts at the first UID from %i on", async (from, uids, next) => {
+    const { bridge } = await start({
+      mailboxes: { INBOX: folder([entry(4), entry(9), entry(12)]) },
+    })
+    const page = await bridge.listEntries("INBOX", from, 2)
+    expect(page?.entries.map(({ uid }) => uid)).toEqual(uids)
+    expect(page?.next).toBe(next)
+  })
+
+  it("lists a message once when Bridge also reports its flags", async () => {
+    const { bridge } = await start({
+      flagNews: true,
+      mailboxes: { INBOX: folder([entry(1), entry(2)]) },
+    })
+    const page = await bridge.listEntries("INBOX", 1, 500)
+    expect(page?.entries.map(({ id }) => id)).toEqual(["Id-1==", "Id-2=="])
+  })
+
+  it("answers an empty folder, and undefined for one that is not there", async () => {
+    const { bridge } = await start({ mailboxes: { INBOX: folder([]) } })
+    expect(await bridge.listEntries("INBOX", 1, 500)).toEqual({
+      uidValidity: "1700000001",
+      entries: [],
+      next: null,
+    })
+    expect(await bridge.listEntries("Nope", 1, 500)).toBeUndefined()
+  })
+
+  it("lists a message Bridge cannot open without an id, and the others in full", async () => {
+    const { bridge } = await start({
+      mailboxes: {
+        INBOX: folder([
+          entry(1),
+          entry(2, { broken: "failed to build message" }),
+          entry(3),
+        ]),
+      },
+    })
+    const page = await bridge.listEntries("INBOX", 1, 500)
+    expect(page?.entries.map(({ uid, id, from }) => [uid, id, from])).toEqual([
+      [1, "Id-1==", "news@shop.example.com"],
+      [2, null, "news@shop.example.com"],
+      [3, "Id-3==", "news@shop.example.com"],
+    ])
+  })
+
+  it("fails when the message is only out of reach, so core asks again", async () => {
+    const { bridge } = await start({
+      mailboxes: {
+        INBOX: folder([entry(1, { broken: "dial tcp: no such host" })]),
+      },
+    })
+    await expect(bridge.listEntries("INBOX", 1, 500)).rejects.toMatchObject({
+      code: "bridge_error",
+    })
   })
 })

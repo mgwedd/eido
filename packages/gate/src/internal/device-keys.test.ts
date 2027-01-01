@@ -27,13 +27,15 @@ import {
 } from "./credentials"
 import { issueEnrolmentCode } from "./enrolment"
 import { propose } from "./intents"
-import { beginLogin, login, sessionExpiry } from "./sessions"
+import { beginLogin, login, sessionExpiry, stepUp } from "./sessions"
+import type { Elevations } from "./sessions"
 import {
   MAIL_OPS,
   WEBAUTHN,
   assertion,
   auditRows,
   deviceAssertion,
+  deviceLogin,
   deviceChallenge,
   deviceRegistration,
   manifest,
@@ -321,6 +323,11 @@ describe("a device key signs an approval", () => {
       "wrong_type",
     ],
     [
+      "typed as a login",
+      (key: TestAuthenticator, c: string) => deviceLogin(key, c),
+      "wrong_type",
+    ],
+    [
       "without user verification",
       (key: TestAuthenticator, c: string) =>
         deviceAssertion(key, c, { flags: 0x01 }),
@@ -375,13 +382,46 @@ describe("a device key signs in", () => {
     const control = db()
     const { key } = enrolDevice(control)
     const { challenge } = beginLogin(control, at)
-    const signed = deviceAssertion(key, challenge)
+    const signed = deviceLogin(key, challenge)
     const first = login(control, WEBAUTHN, signed, at)
     expect(first.ok).toBe(true)
     expect(login(control, WEBAUTHN, signed, at)).toEqual({
       ok: false,
       reason: "unknown_challenge",
     })
+  })
+
+  it("refuses an approval-typed assertion at login and at step-up", () => {
+    const control = db()
+    const { key, token } = enrolDevice(control)
+    const { challenge } = beginLogin(control, at)
+    const signed = deviceAssertion(key, challenge)
+    expect(login(control, WEBAUTHN, signed, at)).toEqual({
+      ok: false,
+      reason: "wrong_type",
+    })
+    const elevations: Elevations = new Map()
+    expect(stepUp(control, WEBAUTHN, elevations, token, signed, at)).toEqual({
+      ok: false,
+      reason: "wrong_type",
+    })
+    expect(elevations.size).toBe(0)
+  })
+
+  it("steps up with its login-typed assertion", () => {
+    const control = db()
+    const { key, token } = enrolDevice(control)
+    const { challenge } = beginLogin(control, at)
+    expect(
+      stepUp(
+        control,
+        WEBAUTHN,
+        new Map(),
+        token,
+        deviceLogin(key, challenge),
+        at
+      ).ok
+    ).toBe(true)
   })
 
   it("refuses a passkey-typed login assertion from a device key", () => {
@@ -414,9 +454,10 @@ describe("revoking a device key", () => {
     })
     expect(verifyApproval(control, WEBAUTHN, request).ok).toBe(false)
     const { challenge } = beginLogin(control, at)
-    expect(
-      login(control, WEBAUTHN, deviceAssertion(key, challenge), at)
-    ).toEqual({ ok: false, reason: "revoked_credential" })
+    expect(login(control, WEBAUTHN, deviceLogin(key, challenge), at)).toEqual({
+      ok: false,
+      reason: "revoked_credential",
+    })
     expect(listPasskeys(control)[0]?.revokedAt).not.toBeNull()
   })
 
@@ -450,7 +491,7 @@ describe("a device key signs a control change under the checkpoint", () => {
     return undefined
   }
 
-  it("pins with a device signature, records the key's kind, and detects a kind flipped in the database", () => {
+  it("pins with a device signature made to approve, records the key's kind, and detects a kind flipped in the database", () => {
     const dir = mkdtempSync(join(tmpdir(), "eido-device-key-"))
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
     const store = new MemoryControlStore()
@@ -458,17 +499,18 @@ describe("a device key signs a control change under the checkpoint", () => {
     const { key } = enrolDevice(first.control)
     const mail = manifest("mail", MAIL_OPS)
     const prepared = prepareManifestPin(first.control, mail)
-    const typedAsPasskey = assertion(key, controlChallenge(prepared))
-    expect(() =>
-      pinManifest(first.control, mail, "owner", {
-        config: WEBAUTHN,
-        request: {
-          id: prepared.id,
-          nonce: prepared.nonce,
-          assertion: typedAsPasskey,
-        },
-      })
-    ).toThrow("control approval refused")
+    for (const typed of [assertion, deviceLogin]) {
+      expect(() =>
+        pinManifest(first.control, mail, "owner", {
+          config: WEBAUTHN,
+          request: {
+            id: prepared.id,
+            nonce: prepared.nonce,
+            assertion: typed(key, controlChallenge(prepared)),
+          },
+        })
+      ).toThrow("control approval refused")
+    }
     pinManifest(first.control, mail, "owner", {
       config: WEBAUTHN,
       request: {

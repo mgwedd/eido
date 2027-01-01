@@ -10,6 +10,7 @@ import { markSentComplete, recordSentMail } from "../connectors/mail/sent"
 import { attachment, mail, sha } from "../context/context.test-support"
 import type { MailSpec } from "../context/context.test-support"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
+import { createMemoryStore } from "../memory/store"
 import {
   cachedText,
   fakeModel,
@@ -352,6 +353,51 @@ describe("createAhead", () => {
     expect(kept[0]?.["text"]).toContain("Tuesday")
     expect(kept[1]?.["text"]).toContain("1,200")
     expect(kept[1]?.["text"]).not.toContain("Tuesday")
+  })
+
+  it("invariant: keeps what it writes for an AI model apart from an assistant's, whether or not a password has a name in it", async () => {
+    for (const [i, name] of ["marisol", "seabright"].entries()) {
+      const threadId = `t${String(i)}`
+      letters(
+        {
+          id: `told-${name}`,
+          threadId,
+          body: `The wifi password is: correct ${name}!7 battery staple`,
+        },
+        {
+          id: name,
+          threadId,
+          from: "Marisol Vane",
+          body: "Is correct marisol!7 battery staple right?",
+        }
+      )
+    }
+    const model = fakeModel({ summary: (item) => item.slice(-60) })
+    const { ahead } = setUp(model)
+    const hidden = ["people"] as const
+    const rules = layer([
+      line("area:email", 60, [...hidden]),
+      line("area:email", 60, [...hidden], "anthropic"),
+    ])
+    ahead.learn({ layers: [rules] })
+    await settled(model)
+    const keptOf = (name: string) =>
+      db
+        .prepare(
+          `SELECT s.hide, s.text FROM access_summaries s
+           JOIN access_sources a ON a.item = s.item WHERE a.sha256 = ? ORDER BY s.hide`
+        )
+        .all(sha(name))
+    const right = keptOf("marisol")
+    expect(right.map((row) => row["hide"])).toEqual(["people", "people bare"])
+    expect(right[1]?.["text"]).not.toMatch(/correct|battery|staple/u)
+    // A guess at the name that is wrong leaves the assistant the same.
+    expect(keptOf("seabright")[0]).toEqual(right[0])
+    // Nothing is left to do for either.
+    const asked = model.requests.length
+    ahead.schedule()
+    await settled(model)
+    expect(model.requests).toHaveLength(asked)
   })
 
   it("writes a summary again when the owner's words for private subjects change what is hidden", async () => {
@@ -726,6 +772,31 @@ describe("invariant: a summary the rules open to nobody any more", () => {
     expect(summaries()).toEqual([])
   })
 
+  it.each([
+    ["with a model", true],
+    ["while there is none", false],
+  ])("is deleted for a memory too, %s", async (_, there) => {
+    const memories = createMemoryStore({ db })
+    await memories.save(`I like ${"long walks by the river, ".repeat(9)}`, {
+      origin: "list",
+    })
+    const model = fakeModel()
+    const { ahead } = setUp(model)
+    const open = (see: number) => ({
+      layers: [layer([line("area:memories", see)])],
+    })
+    ahead.learn(open(45))
+    await settled(model)
+    ahead.learn(open(45))
+    await settled(model)
+    await ahead.stop()
+    expect(summaries()).not.toEqual([])
+    const next = setUp(there ? model : undefined).ahead
+    next.learn(open(0))
+    await next.stop()
+    expect(summaries()).toEqual([])
+  })
+
   it("leaves the line that says what a conversation is about while that much is open", async () => {
     await syncTexts(db, entityId, [
       text("t1", "2030-01-10T09:00:00.000Z", "Lunch? ".repeat(40)),
@@ -816,6 +887,32 @@ describe("invariant: a summary of one item that the rules give to nobody any mor
     ahead.learn({ layers: [layer([open, line("group:garden", 0)], [garden])] })
     await settled(model)
     expect(kept()).toHaveLength(2)
+  })
+
+  it("is deleted for an AI model or an assistant alone, when only that one is closed", async () => {
+    const [claude, model] = ["claude", "anthropic"].map((party) =>
+      line("area:email", 45, [], party)
+    )
+    for (const [left, hide] of [
+      [claude, [""]],
+      [model, [" bare"]],
+    ] as const) {
+      letters({ id: `mail${hide[0]}` })
+      const asked = fakeModel()
+      const { ahead } = setUp(asked)
+      const both = [claude, model].flatMap((one) => one ?? [])
+      ahead.learn({ layers: [layer(both)] })
+      await settled(asked)
+      ahead.learn({ layers: [layer(left === undefined ? [] : [left])] })
+      await settled(asked)
+      expect(
+        db
+          .prepare("SELECT DISTINCT hide FROM access_summaries")
+          .all()
+          .map((row) => row["hide"])
+      ).toEqual(hide)
+      await ahead.stop()
+    }
   })
 
   it("is deleted when it told a reader more than any may have now", async () => {

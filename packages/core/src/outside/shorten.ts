@@ -1,6 +1,6 @@
-import { findPrivate, placesOfSigns, signsOf } from "@eido/schemas"
+import { HIDDEN, findPrivate, placesOfSigns, signsOf } from "@eido/schemas"
 import type { MaskOptions } from "@eido/schemas"
-import { HIDDEN, cutToWords } from "../access/text"
+import { cutToWords } from "../access/text"
 import type { Passage } from "../ask/passages"
 
 // Shortens a text for an AI outside eido (ADR 0012). The gate hides details in what it is handed,

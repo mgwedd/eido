@@ -516,6 +516,28 @@ describe("Queue card", () => {
     expect(fact(view, "Model's note")).toBeUndefined()
   })
 
+  test("whom eido filled in for a stand-in is marked, with a name that hides nothing", async () => {
+    const warnings = [
+      'Claude knows this person only by a stand-in. eido filled in "Dana\u200B Whitlock", dana@yard.example. Check that it is the right person.',
+      "Your rules do not let Claude write to this person, and Claude could not know it.",
+    ]
+    routed({
+      rationaleFrom: "gate",
+      rationale: `Proposed by Claude. ${warnings.join(" ")}`,
+      warnings,
+    })
+    const view = await render()
+    const lines = [
+      ...(why(view)?.querySelectorAll("[data-slot=warning]") ?? []),
+    ].map((line) => line.textContent)
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toMatch(
+      /^Warning: Claude knows .* "Dana.+ Whitlock", dana@yard\.example\. Check/
+    )
+    expect(lines[0]).not.toContain("\u200B")
+    expect(lines[1]).toBe(`Warning: ${warnings[1] ?? ""}`)
+  })
+
   test("each sentence of the gate's note that warns is marked on its own line", async () => {
     const warnings = ["The text may hold a password.", "You turned it down."]
     routed({

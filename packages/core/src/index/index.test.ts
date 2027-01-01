@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { mkdtempSync } from "node:fs"
+import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -69,7 +69,9 @@ describe("schema", () => {
     const first = openIndex(path)
     first.exec(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`)
     first.close()
+    const before = readFileSync(path)
     expect(() => openIndex(path)).toThrow(/newer/)
+    expect(readFileSync(path).equals(before)).toBe(true)
   })
 
   test("reopening an existing current-version database keeps its data", () => {
@@ -584,6 +586,47 @@ describe("ingestBatch and cursors", () => {
         (h) => h.sha256
       )
     ).toEqual(["old"])
+    migrated.close()
+  })
+
+  test("migrating a v32 database keeps the drafts of mail and of open conversations only", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "eido-idx-")), "drafts.db")
+    const legacy = new DatabaseSync(path)
+    legacy.exec("PRAGMA foreign_keys = ON")
+    MIGRATIONS.slice(0, 32).forEach((m, i) => {
+      legacy.exec(m)
+      legacy.exec(`PRAGMA user_version = ${i + 1}`)
+    })
+    const open = "iMessage;-;+15555550123"
+    const textKey = (chat: string) =>
+      JSON.stringify(["messages", "e1", `messages:${chat}`])
+    const mailKey = JSON.stringify(["gmail", "e1", "t-1"])
+    legacy.exec(
+      `INSERT INTO message_chats (chat, history) VALUES ('${open}', 'done');
+       CREATE TABLE reply_drafts (thread_key TEXT PRIMARY KEY, obligation_id INTEGER NOT NULL, intent_id TEXT NOT NULL, created_at TEXT NOT NULL);`
+    )
+    const add = legacy.prepare("INSERT INTO reply_drafts VALUES (?, ?, ?, 't')")
+    add.run(mailKey, 1, "int_mail")
+    add.run("not json", 2, "int_old")
+    add.run(textKey(open), 3, "int_open")
+    add.run(textKey("iMessage;-;+15555550166"), 4, "int_closed")
+    legacy.close()
+
+    const migrated = openIndex(path)
+    const drafts = () =>
+      migrated
+        .prepare(
+          "SELECT thread_key, chat, obligation_id, intent_id FROM reply_drafts ORDER BY obligation_id"
+        )
+        .all()
+        .map((row) => Object.values(row))
+    expect(drafts()).toEqual([
+      [mailKey, null, 1, "int_mail"],
+      ["not json", null, 2, "int_old"],
+      [textKey(open), open, 3, "int_open"],
+    ])
+    migrated.exec("DELETE FROM message_chats")
+    expect(drafts().map(([, , id]) => id)).toEqual([1, 2])
     migrated.close()
   })
 

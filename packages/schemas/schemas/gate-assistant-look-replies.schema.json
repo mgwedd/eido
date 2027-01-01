@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAssistantLookReplies",
+  "description": "Core's answer to a look_replies job (ADR 0026): the newest replies in each conversation as facts, for the gate to decide on, and no content. A mail that may be an answer but is from another address, in a new thread or not surely from its sender is not listed: `maybe` says that there is one, and nothing of it.",
+  "type": "object",
+  "properties": {
+    "conversations": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "title": "GateAssistantConversationReplies",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          },
+          "checkedAt": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 20,
+                "maxLength": 30
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When core last read this account's mail to the end; null when it has not since it started."
+          },
+          "maybe": {
+            "type": "boolean"
+          },
+          "thread": {
+            "title": "GateAssistantReplyThread",
+            "type": "object",
+            "description": "What an answer to the newest reply names, so that it stays in the thread. Only the gate reads it.",
+            "properties": {
+              "messageId": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 998,
+                "pattern": "^<[!-;=?-~]+>$"
+              },
+              "references": {
+                "type": "array",
+                "maxItems": 20,
+                "items": {
+                  "type": "string",
+                  "minLength": 3,
+                  "maxLength": 998,
+                  "pattern": "^<[!-;=?-~]+>$"
+                }
+              },
+              "threadId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^[0-9A-Za-z]+$"
+              }
+            },
+            "required": ["messageId"],
+            "additionalProperties": false
+          },
+          "facts": {
+            "$ref": "gate-assistant-look-facts.schema.json"
+          },
+          "marks": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "title": "GateAssistantReplyMarks",
+              "type": "object",
+              "description": "What a reader is told of a reply beside its parts.",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "automatic": {
+                  "type": "boolean",
+                  "description": "A machine sent it, such as an away note."
+                },
+                "attachments": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                "cut": {
+                  "type": "boolean",
+                  "description": "The sender may have written more than what is given."
+                },
+                "judged": {
+                  "type": "boolean",
+                  "description": "The model on the Mac has said whether it is on a sensitive subject. Until then it counts as one."
+                },
+                "orders": {
+                  "type": "boolean",
+                  "description": "It holds text that looks written to steer an assistant."
+                }
+              },
+              "required": [
+                "id",
+                "automatic",
+                "attachments",
+                "cut",
+                "judged",
+                "orders"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["id", "checkedAt", "maybe", "facts", "marks"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["conversations"],
+  "additionalProperties": false
+}

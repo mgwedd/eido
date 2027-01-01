@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
+import { fact } from "@eido/schemas"
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test } from "vitest"
 
 import { ConnectorsSection } from "../components/connectors-card"
 import { gmail, thingsUnavailable } from "./fixtures/connectors"
+import { told } from "./fixtures/setup"
 import { NOW } from "./fixtures/today"
 
 ;(
@@ -45,7 +47,7 @@ const links = (row: Element) =>
   ])
 
 test("on a fresh install every built-in connector is a row that reads Not connected", () => {
-  render({ status: "ready", connectors: [] })
+  render({ status: "ready", connectors: [], problems: [] })
   expect(rows().map((row) => row.textContent)).toEqual([
     "GmailNot connectedConnect",
     "Google DriveNot connectedConnect",
@@ -55,12 +57,12 @@ test("on a fresh install every built-in connector is a row that reads Not connec
     "FoldersNot connectedConnect",
     "ThingsNot connectedConnect",
     "Apple CalendarNot connectedConnect",
-    "MessagesNot connected",
+    "MessagesNot connectedConnect",
   ])
 })
 
-test("Connect opens that connection, and Messages has none", () => {
-  render({ status: "ready", connectors: [] })
+test("Connect opens that connection, and Messages its own card", () => {
+  render({ status: "ready", connectors: [], problems: [] })
   expect(links(rows()[0]!)).toEqual([
     ["Connect", "/?open=connections&connector=gmail"],
   ])
@@ -70,29 +72,36 @@ test("Connect opens that connection, and Messages has none", () => {
   expect(links(rows()[6]!)).toEqual([
     ["Connect", "/?open=connections&connector=things"],
   ])
-  expect(links(rows()[8]!)).toEqual([])
+  expect(links(rows()[8]!)).toEqual([["Connect", "/?open=messages"]])
 })
 
 test("a reported connector shows the gate's state and no Connect link", () => {
-  render({ status: "ready", connectors: [gmail, thingsUnavailable] })
+  render({
+    status: "ready",
+    connectors: [gmail, thingsUnavailable],
+    problems: told(fact("things.connection", "signed-out")),
+  })
   expect(rows()[0]!.textContent).toBe("GmailSynced 32 min ago")
   expect(links(rows()[0]!)).toEqual([])
-  expect(rows()[6]!.textContent).toBe(
-    "ThingsUnavailable. Your Mac is signed out. Sign in on the Mac."
+  expect(rows()[6]!.textContent).toMatch(
+    /^ThingsStopped\. eido can read Things only while you are signed in on the Mac\./
   )
 })
 
 test("a connector turned off by a refused sign-in leads to the sign-in", () => {
+  const problems = told(fact("gmail.connection", "refused"))
+  expect(problems).toHaveLength(1)
   render({
     status: "ready",
     connectors: [
       { ...gmail, enabled: false, health: "open", lastError: "auth_failed" },
     ],
+    problems,
   })
   expect(rows()[0]!.textContent).toBe(
-    "GmailDisabled. Google refused eido's access. Sign in again.Reconnect"
+    `GmailStopped. ${problems[0]?.says ?? ""} ${problems[0]?.means ?? ""}${problems[0]?.fix?.label ?? ""}`
   )
   expect(links(rows()[0]!)).toEqual([
-    ["Reconnect", "/?open=connections&connector=gmail"],
+    [problems[0]?.fix?.label, "/?open=connections&connector=gmail"],
   ])
 })

@@ -17,10 +17,12 @@ import type {
   AccessSegment,
   AccessTryAnswer,
   AccessTryRequest,
+  GateAssistantPerson,
   SensitiveWords,
 } from "@eido/schemas"
 import { queuedModelClient } from "../extraction/ingest"
 import { parseAddress } from "../propose/draft-recipients"
+import { NOBODY_LISTED, listedOn } from "./listed"
 import type { AccessModel } from "./model"
 import { accessTo, topicsIn } from "./rules"
 import {
@@ -85,6 +87,24 @@ function factsIn(
     : { addresses: [], others: named, senderKinds }
 }
 
+/**
+ * The people the "who" field names, as a real item would have them: one with their own name when it
+ * is written before the address, and nobody for a mail with two senders.
+ */
+function peopleIn(who: string, area: AccessArea): GateAssistantPerson[] {
+  if (area !== "email" && area !== "texts") return []
+  const named = addressesIn(who, area)
+  if (area === "email" && named.length > 1) return []
+  const name = /^\s*"?([^"<>@]{1,200}?)"?\s*<[^<>]*>\s*$/u
+    .exec(who)?.[1]
+    ?.trim()
+  return named.map((address) => ({
+    address,
+    ...(named.length > 1 || name === undefined || name === "" ? {} : { name }),
+    who: true,
+  }))
+}
+
 /** The areas whose tools name someone: who a mail or a text is from, or who a payment went to. */
 const NAMES_WHO: readonly AccessArea[] = ["email", "texts", "money"]
 
@@ -97,7 +117,12 @@ function sent(
   const { standIn } = createStandIns([JSON.stringify(item)], (below) =>
     randomInt(below)
   )
-  const view = viewItem(item, level, { terms, flags, standIn })
+  const view = viewItem(item, level, {
+    terms,
+    flags,
+    standIn,
+    secretsFirst: true,
+  })
   if (typeof view !== "object" || view.withheld === true) return {}
   // The mark is a new one for each question.
   return { sends: outsideItem({ tag: "M1", view }, "0".repeat(16)) }
@@ -187,7 +212,13 @@ export async function tryAccess(
   const withheld = sensitive && hide.includes("sensitive")
   const zone = seeZone(see)
   const names = namesIn(who, [...from.addresses, ...from.others])
-  const readable = withoutHidden({ ...item, names }, { hide, ...words })
+  const people = peopleIn(who, area)
+  // An AI that eido asks gets a stand-in for a listed name too, and eido puts the name back.
+  const named = asked
+    ? NOBODY_LISTED
+    : listedOn(layers, { area, ...item, names, people })
+  const hidden = { hide, ...words, listed: named }
+  const readable = withoutHidden({ ...item, names }, hidden)
   // An event's notes go nowhere but into an answer to a party that gets every word.
   const noNotes = area === "calendar" && zone !== "every"
   // Notes with one of the owner's words in them are held back whole by the to-do tool.
@@ -203,7 +234,7 @@ export async function tryAccess(
     withheld || noNotes || notesHeld || zone !== "summary"
       ? undefined
       : area === "money"
-        ? cutFor("text", { ...item, names }, { hide, ...words }, length)
+        ? cutFor("text", { ...item, names }, hidden, length)
         : await summarize(client, readable, length, options)
   const line =
     withheld || zone !== "about" || about !== ""
@@ -213,13 +244,14 @@ export async function tryAccess(
     id: "try",
     names,
     ...(who === "" ? {} : { who }),
+    ...(named.whoAs === undefined ? {} : { whoAs: named.whoAs }),
     ...(about === "" ? {} : { about }),
     ...(line === undefined ? {} : { about: line }),
     text,
     ...(summary === undefined ? {} : { summary }),
     sensitive,
   }
-  const view = viewItem(tried, { see, hide }, words)
+  const view = viewItem(tried, { see, hide }, { ...words, shown: named.shown })
   const shown: Partial<AccessItemView> = typeof view === "object" ? view : {}
   const held: AccessSegment[] = [{ hidden: "sensitive" }]
   const said = notesHeld && !withheld && zone === "every" ? held : shown.text

@@ -32,9 +32,10 @@ import { TodayEvents } from "@/components/today-events-card"
 import { useNotPaid } from "@/hooks/use-looks-paid"
 import { useNow } from "@/hooks/use-now"
 import { useRead } from "@/hooks/use-read"
+import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import { useThingsTodos } from "@/hooks/use-things-todos"
 import { useWorkChanged } from "@/hooks/use-work-changed"
-import { loadConnectors } from "@/lib/connectors"
+import { loadStandings } from "@/lib/connector-trouble"
 import { notRunSummary } from "@/lib/exec-outcome"
 import { NO_TODOS, type ThingsTodos } from "@/lib/queue/todos"
 import { thingHref } from "@/lib/things"
@@ -60,8 +61,21 @@ import {
   weekdayOf,
 } from "@/lib/today-events"
 import { loadNeedsYou, type NeedsYou } from "@/lib/today-needs"
+import {
+  loadRoutineNeeds,
+  stoppedChip,
+  suggestedChip,
+  type RoutineNeeds,
+} from "@/lib/today-routines"
 
 export type NeedsYouState = { status: "loading" } | NeedsYou
+export type RoutineNeedsState =
+  { status: "loading" | "error" } | ({ status: "ready" } & RoutineNeeds)
+
+/** Nobody said whether the routines ran, though the gate may have said which are suggested. */
+const routinesUnchecked = (state: RoutineNeedsState): boolean =>
+  state.status === "error" ||
+  (state.status === "ready" && state.stopped === null)
 
 /** The business the owner picked last, kept on this device. */
 function useEntityFilter(asked: string | undefined) {
@@ -113,20 +127,20 @@ function Chip({
  */
 export function DayChips({
   needs,
+  routines,
   bill,
   connectors,
   brief,
   loading,
-  now,
   day,
 }: {
   needs: NeedsYouState
+  routines: RoutineNeedsState
   bill: ReturnType<typeof nextBill>
   connectors: ConnectorsState
   brief: BriefState
   /** Whether any of these is still being read. */
   loading: boolean
-  now: Date
   /** Any moment of the owner's day, which bills are counted from. */
   day: Date
 }) {
@@ -145,11 +159,17 @@ export function DayChips({
   const inBrief = brief.status === "ready" ? briefCount(brief.brief) : 0
   const stopped =
     connectors.status === "ready"
-      ? stoppedConnections(connectors.connectors, now)
+      ? stoppedConnections(connectors.connectors, connectors.problems)
       : []
   const [first] = stopped
+  const [routineStopped, suggested] =
+    routines.status === "ready"
+      ? [stoppedChip(routines.stopped ?? []), suggestedChip(routines.suggested)]
+      : []
   if (
     waiting + notRun.length + inBrief === 0 &&
+    routineStopped === undefined &&
+    suggested === undefined &&
     bill === undefined &&
     first === undefined
   )
@@ -161,6 +181,11 @@ export function DayChips({
           {notRunSummary(notRun).title}
         </Chip>
       ) : null}
+      {routineStopped === undefined ? null : (
+        <Chip href={routineStopped.href} icon={<Dot mark="stopped" />}>
+          {routineStopped.text}
+        </Chip>
+      )}
       {first === undefined ? null : (
         <Chip
           href={stopped.length === 1 ? first.href : thingHref("connections")}
@@ -177,6 +202,11 @@ export function DayChips({
           you
         </Chip>
       ) : null}
+      {suggested === undefined ? null : (
+        <Chip href={suggested.href} icon={<Dot mark="waits" />}>
+          {suggested.text}
+        </Chip>
+      )}
       {bill === undefined ? null : (
         <Chip
           href={thingHref("bills", { obligation: String(bill.id) })}
@@ -197,16 +227,24 @@ export function DayChips({
   )
 }
 
-/** What waits for approval, oldest first, after the changes that did not go through. */
+/**
+ * What waits for approval, oldest first, after the changes and the routines that did not go through,
+ * then the routines an assistant suggested.
+ */
 export function NeedsYouSection({
   state,
+  routines,
   now,
   onRetry,
+  onRetryRoutines,
   todos = NO_TODOS,
 }: {
   state: NeedsYouState
+  /** Read apart, so that what waits for approval never waits for it. */
+  routines: RoutineNeedsState
   now: Date
   onRetry: () => void
+  onRetryRoutines: () => void
   /** What Things calls the to-dos proposals name by id. */
   todos?: ThingsTodos
 }) {
@@ -215,11 +253,20 @@ export function NeedsYouSection({
   const waiting = state.status === "ready" ? state.waiting : 0
   const hidden = waiting - shown.length
   const notRun = state.status === "ready" ? state.notRun : []
+  const suggested = routines.status === "ready" ? routines.suggested : []
+  const stopped = (routines.status === "ready" && routines.stopped) || []
+  const unchecked = routinesUnchecked(routines)
   // All the changes that did not go through are one stop, so they count once.
-  const total = waiting + (notRun !== null && notRun.length > 0 ? 1 : 0)
+  const total =
+    waiting +
+    (notRun !== null && notRun.length > 0 ? 1 : 0) +
+    stopped.length +
+    suggested.length
+  const loading =
+    state.status === "loading" || (total === 0 && routines.status === "loading")
   return (
     <DaySection title="Needs you">
-      {state.status === "loading" ? (
+      {loading ? (
         <>
           <p role="status" className="sr-only">
             Loading what needs you…
@@ -230,10 +277,14 @@ export function NeedsYouSection({
       {state.status === "error" ? (
         <ReadProblem text="Couldn't load what needs you." onRetry={onRetry} />
       ) : null}
-      {state.status === "ready" && total === 0 && notRun !== null ? (
+      {state.status === "ready" &&
+      routines.status === "ready" &&
+      !unchecked &&
+      total === 0 &&
+      notRun !== null ? (
         <Rest>Nothing waiting for you.</Rest>
       ) : null}
-      {total > 0 ? (
+      {!loading && total > 0 ? (
         <>
           <p role="status" className="sr-only">
             {needsYouSummary(total)}
@@ -248,12 +299,32 @@ export function NeedsYouSection({
                 />
               </li>
             ) : null}
+            {stopped.map(({ name, detail, href }) => (
+              <li key={href}>
+                <OpenRow
+                  href={href}
+                  mark="stopped"
+                  title={name}
+                  detail={detail}
+                />
+              </li>
+            ))}
             {shown.map((intent) => (
               <li key={intent.id}>
                 <OpenRow
                   href={thingHref("waiting", { intent: intent.id })}
                   mark="waits"
                   {...pendingLabel(intent, now, todos)}
+                />
+              </li>
+            ))}
+            {suggested.map(({ name, detail, href }) => (
+              <li key={href}>
+                <OpenRow
+                  href={href}
+                  mark="waits"
+                  title={name}
+                  detail={detail}
                 />
               </li>
             ))}
@@ -272,6 +343,12 @@ export function NeedsYouSection({
         <ReadProblem
           text="Couldn't check whether your changes went through."
           onRetry={onRetry}
+        />
+      ) : null}
+      {unchecked ? (
+        <ReadProblem
+          text="Couldn't check your routines."
+          onRetry={onRetryRoutines}
         />
       ) : null}
     </DaySection>
@@ -295,14 +372,16 @@ export function TodayView({
 }) {
   const now = useNow()
   const needs = useRead(loadNeedsYou)
+  const routines = useRead(loadRoutineNeeds)
   const events = useRead(loadTodayEvents)
   const brief = useRead(loadLatestBrief)
   const due = useRead(loadDuePage)
-  const connectors = useRead(loadConnectors)
+  const connectors = useRead(loadStandings)
   const filter = useEntityFilter(entity)
   const notPaid = useNotPaid()
   const intents = needs.state.status === "ready" ? needs.state.intents : NONE
   const todos = useThingsTodos(size === "full" ? intents : NONE)
+  useSettingsChanged(routines.refresh)
   // What was approved can be an event, and what was paid is in the brief's count.
   const changed = useWorkChanged(() => {
     for (const read of [needs, events, due, brief]) read.refresh()
@@ -321,13 +400,16 @@ export function TodayView({
     const parts = [
       { read: events, name: "your events" },
       { read: needs, name: "what waits for you" },
+      { read: routines, name: "your routines" },
       { read: brief, name: "the morning brief" },
       { read: due, name: "what is due" },
       { read: connectors, name: "your connections" },
     ]
     const failed = parts.filter(
-      ({ read: { state } }) =>
-        state.status === "error" || state.status === "offline"
+      ({ read }) =>
+        read.state.status === "error" ||
+        read.state.status === "offline" ||
+        (read === routines && routinesUnchecked(routines.state))
     )
     const bill =
       due.state.status === "ready"
@@ -351,13 +433,13 @@ export function TodayView({
         )}
         <DayChips
           needs={needs.state}
+          routines={routines.state}
           bill={bill}
           connectors={connectors.state}
           brief={brief.state}
           loading={[needs, due, connectors, brief].some(
             ({ state }) => state.status === "loading"
           )}
-          now={now}
           day={day}
         />
         <MorningBriefWarnings state={brief.state} now={day} bill={bill?.id} />
@@ -397,8 +479,10 @@ export function TodayView({
           />
           <NeedsYouSection
             state={needs.state}
+            routines={routines.state}
             now={now}
             onRetry={needs.retry}
+            onRetryRoutines={routines.retry}
             todos={todos}
           />
           <MorningBriefSection

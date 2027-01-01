@@ -22,7 +22,7 @@ import {
 import { clearUserCaches } from "../lib/clear-user-caches"
 import { readDraft } from "../lib/file-roots-draft"
 import { readTextDraft } from "../lib/text-draft"
-import { askedWith, withAskThreads } from "./ask-threads-stub"
+import { askedWith, NOT_ANSWERED, withAskThreads } from "./ask-threads-stub"
 import { preparedSettings } from "./owner-gate"
 
 vi.mock("../components/things", () => import("./fake-things"))
@@ -1091,7 +1091,7 @@ function dropEveryQuestion(turns: StoredTurn[]): () => number {
           digest: null,
         } satisfies CoreApiConversationGet)
       )
-    if (url === "/api/gate/passkey/status")
+    if (NOT_ANSWERED.has(url))
       return Promise.resolve(new Response(null, { status: 404 }))
     asked += 1
     return Promise.reject(new TypeError("Load failed"))
@@ -1117,7 +1117,7 @@ test("a dropped question whose answer core stored shows it, without asking twice
   ).toHaveLength(1)
   expect(container.textContent).not.toContain("Connection dropped")
   expect(asked()).toBe(1)
-  expect(readTextDraft("ask")).toBe("")
+  expect(readTextDraft("ask").text).toBe("")
 })
 
 test("a dropped question core still works on says so, and Check again finds the answer", async () => {
@@ -1154,11 +1154,55 @@ test("a dropped question core never stored is kept for a reload and can be asked
   expect(container.textContent).toContain(
     "Connection dropped. eido never got this question."
   )
-  expect(readTextDraft("ask")).toBe("Find invoice")
+  expect(readTextDraft("ask").text).toBe("Find invoice")
   const input = await fill("Another thing")
   await click("Ask again")
   expect(asked()).toBe(2)
   expect(input.value).toBe("Another thing")
+})
+
+test("a question asked again keeps its name in core, and a new one gets another", async () => {
+  const sent: (string | undefined)[] = []
+  stubFetch((_url, init) => {
+    const body = typeof init?.body === "string" ? init.body : ""
+    sent.push(/"askId":"([^"]+)"/.exec(body)?.at(1))
+    return Promise.resolve(
+      sent.length === 1
+        ? new Response(null, { status: 500 })
+        : Response.json(answered)
+    )
+  })
+  await render()
+  await fill("Add milk to my list")
+  await send()
+  await click("Retry")
+  await fill("Add milk to my list")
+  await send()
+  const [first, again, other] = sent
+  expect(first).toMatch(/^[0-9a-f-]{36}$/)
+  expect(again).toBe(first)
+  expect(other).toMatch(/^[0-9a-f-]{36}$/)
+  expect(other).not.toBe(first)
+})
+
+test("a dropped question asked again and dropped again is still looked for from when it was first asked", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] })
+  try {
+    const turns: StoredTurn[] = []
+    const asked = dropEveryQuestion(turns)
+    await render()
+    await fill()
+    await send()
+    turns.push(storedTurn("user", "Find invoice"))
+    vi.setSystemTime(Date.now() + 120_000)
+    await click("Ask again")
+    expect(asked()).toBe(2)
+    expect(container.textContent).toContain(
+      "Connection dropped. eido is still working on it."
+    )
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 test("an ended session goes to unlock", async () => {

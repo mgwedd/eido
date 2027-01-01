@@ -48,6 +48,14 @@ describe("notRunCopy", () => {
     )
   })
 
+  test("one that lapsed after it was approved says why, in the words every screen uses", () => {
+    expect(failed("lapsed_moved_on")).toEqual({
+      label: "Lapsed before it ran",
+      text: "Lapsed. The conversation moved on. Nothing was done.",
+      canSettle: false,
+    })
+  })
+
   test("says in a few words how it ended", () => {
     for (const code of [
       "closed",
@@ -144,6 +152,10 @@ describe("notRunCopy", () => {
     )
   })
 
+  test("an id that several emails share says that none was moved", () => {
+    expect(failed("message_id_shared").text).toContain("Nothing changed.")
+  })
+
   test("an email that would read otherwise than approved says nothing was sent", () => {
     expect(failed("not_as_written").text).toBe(
       "The email would not have read the way you approved it, so nothing was sent. Ask for it again in plainer words."
@@ -194,6 +206,7 @@ describe("the gate's codes", () => {
     "closed",
     "asks_now",
     "already_again",
+    "restored",
     "session_unavailable",
     "connector_unavailable",
     "connector_misconfigured",
@@ -206,6 +219,7 @@ describe("the gate's codes", () => {
     "item_changed",
     "old_text_not_kept",
     "event_changed",
+    "bad_recipient",
     "automation_denied",
     "unknown_script",
     "unknown_op",

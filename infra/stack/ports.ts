@@ -7,17 +7,26 @@ import type { Platform } from "./config.ts"
 export type RunResult = { code: number; stdout: string; stderr: string }
 export type Exec = (
   command: string,
-  args: readonly string[]
+  args: readonly string[],
+  /** Kill it after this many milliseconds; without it the command may take as long as it needs. */
+  limitMs?: number
 ) => Promise<RunResult>
 
-export type Listener = { pid: number; command: string }
+export type Listener = {
+  pid: number
+  command: string
+  /** It also answers on an address other machines can reach. */
+  beyondLoopback?: true
+}
 
 /** The lsof arguments that list the processes listening on TCP `port`, in field mode. */
 export function lsofArgs(port: number): string[] {
-  return ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fpc"]
+  return ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fpcn"]
 }
 
-/** Parses `lsof -Fpc` output: a `p<pid>` line, then a `c<command>` line, per process. */
+const LOOPBACK_ADDRESS = /^(127\.0\.0\.1|\[::1\]):/
+
+/** Parses `lsof -Fpcn` output: a `p<pid>` line, a `c<command>` line, then an `n<address>` line each. */
 export function parseLsof(stdout: string): Listener[] {
   const listeners: Listener[] = []
   for (const line of stdout.split("\n")) {
@@ -29,6 +38,10 @@ export function parseLsof(stdout: string): Listener[] {
       const last = listeners.at(-1)
       if (last !== undefined && last.command === "")
         last.command = line.slice(1)
+    } else if (line.startsWith("n")) {
+      const last = listeners.at(-1)
+      if (last !== undefined && !LOOPBACK_ADDRESS.test(line.slice(1)))
+        last.beyondLoopback = true
     }
   }
   return listeners

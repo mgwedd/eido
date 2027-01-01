@@ -298,3 +298,13 @@ export async function setDocumentType(
     return { ok: false }
   }
 }
+
+/** Where core serves a document's original file. */
+export const originalBlobPath = (sha256: string): string =>
+  `/api/core/documents/${sha256}/blob`
+
+/** What a download link points to: with Auth0, the page that renews the sign-in core checks first. */
+export const originalHref = (sha256: string): string =>
+  process.env["NEXT_PUBLIC_AUTH0_ENABLED"] === "true"
+    ? `/documents/${sha256}/original`
+    : originalBlobPath(sha256)

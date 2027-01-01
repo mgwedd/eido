@@ -712,7 +712,7 @@ describe(SEND, () => {
       })
     )
     await openRow("Avery Quinn")
-    expect(page.text()).toContain(`To ${TEXT}`)
+    expect(page.text()).toContain(`To Avery Quinn ${TEXT}`)
     await page.press(SEND)
     await shows(`Sent to ${TEXT}.`)
     expect(server.to(PROPOSE)[0]?.body).toMatchObject({ obligationId: 31 })
@@ -804,6 +804,31 @@ describe("a reply the gate already holds", () => {
       () => page.el().querySelector("textarea") !== null,
       "never back to writing"
     )
+  })
+
+  test("one that lapsed says why and is the owner's to write again", async () => {
+    await card({
+      ...held("pending"),
+      [NONCE]: Response.json(
+        { code: "lapsed", message: "The conversation moved on." },
+        { status: 409 }
+      ),
+      [HISTORY]: {
+        intentId: "i-1",
+        entries: [
+          {
+            at: "2026-10-18T09:00:00.000Z",
+            from: "pending",
+            to: "rejected",
+            actor: "system",
+            reason: "lapsed_moved_on",
+          },
+        ],
+      },
+    })
+    await openRow("Kai Mercer")
+    await shows("Lapsed. The conversation moved on. Nothing was done.")
+    expect(field().value).not.toBe("")
   })
 
   test("a saved draft says so and leads to it", async () => {
@@ -1704,12 +1729,15 @@ describe("a reply that is half written", () => {
   })
 
   test("what is stored reads as nothing when it is not a reply", async () => {
-    saveTextDraft("replies", '{"12":{"edits":{"0":7}},"13":4}')
+    saveTextDraft("replies", {
+      text: '{"12":{"edits":{"0":7}},"13":4}',
+      typed: false,
+    })
     await card()
     await openRow("Kai Mercer")
     expect(field().value).toBe(YES)
     await page.show(null)
-    saveTextDraft("replies", "{")
+    saveTextDraft("replies", { text: "{", typed: false })
     await openAgain()
     expect(field().value).toBe(YES)
   })

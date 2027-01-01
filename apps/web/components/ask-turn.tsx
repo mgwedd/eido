@@ -33,6 +33,8 @@ import {
   FIGURE_LABELS,
   flaggedSources,
   isChatReply,
+  memoryNoteIn,
+  NOTE_ADDRESS,
   readersWords,
   sourceCountLabel,
   type AnswerReaders,
@@ -40,7 +42,7 @@ import {
 import { formatSourceLabel } from "@/lib/documents"
 import { INJECTION_CHIP_LABEL, isInjectionSuspected } from "@/lib/injection"
 import { phishingChipLabel } from "@/lib/mail-signals"
-import { thingHref, thingOf } from "@/lib/things"
+import { isThingKind, thingHref, thingOf } from "@/lib/things"
 
 type Citation = CoreApiAskResponse["citations"][number]
 
@@ -69,14 +71,46 @@ export function QuestionBubble({ question }: { question: string }) {
   )
 }
 
+/** What eido says of memories, where the address of a card opens it. Only core writes one. */
+export function MemoryNote({ text }: { text: string }) {
+  // Split on a group: every second piece is the card it names.
+  return text.split(NOTE_ADDRESS).map((piece, index) =>
+    index % 2 === 0 || !isThingKind(piece) ? (
+      <React.Fragment key={index}>{piece}</React.Fragment>
+    ) : (
+      <React.Fragment key={index}>
+        (
+        <Link
+          href={thingHref(piece)}
+          aria-label={`Open ${thingOf(piece).title}`}
+          className="underline underline-offset-4"
+        >
+          Open
+        </Link>
+        )
+      </React.Fragment>
+    )
+  )
+}
+
 /**
  * An answer's words, as plain text: no Markdown, so nothing in them loads a picture or leads
- * anywhere. One thing does: eido's own sentence about where a setting is changed opens that card.
+ * anywhere. Two things do: eido's own sentence about where a setting is changed opens that card, and
+ * so does what it says of memories at the end. `note` is that part, where core sent it apart.
  */
 function AnswerText({
   text,
+  note,
   ...from
-}: { text: string } & Parameters<typeof cardPointer>[1]) {
+}: { text: string; note?: string } & Parameters<typeof cardPointer>[1]) {
+  const own = note ?? memoryNoteIn(text, from)
+  if (own !== undefined && text.endsWith(own))
+    return (
+      <>
+        {text.slice(0, -own.length)}
+        <MemoryNote text={own} />
+      </>
+    )
   const pointer = cardPointer(text, from)
   if (pointer === undefined) return text
   return (
@@ -406,33 +440,46 @@ function SearchReply({
           className="flex min-w-0 flex-col gap-3"
         >
           <p className="text-base leading-relaxed whitespace-pre-wrap">
-            {result.status === "refused"
-              ? result.reason || REFUSED_FALLBACK
-              : (noMatch ??
-                answerParts(result).map((part, index) => {
-                  const citation =
-                    part.tag === undefined ? undefined : byTag.get(part.tag)
-                  return citation === undefined ? (
-                    <AnswerText
-                      key={index}
-                      text={part.text}
-                      route={result.route}
-                      readBy={result.readBy}
-                      cites={result.citations.length > 0}
+            {result.status === "refused" ? (
+              <AnswerText
+                text={result.reason || REFUSED_FALLBACK}
+                note={result.memoryNote}
+                cites
+              />
+            ) : noMatch !== undefined ? (
+              <>
+                {noMatch}
+                {result.memoryNote !== undefined && (
+                  <MemoryNote text={`\n\n${result.memoryNote}`} />
+                )}
+              </>
+            ) : (
+              answerParts(result).map((part, index) => {
+                const citation =
+                  part.tag === undefined ? undefined : byTag.get(part.tag)
+                return citation === undefined ? (
+                  <AnswerText
+                    key={index}
+                    text={part.text}
+                    note={result.memoryNote}
+                    route={result.route}
+                    readBy={result.readBy}
+                    cites={result.citations.length > 0}
+                  />
+                ) : (
+                  <React.Fragment key={index}>
+                    <InlineCitation
+                      citation={citation}
+                      signalCount={signalCounts.get(citation.documentId)}
+                      onShow={() => show(citation.tag)}
                     />
-                  ) : (
-                    <React.Fragment key={index}>
-                      <InlineCitation
-                        citation={citation}
-                        signalCount={signalCounts.get(citation.documentId)}
-                        onShow={() => show(citation.tag)}
-                      />
-                      <CitationMark
-                        count={signalCounts.get(citation.documentId)}
-                      />
-                    </React.Fragment>
-                  )
-                }))}
+                    <CitationMark
+                      count={signalCounts.get(citation.documentId)}
+                    />
+                  </React.Fragment>
+                )
+              })
+            )}
           </p>
           <SearchTrace result={result} />
           {result.possiblyTruncated && (

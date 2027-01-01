@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type { AppleClient } from "@eido/gate"
 import type { GateAppleEventList } from "@eido/schemas"
 import { writeQueueFor } from "../../db/write-queue"
-import { ingestBatch } from "../../index/index"
+import { getCursor, ingestBatch } from "../../index/index"
 import type { DocumentHeadChange, IndexedDocument } from "../../index/index"
 import type { IngestEntities } from "../ingest-entity"
 import type { AppleCalendarSelection } from "./config"
@@ -370,6 +370,53 @@ export async function syncAppleCalendars(
     })
   )
   return { calendars, disabled: retiredDisabled }
+}
+
+/** The interval `calendarId` was last read over, or null when no read of it has succeeded. */
+function lastInterval(
+  db: DatabaseSync,
+  calendarId: string
+): { start: number; end: number } | null {
+  const cursor = getCursor(
+    db,
+    APPLE_CALENDAR_CONNECTOR,
+    `calendar:${calendarId}`
+  )?.cursor
+  let interval: unknown
+  try {
+    interval = JSON.parse(cursor ?? "null")
+  } catch {
+    return null
+  }
+  if (typeof interval !== "object" || interval === null) return null
+  const start = Date.parse(String(Reflect.get(interval, "start")))
+  const end = Date.parse(String(Reflect.get(interval, "end")))
+  return Number.isNaN(start) || Number.isNaN(end) ? null : { start, end }
+}
+
+/**
+ * Whether the index holds every synced calendar's events for the whole of [start, end). Each
+ * calendar with live events must have been read over all of it. With no live event anywhere, one
+ * calendar read over all of it is enough: the calendars are empty, not unread. False before the
+ * first successful read.
+ */
+export function appleCalendarCovers(
+  db: DatabaseSync,
+  start: number,
+  end: number
+): boolean {
+  const covers = (calendarId: string): boolean => {
+    const read = lastInterval(db, calendarId)
+    return read !== null && read.start <= start && read.end >= end
+  }
+  const live = indexedCalendarIds(db)
+  if (live.length > 0) return live.every(covers)
+  return db
+    .prepare(
+      "SELECT substr(stream, 10) AS id FROM cursors WHERE connector = ? AND stream LIKE 'calendar:%'"
+    )
+    .all(APPLE_CALENDAR_CONNECTOR)
+    .some((row) => covers(String(row["id"])))
 }
 
 /** Whether `eventId` is an indexed Apple event id. Such an id is never a Proton invitation UID. */

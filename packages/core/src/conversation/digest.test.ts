@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { compactConversation } from "./compact"
 import {
   contentOf,
@@ -98,6 +98,27 @@ describe("the idle digest job", () => {
     expect(lanes).toEqual(["background"])
     expect(contentOf(model.requests[0])).toContain("walrus")
     expect(contentOf(model.requests[0])).toContain("Yes, see [M1].")
+  })
+
+  it("sums each conversation up on the queue that its turns may go to", async () => {
+    await seed()
+    await fixture.store.appendTurn("c2", rawTurn(3, "Is the lease signed?"))
+    const anywhere = summarizingModel()
+    const onMac = summarizingModel()
+    await runDigestSweep(fixture.store, {
+      queue: anywhere.queue,
+      timezone: "Etc/UTC",
+      queueFor: (turns) =>
+        turns.some(({ id }) => id === "t1") ? onMac.queue : anywhere.queue,
+      now: () => minutes(61),
+      failures: new Map(),
+    })
+    expect(onMac.requests.map((r) => contentOf(r).includes("walrus"))).toEqual([
+      true,
+    ])
+    expect(
+      anywhere.requests.map((r) => contentOf(r).includes("lease"))
+    ).toEqual([true])
   })
 
   it("does not rebuild a digest that is up to date", async () => {
@@ -355,21 +376,34 @@ describe("resuming a conversation", () => {
   it("rebuilds from the start when the stored summary does not cover these turns", async () => {
     await seed()
     // A digest whose fingerprint is not of the first turns: nothing to fold into.
-    await fixture.store.putDigest(
-      "c1",
-      "Stray.",
-      "not-these-turns",
-      minutes(1).toISOString(),
-      {
-        summary: "Stray.",
-        coveredTurns: 1,
-      }
-    )
+    fixture.db
+      .prepare(
+        `INSERT INTO conversation_digests
+           (conversation_id, fingerprint, parent_raw_fingerprint, text, created_at, summary, covered_turns)
+         VALUES ('c1', 'f', 'not-these-turns', 'Stray.', ?, 'Stray.', 1)`
+      )
+      .run(minutes(1).toISOString())
     const model = summarizingModel("Fresh.")
     expect((await sweep(model, minutes(90))).built).toEqual(["c1"])
     const content = contentOf(model.requests[0])
     expect(content).not.toContain("Stray.")
     expect(content).toContain("walrus")
+  })
+
+  it("does not count one that was not kept as built, and builds it at the next sweep", async () => {
+    await seed()
+    const put = vi
+      .spyOn(fixture.store, "putDigest")
+      .mockResolvedValueOnce(undefined)
+    expect(await sweep(summarizingModel("Old."), minutes(60))).toEqual({
+      built: [],
+      failed: [],
+    })
+    expect((await sweep(summarizingModel("New."), minutes(61))).built).toEqual([
+      "c1",
+    ])
+    expect(put).toHaveBeenCalledTimes(2)
+    expect(fixture.store.getConversationDigest("c1")?.text).toContain("New.")
   })
 
   it("caps each summary reply", async () => {

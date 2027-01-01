@@ -122,12 +122,14 @@ describe("GET /replies/prepared", () => {
     await syncTextObligations(new Date("2030-03-01T12:00:00Z"), {
       db,
       ownerName: "",
+      timezone: "Etc/UTC",
       excludeSenders: [],
     })
     await prepare([
       {
         json: {
           ...PLAIN_REPLY,
+          topic: "Lease renewal",
           options: [{ outcome: "Answer", body: "Yes let's" }],
         },
       },
@@ -135,7 +137,12 @@ describe("GET /replies/prepared", () => {
     expect(await replies()).toMatchObject([
       {
         state: "ready",
-        preparation: { to: MIRA, subject: null, outOfDate: false },
+        preparation: {
+          to: MIRA,
+          subject: null,
+          topic: "Lease renewal",
+          outOfDate: false,
+        },
       },
     ])
     await syncTexts(db, entityId, [

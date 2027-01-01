@@ -9,6 +9,7 @@ import { openControlDb } from "../control-db"
 import { verifyChain } from "../audit"
 import { getConnectorHealth } from "../connector-health"
 import { SessionUnavailableError } from "../session-bridge/client"
+import { createSeen } from "../health/seen"
 import { auditRows, loggedText, setup, signedFileRoots } from "../test-fixtures"
 import type { GateRequest } from "../http"
 import { FILES_CONNECTOR, createFileReads, fileReadRoute } from "./file-reads"
@@ -40,8 +41,9 @@ async function fixture(signed = true) {
     op: "read",
     contentBase64: Buffer.from("private-body-marker").toString("base64"),
   })
-  const files = createFileReads(db, helper)
-  return { db, helper, files }
+  const seen = createSeen().folders
+  const files = createFileReads(db, helper, { folders: seen })
+  return { db, helper, files, seen }
 }
 function request(body: unknown = READ): GateRequest {
   return {
@@ -240,6 +242,30 @@ describe("gate local file reads", () => {
 })
 
 describe("files connector session state (#828)", () => {
+  it("keeps how a folder's last read went, and not how one file's did", async () => {
+    const f = await fixture()
+    const LIST: GateLocalFileRequest = { op: "list", root: "docs", path: "" }
+    const refuse = (code: "not_found" | "root_changed" | "io") =>
+      f.helper.mockResolvedValue({ ok: false, code, message: "no" })
+    await f.files.perform(READ)
+    expect(f.seen.get("docs")).toBe("ok")
+    refuse("io")
+    await f.files.perform(READ)
+    expect(f.seen.get("docs")).toBe("ok")
+    await f.files.perform(LIST)
+    expect(f.seen.get("docs")).toBe("refused")
+    refuse("not_found")
+    await f.files.perform(LIST)
+    expect(f.seen.get("docs")).toBe("moved")
+    f.seen.clear()
+    refuse("root_changed")
+    await f.files.perform(READ)
+    expect(f.seen.get("docs")).toBe("moved")
+    f.helper.mockRejectedValue(new SessionUnavailableError())
+    await f.files.perform(READ).catch(() => undefined)
+    expect(f.seen.get("docs")).toBe("no_answer")
+  })
+
   it("reports files unavailable while the session bridge is down, without counting a failure, and clears it on the next answer", async () => {
     const s = setup()
     databases.push(s.db)

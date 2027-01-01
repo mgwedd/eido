@@ -207,6 +207,42 @@ describe("sender domain", () => {
     expect(kinds(from("ada@exampel-bnak.com"), options)).toEqual([])
   })
 
+  test.each([
+    ["mail1.brand.example", "mail2.brand.example"],
+    ["news.brand.example", "new.brand.example"],
+    ["mail1.brand.co.uk", "mail2.brand.co.uk"],
+    ["mail1.brand.de", "mail2.brand.de"],
+    ["a1.eu.brand.example", "a2.eu.brand.example"],
+  ])("%s and %s are names one owner gave", (domain, other) => {
+    expect(kinds(from(`ada@${domain}`), known(other))).toEqual([])
+  })
+
+  test.each([
+    ["brnad.co.uk", "brand.co.uk"],
+    ["mail.brnad.co.uk", "mail.brand.co.uk"],
+    ["mail1.brnad.example", "mail1.brand.example"],
+    ["a.github.io", "b.github.io"],
+    ["shop1.github.io", "shop2.github.io"],
+    ["acme1.onmicrosoft.com", "acme2.onmicrosoft.com"],
+    ["school.nsw.gov.au", "schooi.nsw.gov.au"],
+    ["mairie1.gouv.fr", "mairie2.gouv.fr"],
+    ["brnad.tokyo.jp", "brand.tokyo.jp"],
+    ["mail1.co.uk", "mail2.co.uk"],
+  ])("%s and %s may have two owners, so it is flagged", (domain, other) => {
+    expect(kinds(from(`ada@${domain}`), known(other))).toEqual([
+      "lookalike_domain",
+    ])
+  })
+
+  test("a domain of its own owner's does not hide the lookalike it also is", () => {
+    expect(
+      kinds(
+        from("ada@mail1.brand.example"),
+        known("mail2.brand.example", "mail1.brnad.example")
+      )
+    ).toEqual(["lookalike_domain"])
+  })
+
   test("a short known domain is never matched, so one letter apart says nothing", () => {
     expect(kinds(from("ada@ab.io"), known("ac.io"))).toEqual([])
   })

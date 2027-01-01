@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateCleanFindRequest",
+  "description": "POST /clean/find: finds the private details of a text. `names` is what core's POST /clean/names answered, `words` what the owner added, and `letters` with `numbered` the ones this text already has, so its stand-ins stay the same.",
+  "type": "object",
+  "properties": {
+    "text": {
+      "type": "string",
+      "maxLength": 40000,
+      "minLength": 1
+    },
+    "names": {
+      "type": "array",
+      "maxItems": 400,
+      "items": {
+        "$ref": "gate-clean-name.schema.json"
+      }
+    },
+    "words": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "pattern": "\\S"
+      }
+    },
+    "letters": {
+      "type": "string",
+      "pattern": "^[BCDFGHJKMNPQRSTVWXZ]{3}$"
+    },
+    "numbered": {
+      "type": "array",
+      "maxItems": 9999,
+      "items": {
+        "$ref": "gate-clean-item.schema.json"
+      }
+    }
+  },
+  "required": ["text"],
+  "additionalProperties": false
+}

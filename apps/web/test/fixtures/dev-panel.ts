@@ -108,7 +108,7 @@ export function server(rows: {
       },
       {
         service: "core",
-        url: "http://127.0.0.1:8789/connectors/health",
+        url: "http://127.0.0.1:8789/healthz",
         state: "down",
         status: null,
         latencyMs: 1,

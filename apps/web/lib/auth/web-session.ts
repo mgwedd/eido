@@ -1,3 +1,4 @@
+import { validateGateWebSessionLive } from "@eido/schemas"
 import { tracedFetch } from "@/lib/traced-fetch"
 import { createPublicKey, verify, type KeyObject } from "node:crypto"
 
@@ -58,6 +59,35 @@ export function getWebSessionPublicKey(): KeyObject | null {
   return cachedPublicKey
 }
 
+/** A route of the gate's phone listener, as this server reaches it on the host. */
+function gateUrl(path: string): string {
+  const port = process.env["EIDO_GATE_PHONE_PORT"] ?? "8791"
+  const host = process.env["EIDO_GATE_PHONE_HOST"] ?? "127.0.0.1"
+  return `http://${host}:${port}${path}`
+}
+
+/** How long a page waits for the gate's word on a session. */
+const LIVE_TIMEOUT_MS = 2_000
+
+/**
+ * Whether the session behind a token that verifies still runs: false once the owner signed out or
+ * removed the device it was opened on, null when the gate does not say.
+ */
+export async function webSessionRuns(token: string): Promise<boolean | null> {
+  try {
+    const response = await tracedFetch(gateUrl("/auth/web-session"), {
+      cache: "no-store",
+      headers: { cookie: `${WEB_SESSION_COOKIE}=${token}` },
+      signal: AbortSignal.timeout(LIVE_TIMEOUT_MS),
+    })
+    if (!response.ok) return null
+    const checked = validateGateWebSessionLive(await response.json())
+    return checked.ok ? checked.value.live : null
+  } catch {
+    return null
+  }
+}
+
 /**
  * Loads the public key: returns cached key, checks env var, or fetches from gate.
  */
@@ -65,15 +95,10 @@ export async function loadWebSessionPublicKey(): Promise<KeyObject | null> {
   const existing = getWebSessionPublicKey()
   if (existing) return existing
 
-  const gatePort = process.env["EIDO_GATE_PHONE_PORT"] ?? "8791"
-  const gateHost = process.env["EIDO_GATE_PHONE_HOST"] ?? "127.0.0.1"
   try {
-    const res = await tracedFetch(
-      `http://${gateHost}:${gatePort}/auth/jwt-key`,
-      {
-        cache: "no-store",
-      }
-    )
+    const res = await tracedFetch(gateUrl("/auth/jwt-key"), {
+      cache: "no-store",
+    })
     if (res.ok) {
       const data = (await res.json()) as { publicKey?: unknown }
       if (typeof data.publicKey === "string") {

@@ -3,6 +3,7 @@ import type { Intent } from "@eido/schemas"
 import MailComposer from "nodemailer/lib/mail-composer"
 import { simpleParser } from "mailparser"
 import type { UpstreamRequest, UpstreamWriter } from "./executor"
+import { withAsciiDomain } from "./recipients"
 
 // Gmail write adapters for the executor. They hold no token: the gate's write transport adds the
 // compose client's (gmail.modify) credential. Mark read, label, archive, trash and untrash use
@@ -418,7 +419,7 @@ function mailIntent(
       const groups =
         value === undefined ? [] : Array.isArray(value) ? value : [value]
       return groups.flatMap((group) =>
-        group.value.map((entry) => entry.address ?? "")
+        group.value.map((entry) => withAsciiDomain(entry.address ?? ""))
       )
     }
     const subject = mail.subject
@@ -447,6 +448,7 @@ function mailIntent(
       body,
     }
     const domains = domainsIn(mail.headers.get(DOMAINS_HEADER.toLowerCase()))
+    const { replies, answers } = heardIn(mail.headers.get(HEARD_HEADER))
     const intent: unknown =
       kind === "email.draft"
         ? { kind, ...on(connector), args: common }
@@ -455,6 +457,8 @@ function mailIntent(
             ...on(connector),
             ...(from === undefined ? {} : { from }),
             ...(domains === undefined ? {} : { recipientDomains: domains }),
+            ...(replies === undefined ? {} : { replies }),
+            ...(answers === undefined ? {} : { answers }),
             args: {
               ...common,
               ...(typeof id === "string" ? { draftId: id } : {}),
@@ -488,6 +492,22 @@ const domainsIn = (header: unknown) =>
           return { domain, kind }
         })
 
+/** What is signed about the replies (ADR 0026), carried in the same way and no further. */
+const HEARD_HEADER = "x-eido-replies"
+type Heard = Pick<
+  Extract<Intent, { kind: "email.send" }>,
+  "replies" | "answers"
+>
+
+/** As it stands in the header; the whole intent is validated and hashed again afterwards. */
+function heardIn(header: unknown): Record<string, unknown> {
+  if (typeof header !== "string") return {}
+  const value: unknown = JSON.parse(
+    Buffer.from(header.replace(/\s+/g, ""), "base64url").toString("utf8")
+  )
+  return isRecord(value) ? value : {}
+}
+
 async function rawMessage(
   args: {
     to: string[]
@@ -497,7 +517,8 @@ async function rawMessage(
     body: string
   },
   from?: string,
-  domains?: RecipientDomains
+  domains?: RecipientDomains,
+  { replies, answers }: Heard = {}
 ): Promise<string> {
   const composer = new MailComposer({
     ...(from === undefined ? {} : { from }),
@@ -519,6 +540,17 @@ async function rawMessage(
               value: domains
                 .map(({ domain, kind }) => `${domain}=${kind}`)
                 .join(" "),
+            },
+          ]),
+      ...(replies === undefined && answers === undefined
+        ? []
+        : [
+            {
+              key: HEARD_HEADER,
+              value: Buffer.from(JSON.stringify({ replies, answers }))
+                .toString("base64url")
+                // A header line has a limit, and is folded only where there is a space.
+                .replace(/.{60}(?=.)/g, "$& "),
             },
           ]),
     ],
@@ -554,7 +586,8 @@ export const gmailSendWriter = {
     const raw = await rawMessage(
       intent.args,
       intent.from,
-      intent.recipientDomains
+      intent.recipientDomains,
+      intent
     )
     return {
       method: "POST",

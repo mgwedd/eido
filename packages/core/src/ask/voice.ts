@@ -1,5 +1,7 @@
 import type { CoreApiVoiceTurnResponse } from "@eido/schemas"
+import { asksToRemember } from "../memory/capture"
 import { ask } from "./ask"
+import { asksToForget } from "./memories"
 import type { AskDeps, AskResult, AskRole } from "./types"
 
 // One voice turn (ADR 0016): a question transcribed on the phone, answered by the Ask pipeline
@@ -14,6 +16,17 @@ export const REFUSED_SPOKEN = "I can't answer that right now."
 
 /** What is spoken when an answer is empty once its citation tags are gone. */
 export const EMPTY_SPOKEN = "I have no answer to that."
+
+// Speech is easily misheard, and a voice turn writes nothing (ADR 0016), so no memory is ever
+// saved or deleted by voice.
+
+/** What is spoken when the owner asks for something to be remembered. */
+export const REMEMBER_SPOKEN =
+  "I can’t save that by voice. Tell me in the chat and I’ll remember it."
+
+/** What is spoken when the owner asks for something to be forgotten. */
+export const FORGET_SPOKEN =
+  "I can’t delete a memory by voice. You can do that in Memories, in the chat."
 
 export interface VoiceTurnCaller {
   role: AskRole
@@ -85,7 +98,8 @@ export function voiceTurnResponse(
 /**
  * Answers one transcribed question through the Ask pipeline. A caller that
  * is not the owner, or asks read-only, gets the read settings tools and no proposals; the
- * settings toolkit still offers only reads once a fenced result is in the prompt.
+ * settings toolkit still offers only reads once a fenced result is in the prompt. The owner's
+ * memories shape the answer; a request to save or delete one is only answered.
  */
 export async function voiceTurn(
   transcript: string,
@@ -96,8 +110,22 @@ export async function voiceTurn(
   // The type leaves it out, and a wider object would still bring it along.
   const own: AskDeps = { ...deps }
   delete own.outside
+  // Only the owner's own memories exist, whoever holds the phone.
+  const memory = caller.role === "owner" ? deps.memory : undefined
+  if (memory !== undefined) {
+    const spoken = asksToForget(transcript, memory.known())
+      ? FORGET_SPOKEN
+      : asksToRemember(transcript)
+        ? REMEMBER_SPOKEN
+        : undefined
+    if (spoken !== undefined) return { status: "answered", spoken }
+  }
   const result = await ask(transcript, {
     ...own,
+    memory:
+      memory === undefined
+        ? undefined
+        : { known: memory.known, onUsed: memory.onUsed, spoken: true },
     ...(deps.settings === undefined
       ? {}
       : { settings: { ...deps.settings, role } }),

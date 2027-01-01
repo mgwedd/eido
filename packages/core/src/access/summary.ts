@@ -1,5 +1,12 @@
-import { ACCESS_HIDES, maskText, maskedText, sentences } from "@eido/schemas"
-import type { AccessHide, SensitiveWords } from "@eido/schemas"
+import {
+  ACCESS_HIDES,
+  HIDDEN,
+  maskText,
+  maskedText,
+  onlyNames,
+  sentences,
+} from "@eido/schemas"
+import type { AccessHide, MaskOptions, SensitiveWords } from "@eido/schemas"
 import { repeatsMaterial } from "../assistant/verbatim"
 import { sha256Hex } from "../digest/fingerprint"
 import { MaterialMarkerError, PromptTooLargeError } from "../inference/errors"
@@ -9,9 +16,18 @@ import type {
   InferenceResult,
   ModelClient,
 } from "../inference/types"
-import { HIDDEN, MAX_ABOUT, cutToWords, withoutSecrets } from "./text"
+import { withoutQuoted } from "../mail/quoted"
+import type { Listed } from "./listed"
+import {
+  MAX_ABOUT,
+  SEES_ALL,
+  cutToWords,
+  namesOn,
+  withoutSecrets,
+} from "./text"
 import { partTokens, partsOf } from "./topics"
 import type { JudgedText } from "./topics"
+import type { AccessUnit } from "./units"
 
 // Summaries of one item for a reader outside the Mac (ADR 0023), each held to a length the owner's
 // rules set. The length is asked for and then enforced in code. What the rules hide from that
@@ -45,60 +61,140 @@ export const summaryLength = (cap: number): number =>
 /** What a reader does not get, with what makes a text sensitive to the owner. */
 export interface HiddenFrom extends SensitiveWords {
   hide: readonly AccessHide[]
+  /** The people whose names the owner lets everyone see. */
+  listed: Listed
+  /**
+   * The reader began the thread of this mail. What it repeats of an earlier one is not summed up:
+   * that can be what they wrote by stand-in, with the real name in it (ADR 0025).
+   */
+  own?: true | undefined
+  /**
+   * For an AI model eido asks: no password is left in the item for being a name. A reader who has
+   * people hidden gets another summary, which may repeat what was left. The two are kept apart for
+   * every item, so that neither says whether anything was.
+   */
+  bare?: true | undefined
 }
 
 /** Someone who may be given a summary: of any length, or only the line that says what it is about. */
-export interface SummaryReader {
-  hide: readonly AccessHide[]
+export interface SummaryReader extends Pick<HiddenFrom, "hide" | "bare"> {
   line: boolean
 }
 
 /** One summary to make: its length and what is hidden from whoever it is for. */
-export interface SummaryWanted {
-  length: number
-  hide: readonly AccessHide[]
+export type SummaryWanted = { length: number } & Pick<
+  HiddenFrom,
+  "hide" | "own" | "bare"
+>
+
+/** What a summary is kept by, besides its item and its length: whatever order a line names them in. */
+export const keptAs = ({
+  hide,
+  bare,
+}: Pick<HiddenFrom, "hide" | "bare">): string =>
+  `${ACCESS_HIDES.filter((kind) => hide.includes(kind)).join(" ")}${bare === undefined ? "" : " bare"}`
+
+/** Who an item is from as this reader may know it, or undefined when nobody on it shows. */
+function whoFor(
+  who: string,
+  { shown, whoAs = onlyNames(who, shown) }: Listed
+): string | undefined {
+  return whoAs.some(
+    (segment) => "text" in segment && /\p{L}/u.test(segment.text)
+  )
+    ? maskedText(whoAs)
+    : undefined
 }
 
-/** The hidden kinds as one text, whatever order a line names them in. */
-export const hideKey = (hide: readonly AccessHide[]): string =>
-  ACCESS_HIDES.filter((kind) => hide.includes(kind)).join(" ")
-
-/** What a cached summary was made by: another prompt, model or list of words makes it another one. */
+/**
+ * What a cached summary was made by: another prompt, model or list of words makes it another one,
+ * and so does another name that shows in it.
+ */
 export const summaryMaker = (
   modelId: string,
-  { hide, terms, flags }: HiddenFrom
-): string =>
-  sha256Hex(
+  { hide, terms, flags, listed, own }: HiddenFrom
+): string => {
+  const who = whoFor("", listed)
+  return sha256Hex(
     JSON.stringify([
       SUMMARY_VERSION,
       modelId,
       ...(hide.includes("sensitive") ? [terms, flags] : [null]),
+      ...(hide.includes("people") &&
+      (listed.shown.length > 0 || who !== undefined)
+        ? [listed.shown, who]
+        : []),
+      ...(own === undefined ? [] : ["own"]),
     ])
   )
+}
 
 /** An item by the names on it and the title its text stands under. */
-type Titled = Pick<JudgedText, "who" | "about"> & { names?: readonly string[] }
+type Titled = Pick<JudgedText, "who" | "about"> &
+  Partial<Pick<AccessUnit, "names" | "passwords" | "readBy">>
 
-/** A text of an item without what is hidden from a reader. */
+/** The title and the text of an item as one reader may have them: see `AccessUnit.readBy`. */
+export function forReader<T extends Titled & { text?: string }>(
+  { readBy, ...item }: T,
+  { hide, listed, bare }: Pick<HiddenFrom, "hide" | "listed" | "bare">
+): Omit<T, "readBy"> {
+  return readBy === undefined
+    ? item
+    : {
+        ...item,
+        ...readBy(
+          bare === undefined ? { hide, shown: listed.shown } : SEES_ALL
+        ),
+      }
+}
+
+/**
+ * A text of an item for the gate, without these passwords. Where people are hidden from the reader,
+ * a name on the item that is one stays: the gate hides it, or puts a stand-in there.
+ */
+export const withoutPasswords = (
+  value: string,
+  item: Titled,
+  given: readonly string[],
+  { hide, listed }: Pick<HiddenFrom, "hide" | "listed">
+): string =>
+  given.length === 0
+    ? value
+    : withoutSecrets(value, {
+        given,
+        hide,
+        shown: listed.shown,
+        names: namesOn(item),
+      })
+
+/** A text of an item without what is hidden from a reader; `standFor` may leave a name in it. */
 const hiddenIn = (
   value: string,
-  { who, names = [] }: Titled,
-  { hide, terms, flags }: HiddenFrom,
-  under?: string
+  { passwords = [], ...item }: Titled,
+  { hide, terms, flags, listed }: HiddenFrom,
+  { under, ...people }: Pick<MaskOptions, "under" | "standFor"> = {}
 ): string =>
   maskedText(
     maskText(value, {
+      ...people,
       hide,
       terms,
       flags,
-      names: [...names, ...(who === undefined ? [] : [who])],
+      shown: listed.shown,
+      names: namesOn(item),
+      given: passwords,
       ...(under === undefined ? {} : { under }),
     })
   )
 
+/** A name of the item in a text for the gate, which puts a stand-in in its place (ADR 0025). */
+const nameItself = (value: string): string | undefined =>
+  /[\d@]/u.test(value) ? undefined : value
+
 /**
  * The first `most` characters of an item's title or text, for the gate, which hides again. Where some
- * has to go, what is hidden goes first: half of a sum or a name no longer reads as one.
+ * has to go, what is hidden goes first, but for the names on the item, of which the gate knows each
+ * part: half of a sum no longer reads as one.
  */
 export function cutFor(
   part: "about" | "text",
@@ -106,29 +202,41 @@ export function cutFor(
   hidden: HiddenFrom,
   most: number
 ): string {
-  const whole = (item[part] ?? "").trim()
+  const whole = (forReader(item, hidden)[part] ?? "").trim()
   return whole.length <= most
     ? whole
     : cutToWords(
-        hiddenIn(whole, item, hidden, part === "text" ? item.about : undefined),
+        hiddenIn(whole, item, hidden, {
+          standFor: nameItself,
+          ...(part === "about" || item.about === undefined
+            ? {}
+            : { under: item.about }),
+        }),
         most
       )
 }
 
 /** The item as a reader may have it: what the model reads to write a summary for them. */
 export function withoutHidden(
-  item: JudgedText & { names?: readonly string[] },
+  item: JudgedText & Titled,
   hidden: HiddenFrom
 ): JudgedText {
-  const { who, about, text, material } = item
+  const { who, about, text, material } = forReader(item, hidden)
+  const from =
+    who === undefined || !hidden.hide.includes("people")
+      ? who
+      : whoFor(who, hidden.listed)
   return {
-    ...(who === undefined || hidden.hide.includes("people")
-      ? {}
-      : { who: hiddenIn(who, item, hidden) }),
+    ...(from === undefined ? {} : { who: hiddenIn(from, item, hidden) }),
     ...(about === undefined
       ? {}
       : { about: cutToWords(hiddenIn(about, item, hidden), MAX_ABOUT) }),
-    text: hiddenIn(text, item, hidden, about),
+    text: hiddenIn(
+      hidden.own === undefined ? text : withoutQuoted(text) || HIDDEN,
+      item,
+      hidden,
+      about === undefined ? {} : { under: about }
+    ),
     material,
   }
 }

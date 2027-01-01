@@ -494,7 +494,7 @@ describe("Things executor writers and transport", () => {
         operation: "add_todo",
         url: "things:things.add_todo",
         method: "POST",
-        body: JSON.stringify({ kind: "things.add_todo", args: {} }),
+        body: JSON.stringify(sample("things.add_todo")),
         idempotencyKey: "k",
         intentKind: "things.add_todo",
       }).then(
@@ -692,13 +692,42 @@ describe("Things evening, someday and checklist", () => {
     expect(calls[0]?.argv).toEqual(["Plain", "", "someday", "", "", "", "", ""])
   })
 
-  test("add_todo for this evening or with a checklist needs a title", async () => {
-    await expect(
-      run("things.add_todo", { when: "evening" }).result
-    ).rejects.toThrow("a title is required")
-    await expect(
-      run("things.add_todo", { checklist: ["a"] }).result
-    ).rejects.toThrow("a title is required")
+  test.each([{}, { when: "evening" }, { checklist: ["a"] }, { title: " " }])(
+    "add_todo with no words, %j, is refused before anything runs",
+    async (args) => {
+      const { calls, result } = run("things.add_todo", args)
+      await expect(result).rejects.toMatchObject({ code: "invalid_request" })
+      expect(calls).toEqual([])
+    }
+  )
+
+  test.each([
+    [{ text: "Water the plants" }, "Water the plants", ""],
+    [
+      { text: "Pack\n\ntent\nstove", notes: "By Friday" },
+      "Pack",
+      "tent\nstove\n\nBy Friday",
+    ],
+    [
+      { title: "Pack", text: "tent and stove", notes: "By Friday" },
+      "Pack",
+      "tent and stove\n\nBy Friday",
+    ],
+  ])("add_todo with %j keeps every word of it", async (args, title, notes) => {
+    const { calls, result } = run("things.add_todo", args)
+    await result
+    expect(calls[0]?.argv?.slice(0, 2)).toEqual([title, notes])
+  })
+
+  test("add_todo for this evening opens Things with its free text as the title", async () => {
+    const { calls, result } = run("things.add_todo", {
+      text: "Water the plants",
+      when: "evening",
+    })
+    await result
+    expect(calls[0]?.argv?.[5]).toBe(
+      "things:///add?title=Water%20the%20plants&when=evening"
+    )
   })
 
   test("add_project for this evening passes the add-project URL; someday passes an empty URL", async () => {

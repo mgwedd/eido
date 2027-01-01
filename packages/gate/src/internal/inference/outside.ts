@@ -44,8 +44,10 @@ import { factsOf } from "../assistant/shown"
 import { append } from "../audit"
 import { payloadHash } from "../canonical"
 import { decideItem } from "../decisions/places"
+import type { VendorAnswer } from "../health/seen"
 import { apiError } from "../http"
 import type { Log, Reply } from "../http"
+import { choiceInForce } from "../messages/scope"
 import { allowAttempt } from "../rate-limit"
 import type { RateState } from "../rate-limit"
 import { sensitiveWords } from "../sensitivity"
@@ -164,6 +166,8 @@ function writeRecord(db: DatabaseSync, call: CallRecord): number {
 type Basis = {
   layers: readonly GateAccessRules[]
   sensitivity: SensitivityConfig
+  /** The owner's choice of Messages conversations, when it verifies (ADR 0017). */
+  messages: string | undefined
   hash: string
 }
 
@@ -202,8 +206,8 @@ const speaksOfSecret = (question: string): boolean =>
  * refuses the whole question, since core was wrong about the rules and could be about the rest.
  */
 function clear(
-  { layers, sensitivity }: Basis,
-  { party, question, today, items }: GateOutsideRequest
+  { layers, sensitivity, messages: chosen }: Basis,
+  { party, question, today, items, messages }: GateOutsideRequest
 ): Cleared {
   if (!isModelParty(party))
     return { ok: false, reason: "not_a_model", rules: [] }
@@ -230,6 +234,12 @@ function clear(
       { text: question },
     ])
   )
+  // The owner may have closed a conversation that core still holds texts of.
+  if (
+    items.some(({ area }) => area === "texts") &&
+    (chosen === undefined || messages !== chosen)
+  )
+    return refuse("not_open")
   if (given.length > MOST_GIVEN) return refuse("still_there")
   if (speaksOfSecret(question)) return refuse("sensitive")
   const hidden = new Set<AccessHide>()
@@ -252,6 +262,7 @@ function clear(
     const whole: AccessItem = item
     const view = viewItem(whole, level, {
       ...words,
+      secretsFirst: true,
       standIn: (label, value) => {
         // A name can stand in another word; every other kind is only itself.
         if (label !== "name") taken.push(value)
@@ -280,6 +291,7 @@ function clear(
     hide,
     names: [...names],
     ...words,
+    secretsFirst: true,
     standIn,
   })
   const asked = maskedText(masked)
@@ -355,6 +367,12 @@ export type OutsideInferenceOptions = {
   now?: () => number
   /** How long one try may take, and the whole of it. */
   limits?: { tryMs: number; wholeMs: number }
+  /** Told how each vendor answered, and whether Headroom took the call, for the doctor. */
+  onVendor?: (
+    vendor: InferenceVendor,
+    answer: VendorAnswer,
+    headroom: HeadroomUse
+  ) => void
 }
 
 /** Handles one parsed `POST /inference/outside` body. `closed` aborts when core stopped waiting. */
@@ -373,7 +391,13 @@ export function createOutsideInference(
   const basis = (): Basis => {
     const layers = accessLayers(db)
     const sensitivity = options.sensitivity()
-    return { layers, sensitivity, hash: payloadHash({ layers, sensitivity }) }
+    const messages = choiceInForce(db)
+    return {
+      layers,
+      sensitivity,
+      messages,
+      hash: payloadHash({ layers, sensitivity, messages: messages ?? null }),
+    }
   }
 
   return async (value, closed) => {
@@ -525,6 +549,14 @@ export function createOutsideInference(
         maySendAgain: () => basis().hash === rules.hash,
       }
     )
+    // A call that the owner ended says nothing of the vendor.
+    const { result } = outcome
+    if (result.ok || (result.reason !== "not_open" && !gone()))
+      options.onVendor?.(
+        vendor,
+        result.ok ? "ok" : (result.owner ?? "failed"),
+        outcome.headroom
+      )
     const end = {
       startedSeq,
       headroom: outcome.headroom,

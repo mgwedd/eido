@@ -4,42 +4,54 @@ struct UnlockView: View {
     let model: AppModel
 
     var body: some View {
-        VStack(spacing: 24) {
-            Spacer()
-            Text("Unlock Eido").font(.largeTitle.bold())
-            if let origin = model.origin {
-                LabeledContent("Origin", value: origin.string)
-                    .font(.footnote)
-                    .padding(.horizontal)
+        FootedPage(anchor: .center) {
+            VStack(spacing: 16) {
+                RingMark().padding(.bottom, 8)
+                if let notice = model.lockNotice, let message = Self.message(notice) {
+                    Text(message).foregroundStyle(Self.isProblem(notice) ? Palette.stopped : Palette.secondary)
+                }
+                // Which Mac could not be reached.
+                if model.lockNotice == .offline, let origin = model.origin {
+                    Text(verbatim: origin.string).font(.footnote).foregroundStyle(Palette.muted)
+                }
+                if model.isKeyRefused { Text(Self.keyRefused).foregroundStyle(Palette.ink) }
             }
-            if let message = Self.message(model.lockNotice) {
-                Text(message)
-                    .foregroundStyle(.red)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal)
-            }
-            Button {
+            .multilineTextAlignment(.center)
+        } foot: {
+            SetupButton(title: "Unlock with \(Biometry.here.name)", isWorking: model.isBusy, model: model) {
                 Task { await model.unlock() }
-            } label: {
-                Label("Unlock with Face ID", systemImage: "faceid")
-                    .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .disabled(model.isBusy)
-            .padding(.horizontal)
-            Spacer()
+            if model.isKeyRefused {
+                Button("Set up this iPhone again", action: model.setUpAgain)
+                    .buttonStyle(.outlineWide)
+                    .disabled(model.isBusy)
+            }
+        }
+        .onChange(of: model.lockNotice) { _, notice in
+            if let said = Self.message(notice) { AccessibilityNotification.Announcement(said).post() }
         }
     }
+
+    static let keyRefused =
+        "Your Mac did not accept this iPhone's key. Update eido on your Mac first if you just updated this app. If that does not help, set this iPhone up again with a new code from your Mac. The new key replaces this one."
 
     static func message(_ notice: LockNotice?) -> String? {
         switch notice {
         case nil: nil
+        case .waiting: "Waiting for your Mac to answer"
         case .sessionEnded: "Your session ended. Unlock to continue."
-        case .cancelled: "Face ID was cancelled. Eido is still locked."
-        case .biometryFailed: "Face ID did not match. Eido is still locked."
-        case .offline: "Can't reach Eido. Check that Tailscale is connected."
+        case .cancelled: "\(Biometry.here.name) was cancelled. eido is still locked."
+        case .biometryFailed: "\(Biometry.here.name) did not match. eido is still locked."
+        case .offline: "Can't reach eido. Check that Tailscale is connected."
         case .failed: "Couldn't unlock. Try again."
+        }
+    }
+
+    /// A session that ran out and a Face ID the owner turned away are nothing gone wrong.
+    static func isProblem(_ notice: LockNotice) -> Bool {
+        switch notice {
+        case .waiting, .sessionEnded, .cancelled: false
+        case .biometryFailed, .offline, .failed: true
         }
     }
 }

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiCleanNames",
+  "description": "The names core's index and the local model saw in the text. `complete` is false when the model did not answer for all of it, so a name may be missed.",
+  "type": "object",
+  "properties": {
+    "names": {
+      "type": "array",
+      "maxItems": 400,
+      "items": {
+        "$ref": "gate-clean-name.schema.json"
+      }
+    },
+    "complete": {
+      "type": "boolean"
+    }
+  },
+  "required": ["names", "complete"],
+  "additionalProperties": false
+}

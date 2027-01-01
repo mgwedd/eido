@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { GateAccessGroup } from "../generated/types"
+import type { AccessHide, GateAccessGroup } from "../generated/types"
 import { groupAreas } from "./decide"
 import {
   ACCESS_AREAS,
@@ -16,8 +16,9 @@ import {
   actWords,
   hideInWords,
   levelWords,
+  repliesSentence,
   ruleSentence,
-  shortLevelWords,
+  seeShort,
   seeWords,
   sentenceText,
   thingWords,
@@ -32,6 +33,12 @@ const group = (
 const groups = [
   group("garden", "topic", "Garden", ["email", "docs"]),
   group("health", "topic", "Health", [...ACCESS_AREAS]),
+  group(
+    "seedlings",
+    "topic",
+    "Seedlings",
+    ACCESS_AREAS.filter((area) => area !== "memories")
+  ),
   group("known", "sender", "Any business I’ve written to"),
   group("nursery", "company", "Green Thumb Nursery"),
 ]
@@ -130,9 +137,19 @@ describe("ruleSentence", () => {
       "Claude gets a short summary of anything that looks to be about Health from anyone, with account numbers hidden, and makes some changes without asking, and asks for the rest.",
     ],
     [
+      "group:seedlings",
+      {},
+      "Claude gets a short summary of anything but memories that looks to be about Seedlings from anyone, with account numbers hidden, and asks before every change.",
+    ],
+    [
+      "area:memories",
+      { see: 25 },
+      "Claude gets the date and a few words of memories about any topic, with account numbers hidden.",
+    ],
+    [
       "area:texts",
       { see: 25 },
-      "Claude gets who, when and the gist of texts about any topic from anyone, with account numbers hidden.",
+      "Claude gets who, when and the gist of texts about any topic from anyone, with account numbers hidden, and asks before every change.",
     ],
     [
       "area:money",
@@ -295,19 +312,16 @@ describe("short words", () => {
   })
 
   it.each([
-    [0, 0, "Nothing"],
-    [0, 1, "Asks"],
-    [0, 2, "Some unasked"],
-    [5, 0, "Count"],
-    [15, 1, "Who and when"],
-    [25, 1, "Who, when, what"],
-    [45, 1, "Short summary"],
-    [60, 0, "Summary"],
-    [85, 1, "Most"],
-    [100, 1, "Every word"],
-    [100, 2, "Some unasked · every word"],
-  ] as const)("says see %i and act %i on a small node", (see, act, words) => {
-    expect(shortLevelWords({ see, act })).toBe(words)
+    [0, "Nothing"],
+    [5, "A count"],
+    [15, "Who and when"],
+    [25, "Who, when, what"],
+    [45, "Short summary"],
+    [60, "Summary"],
+    [85, "Most"],
+    [100, "Every word"],
+  ] as const)("says see %i in a cell of the table", (see, words) => {
+    expect(seeShort(see)).toBe(words)
   })
 
   it("ends a list with one that has an and of its own without a second one", () => {
@@ -350,4 +364,37 @@ describe("words", () => {
   ])("name what decided, %s, as %s", (thing, words) => {
     expect(thingWords(thing, groups)).toBe(words)
   })
+})
+
+describe("repliesSentence", () => {
+  it.each([
+    [0, ["numbers"], "Claude gets nothing from the replies."],
+    [
+      5,
+      ["numbers"],
+      "Claude gets only a count of the replies, for 30 days after it is sent.",
+    ],
+    [
+      25,
+      ["people"],
+      "Claude gets who, when and the subject of the replies, for 30 days after it is sent, with names hidden.",
+    ],
+    [
+      45,
+      ["amounts", "numbers"],
+      "Claude gets a short summary of the replies, for 30 days after it is sent, with account numbers and amounts hidden.",
+    ],
+    [
+      100,
+      [],
+      "Claude gets every word of the replies, for 30 days after it is sent.",
+    ],
+  ] satisfies [number, AccessHide[], string][])(
+    "says %i as a rule would",
+    (see, hide, words) => {
+      expect(
+        repliesSentence("claude", { see, hide }, "for 30 days after it is sent")
+      ).toBe(words)
+    }
+  )
 })

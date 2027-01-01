@@ -21,7 +21,7 @@ pnpm stack:gate connect apple-eventkit
 
 Things and Apple Calendar & Reminders take no credential. For them the command only asks the running gate to turn the connector on and check it; on a first run the gate pins it from its reviewed manifest (#1218). The Connections card's **Connect** button on their cards does the same behind a passkey signature (`POST /admin/connectors/:id/connect`, #1248), and shows the health the gate reports. Until a connector is on, the remote assistant connector does not offer the tools that use it, and its `connector_health` tool shows it as off (ADR 0019).
 
-Apple Calendar & Reminders also needs the Eido Helper pinned in the gate's settings, or the gate has nothing to check it with and `connect apple-eventkit` says so. Run `pnpm install:eventkit-helper` on the Mac: it builds the Helper, installs it under `~/Library/Application Support/eido-dev/helper`, and prints the `EIDO_EVENTKIT_HELPER` and `EIDO_EVENTKIT_HELPER_SHA256` lines for `~/Library/Application Support/eido-dev/stack.env`. It also loads the Helper's own LaunchAgent, `com.eido.eventkit-helper`, which runs the Helper on a socket under the stack's run directory; the gate connects there and never starts the Helper (ADR 0020). Then run `pnpm install:eventkit-helper --authorize` and allow `eido-helper` in the two macOS prompts: launchd runs that step as `eido-helper`, so macOS records the grant for the Helper and not for a terminal or `node`. Restart the stack and connect. When the agent is not running, `connect apple-eventkit` says to run `pnpm install:eventkit-helper`; when access is refused, it says to run `--authorize` or allow `eido-helper` in System Settings. See [the Helper README](../apps/helper/README.md#build-and-permission-setup).
+Apple Calendar & Reminders also needs the Eido Helper pinned in the gate's settings, or the gate has nothing to check it with and `connect apple-eventkit` says so. Run `pnpm install:eventkit-helper` on the Mac: it builds the Helper, installs it under `~/Library/Application Support/eido-dev/helper`, loads the Helper's own LaunchAgent, `com.eido.eventkit-helper`, which runs the Helper on a socket under the stack's run directory (the gate connects there and never starts the Helper, ADR 0020), writes `EIDO_EVENTKIT_HELPER` and `EIDO_EVENTKIT_HELPER_SHA256` to `stack.env` and starts the running parts of eido again. Then macOS asks twice: allow `eido-helper` both times. launchd runs that step as `eido-helper`, so macOS records the grant for the Helper and not for a terminal or `node`; `pnpm install:eventkit-helper --authorize` asks again later. Then connect. When the agent is not running, `connect apple-eventkit` says to run `pnpm install:eventkit-helper`; when access is refused, it says to run `--authorize` or allow `eido-helper` in System Settings. See [the Helper README](../apps/helper/README.md#build-and-permission-setup).
 
 The same command connects a connector for the first time and reconnects one later. It exits 0 only when the gate reports the connector healthy.
 
@@ -50,7 +50,7 @@ The same command connects a connector for the first time and reconnects one late
 
    The gate records the result in connector health. It writes one audit row, `connector.connected`, that holds only a hash of the outcome. On a connector's first connect it first pins the reviewed manifest and writes a `connector.pinned` row with actor `gate`.
 
-5. It prints `<connector>: healthy`, or the health and its reason, for example `gmail: open (auth_failed)`.
+5. It prints `<connector>: healthy`, or what is wrong and what to do about it, in the same words as the health card.
 
 A connector disabled for manifest drift or a missing signed pin is not re-enabled. Fix the pin first, then connect again.
 
@@ -162,7 +162,7 @@ When Google revokes either grant, the gate disables Gmail with `auth_failed`. Ru
 
 Drive is a read connector: core reads it through the gate's read proxy, and the gate holds its read client's grant. The client is a **Web application** OAuth client in Google Cloud, with the same redirect URI; its client id is the gate's `EIDO_DRIVE_CLIENT_ID`.
 
-`pnpm stack:setup` asks for `EIDO_DRIVE_CLIENT_ID` when it is not set. When `EIDO_GOOGLE_CLIENT_ID` is set, in the environment or in `stack.env`, that one client covers Drive (and both Gmail clients), so setup asks for none of them and says so.
+The guided setup in the app asks for one client id, writes it as `EIDO_GOOGLE_CLIENT_ID` and uses that client for Drive and both Gmail clients. A client of its own for Drive goes in `stack.env` as `EIDO_DRIVE_CLIENT_ID`.
 
 `connect drive` is the same sign-in as Gmail, with these differences:
 
@@ -186,7 +186,7 @@ Core reaches it with `EIDO_GMAIL_PROXY_URL` and `EIDO_SIMPLEFIN_PROXY_URL`, each
 
 Plain `infra/stack` and the split plane (`infra/host/plane.ts`) build the gate and core environments from the one `buildStackConfig`, so both modes derive the proxy the same way (`egressPlan` in `infra/stack/config.ts`). Nobody sets the port or the URLs by hand:
 
-- The proxy runs when a read connector is configured in `stack.env`: `EIDO_GOOGLE_CLIENT_ID`, `EIDO_GMAIL_READ_CLIENT_ID` (the `pnpm stack:setup` Gmail read prompt writes this one), `EIDO_DRIVE_CLIENT_ID`, or `EIDO_GATE_SIMPLEFIN=1`. With none of them, the gate gets no `EIDO_GATE_EGRESS_PORT` and no listener starts.
+- The proxy runs when a read connector is configured in `stack.env`: `EIDO_GOOGLE_CLIENT_ID`, `EIDO_GMAIL_READ_CLIENT_ID`, `EIDO_DRIVE_CLIENT_ID`, or `EIDO_GATE_SIMPLEFIN=1`. With none of them, the gate gets no `EIDO_GATE_EGRESS_PORT` and no listener starts.
 - The port is `EIDO_GATE_EGRESS_PORT` from `stack.env`, else 8792. It must differ from the web, core and phone ports. Under the split plane `plane plan --egress-port <port>` still works and wins over `stack.env`, but it is optional now. The core sandbox profile and the pf rules use the same port, so the plan, the gate and core cannot disagree.
 - Core gets `EIDO_GMAIL_PROXY_URL` when a Google or Gmail read client is set, `EIDO_DRIVE_PROXY_URL` when a Google or Drive client is set, and `EIDO_SIMPLEFIN_PROXY_URL` when `EIDO_GATE_SIMPLEFIN=1`. All are loopback HTTP URLs, the same one for each. Core's Drive connector syncs only when it has the Drive URL.
 - SimpleFIN is opt in, in both modes: put `EIDO_GATE_SIMPLEFIN=1` in `stack.env` (the only accepted values are `0` and `1`; the stack drops `0`, because the gate refuses it). It is not on by default, because turning it on makes the gate need a vault and a listener whether or not anyone has a bank connector.
@@ -205,6 +205,7 @@ Gmail and Drive stay on Google's REST API. [ADR 0014](../docs/adr/0014-google-st
 
 - Each Google connector has a daily request budget of 5,000, Google's Standard-tier figure. Set `EIDO_GOOGLE_DAILY_REQUESTS` in the gate's environment to change it; a `requestsPerDay` in a connector's signed manifest wins over it. The count is kept in the gate's control database, so a restart does not reset it, and it covers reads through the proxy and Gmail writes. Failed calls and retries count. The day is the gate host's local day, not Google's Pacific one.
 - Drive asks what changed once a day (`EIDO_DRIVE_CHECK_HOURS`) and downloads only files whose content changed. Downloads stop at 80% of the budget; core logs `drive_sync_deferred` with `daily_share` and the number of files waiting, and goes on the next day.
+- Clearing a Gmail inbox reads each message once before it changes it, and once more for Undo, one request each. Clearing stops at 80% of the budget and goes on the next day; Undo may use the rest.
 - When the budget is spent the proxy answers `daily_limit`, the gate sends nothing more to Google, and the Connections card shows the connector degraded with "Daily limit". Today's count and the limit show on the same row.
 - A 429, a 5xx, or a 403 that names a rate limit backs the connector off exponentially, using the manifest's settings. A `Retry-After` header is the minimum wait, capped at one hour. A Gmail send that is rate limited is retried up to three times, only when the wait is 30 seconds or less; a 5xx on a send is not retried.
 
@@ -333,23 +334,19 @@ A connector disabled for `automation_denied` is enabled again for the check, and
 
 ## Messages
 
-Messages has no credential: the gate reads it through the Messages reader on the Mac (ADR 0017), which needs Full Disk Access. On the login stack, from the main checkout:
+Messages has no credential: the gate reads it through the Messages reader on the Mac (ADR 0017), which needs Full Disk Access. Names beside numbers come from Contacts, which is optional. On the login stack, from the main checkout:
 
 1. Run `pnpm install:messages-reader`. It builds the reader, installs it at `<stack dir>/messages-reader/eido-messages-reader`, loads its LaunchAgent (`com.eido.messages.reader`), restarts the stack and opens the Full Disk Access pane.
-2. Turn on `eido-messages-reader` there. The command waits up to five minutes, then runs `connect messages` itself.
-3. In the app, choose the conversations Eido may read and confirm with your passkey. Until then nothing is read. Taking one off later takes a tap.
-4. At the first approved send, macOS asks whether `node` may control Messages. Allow it (ADR 0017, "Amendment: the login stack").
+2. Turn on `eido-messages-reader` there. The command waits up to five minutes.
+3. macOS asks whether the reader may use Contacts. Allow it to see names beside numbers; the command goes on whatever you answer, and runs `connect messages` itself. Only names leave the reader, matched to the numbers and addresses the gate asks about.
+4. In the app, choose the people whose texts Eido may read and confirm with your passkey. Until then nothing is read. Taking one off later takes a tap.
+5. Press Check sending there. macOS asks whether `node` may control Messages. Allow it (ADR 0017, "Amendment: the login stack"). Nothing is sent.
 
-There is nothing to type into `stack.env`. Running the command again is safe: an unchanged build keeps the installed binary and its grant. A changed build replaces it, and Full Disk Access must be granted again. On the plane split the reader comes from the plane plan (`infra/plane-split.md`, `--messages-reader`) instead.
+There is nothing to type into `stack.env`. Running the command again is safe: an unchanged build keeps the installed binary and its grants, and a reader that already runs is not restarted. A changed build replaces it, and Full Disk Access must be granted again; macOS may ask for Contacts again too. On the plane split the reader comes from the plane plan (`infra/plane-split.md`, `--messages-reader`) instead.
 
-`pnpm stack:gate connect messages` turns the connector on and says whether the reader is ready, lacks Full Disk Access, is not running or is not set up. `pnpm stack:doctor` checks the reader and names the fix. On the login stack the gate and you are one user, so any program you run can ask the reader for messages; the amendment to ADR 0017 says what that changes.
+`pnpm stack:gate connect messages` turns the connector on and says whether the reader is ready, lacks Full Disk Access, is not running or is not set up. `pnpm stack:doctor` checks the reader, names the fix, and says when Contacts is off for it. On the login stack the gate and you are one user, so any program you run can ask the reader for messages; the amendment to ADR 0017 says what that changes.
 
-The Messages card says why it is not connected, from `messagesReader` on `GET /connector-settings` (#1248), which holds only a state, never message content:
-
-- `not_configured`: the gate has no reader (`EIDO_MESSAGES_READER_SOCKET` is not set);
-- `unreachable`: the reader's `status` op failed or did not answer within 3 seconds;
-- `no_full_disk_access`: the reader answered but cannot open `chat.db`; grant it Full Disk Access in System Settings, Privacy & Security;
-- `ready`: the reader can read; the card shows the connector's own health.
+The Messages card shows each step in order, from `GET /messages/setup`, and one thing to do for the first that is missing: the command to run, the switch to turn on, or a button. The Connections list says why Messages does not work in the doctor's words, and reads the conversations only while `messagesReader` on `GET /connector-settings` (#1248) says that the reader is ready. Both routes hold only states and counts, never message content.
 
 ## Extraction backfill
 

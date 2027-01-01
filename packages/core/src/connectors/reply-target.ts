@@ -1,5 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite"
 import type { MailAddressRole } from "../index/index"
+import { bareAddress } from "../propose/draft-recipients"
 import type { ParsedMessage } from "./mail/parse"
 
 // What a reply or forward binds to. The model never supplies the message hash or the reply's
@@ -35,7 +36,7 @@ export function replyRecipients(
   identity: string
 ): { to: string[]; cc: string[] } {
   const named = (role: MailAddressRole) =>
-    addresses.filter((a) => a.role === role).map((a) => a.address)
+    addresses.filter((a) => a.role === role).map((a) => bareAddress(a.address))
   const seen = new Set([identity.toLowerCase()])
   const unique = (list: readonly string[]) =>
     list.filter((address) => {

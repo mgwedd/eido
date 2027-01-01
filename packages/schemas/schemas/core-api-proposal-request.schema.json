@@ -38,6 +38,10 @@
         }
       },
       "additionalProperties": false
+    },
+    "spoken": {
+      "type": "boolean",
+      "description": "True when the text was said aloud and not typed, also when it is sent again with a pick. A change proposed from it then always waits for the owner, whatever their permissions let run by itself."
     }
   },
   "required": ["text"],

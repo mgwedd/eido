@@ -1,5 +1,6 @@
 import { addressParser } from "postal-mime"
 import type { Address, Header, PostalMimeOptions } from "postal-mime"
+import { hidesText, htmlHidesText } from "./hidden-text"
 import { htmlToText, stripInvisible } from "./html-text"
 import { attachmentLines, headerLines } from "./message-lines"
 import type { Mailbox, ParsedAttachment, ParsedMessage } from "./message"
@@ -120,6 +121,10 @@ export async function parseMessage(
     protonOrigin: valuesOf("x-pm-origin"),
     ...(email.html === undefined ? {} : { html: email.html }),
     text: stripInvisible(text).trim(),
+    hiddenText:
+      hidesText(email.subject ?? "") ||
+      hidesText(text) ||
+      htmlHidesText(email.html ?? ""),
     attachments: email.attachments.map((a, index) => ({
       filename: a.filename ?? `attachment-${index + 1}`,
       mime: a.mimeType,
@@ -128,10 +133,17 @@ export async function parseMessage(
   }
 }
 
+/**
+ * What reads mail here: the version of postal-mime, and a number of our own. Raise the number with a
+ * change after which a message that could not be read might be. Each such message is then read once
+ * more (`unread.ts`).
+ */
+export const MAIL_PARSER = "postal-mime 4.0.8, eido 1"
+
 /** The kind of a message whose text could not be read. No part of Eido takes it for mail to act on. */
 export const UNREAD_MIME = "application/x-eido-mail-not-read"
 const UNREAD_TEXT =
-  "Eido could not read this message. Open it in your mail app."
+  "eido could not read this message. Open it in your mail app."
 
 const MAX_HEAD_BYTES = 256 * 1024
 const MAX_HEAD_LINES = 1000

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
+import { lastChange, markOld } from "../../access/feed"
 import { checkStoredMail, getCursor, ingestBatch } from "../../index/index"
 import type { IndexedDocument } from "../../index/index"
 import { ingestEntityId } from "../ingest-entity"
@@ -18,6 +19,7 @@ import {
   recordSentSenders,
 } from "../mail/sent"
 import { refreshInboxState } from "../mail/inbox-state"
+import { answerOf, noteParser, unreadTurn } from "../mail/unread"
 import type { Parser } from "../../parsers/index"
 import { extractAddresses } from "../reply-target"
 import type { GmailClient, RawMessage } from "./client"
@@ -27,6 +29,7 @@ import { readGmailInboxState } from "./inbox-state"
 import { asObject, optionalString } from "./json"
 import { GMAIL_CONNECTOR, GMAIL_SOURCE } from "./routes"
 import { healthAwareSyncRunner } from "../health-aware-sync"
+import { recordedSync, syncBehind, syncOff } from "../sync-runs"
 import type { ConnectorHealthReader } from "../health-aware-sync"
 
 export type LabelSyncResult = {
@@ -129,6 +132,7 @@ function mailDocument(
     senderVouched: mime === "message/rfc822" && senderVouched(parsed, "gmail"),
     mailFacts: {
       listUnsubscribe: parsed.listUnsubscribe,
+      hiddenText: parsed.hiddenText,
       ...(parsed.autoSubmitted === undefined
         ? {}
         : { autoSubmitted: parsed.autoSubmitted }),
@@ -203,7 +207,7 @@ type LabelRun = {
 
 /** A message, or undefined for one that was deleted or is over the gate's size limit. */
 async function readable(
-  client: GmailClient,
+  client: Pick<GmailClient, "getMessage">,
   id: string
 ): Promise<RawMessage | undefined> {
   try {
@@ -283,6 +287,33 @@ async function checkSenders(
     })
     onBatchCommitted?.()
   }
+}
+
+/** Reads mail again that an earlier parser could not read (`mail/unread.ts`). */
+async function readUnread(
+  db: DatabaseSync,
+  client: GmailClient,
+  accountRef: string,
+  { parser, onIngested, onBatchCommitted }: SyncOptions
+): Promise<void> {
+  const turn = await unreadTurn(db, { source: GMAIL_SOURCE, accountRef })
+  if (turn === undefined) return
+  const knownDomains = correspondentDomains(db, GMAIL_SOURCE)
+  let stored = false
+  for (const mail of turn.wanted()) {
+    const answer = await answerOf(() => readable(client, mail.sourceRef))
+    if (answer === undefined) break
+    const message = answer.value
+    // They get the entity that the mail is stored with.
+    const documents =
+      message === undefined
+        ? []
+        : await toDocuments(message, "", parser, accountRef, knownDomains)
+    if (!(await turn.settle(mail, documents))) continue
+    stored = true
+    onIngested?.(documents)
+  }
+  if (stored) onBatchCommitted?.()
 }
 
 /**
@@ -385,6 +416,7 @@ async function fullSync(
   resume: StreamCursor | undefined
 ): Promise<void> {
   const { client, label, config } = run
+  await syncBehind(run.db, GMAIL_CONNECTOR)
   const historyId = resume?.historyId ?? (await client.getProfile()).historyId
   let pageToken = resume?.pageToken
   let fetched = resume?.fetched ?? 0
@@ -497,8 +529,8 @@ export async function syncGmailLabel(
  * (`grant_revoked`) or an unreachable gate is not retried per label or in a loop. Health (#24)
  * decides when to try again.
  *
- * Afterwards it checks who sent the mail that was stored before senders were checked. Last it reads
- * which mail is unread and still in the inbox (#1424); that read failing does not fail the sync.
+ * Afterwards it checks who sent the mail that was stored before senders were checked, and reads
+ * mail again that an earlier parser could not read. Last it reads which mail is unread and still in the inbox (#1424); that read failing does not fail the sync.
  */
 export async function syncGmail(
   db: DatabaseSync,
@@ -507,6 +539,10 @@ export async function syncGmail(
   account: IngestAccount,
   options: SyncOptions = {}
 ): Promise<LabelSyncResult[]> {
+  await noteParser(db, {
+    source: GMAIL_SOURCE,
+    accountRef: account.accountRef,
+  })
   const results: LabelSyncResult[] = []
   for (const label of config.labels) {
     results.push(
@@ -523,10 +559,74 @@ export async function syncGmail(
     account.accountRef,
     options.onBatchCommitted
   )
+  await readUnread(db, client, account.accountRef, options)
   await refreshInboxState(db, GMAIL_SOURCE, account.accountRef, (now) =>
     readGmailInboxState(client, now)
   )
   return results
+}
+
+/** The stream of `indexGmailMessages`: its cursor says only that it ran. */
+const BACKFILL_STREAM = "backfill"
+const BACKFILL_BATCH = 40
+/** Each read is one message; Gmail allows about 50 of them a second. */
+const BACKFILL_AT_ONCE = 4
+
+/**
+ * Indexes the named messages that are not in the index yet: the ones a label's full sync left out,
+ * which stops at `fullSyncLimit`. Each batch commits on its own, so a run cut off goes on where it
+ * stopped. All of it was in the mailbox before, so none is told as news. A message Gmail no longer has, or one over the gate's size limit, is left out. Attached
+ * PDFs are stored with no text: this can be thousands of old messages, and only their mail is wanted.
+ */
+export async function indexGmailMessages(
+  db: DatabaseSync,
+  client: Pick<GmailClient, "getMessage">,
+  ids: readonly string[],
+  account: IngestAccount,
+  options: {
+    signal?: AbortSignal
+    onProgress?: (done: number) => void
+    onBatchCommitted?: () => void
+  } = {}
+): Promise<void> {
+  const entityId = await ingestEntityId(GMAIL_CONNECTOR, account)
+  const mailboxId = account.accountRef
+  const known = db.prepare(
+    `SELECT 1 FROM documents d JOIN mail_message_mailboxes m ON m.sha256 = d.sha256
+     WHERE d.source = ? AND d.source_ref = ? AND m.mailbox_id = ? LIMIT 1`
+  )
+  const wanted = ids.filter(
+    (id) =>
+      known.get(GMAIL_SOURCE, id, mailboxId.trim().toLowerCase()) === undefined
+  )
+  const knownDomains = correspondentDomains(db, GMAIL_SOURCE)
+  const read = async (id: string): Promise<IndexedDocument[]> => {
+    const message = await readable(client, id)
+    return message === undefined
+      ? []
+      : toDocuments(message, entityId, undefined, mailboxId, knownDomains)
+  }
+  for (let start = 0; start < wanted.length; start += BACKFILL_BATCH) {
+    const batch = wanted.slice(start, start + BACKFILL_BATCH)
+    const documents: IndexedDocument[] = []
+    for (let at = 0; at < batch.length; at += BACKFILL_AT_ONCE) {
+      if (options.signal?.aborted === true) return
+      const some = batch.slice(at, at + BACKFILL_AT_ONCE)
+      documents.push(...(await Promise.all(some.map(read))).flat())
+    }
+    await writeQueueFor(db).run(() => {
+      const before = lastChange(db)
+      ingestBatch(db, {
+        connector: GMAIL_CONNECTOR,
+        stream: BACKFILL_STREAM,
+        documents,
+        nextCursor: String(start + batch.length),
+      })
+      markOld(db, "email", before)
+    })
+    options.onProgress?.(ids.length - wanted.length + start + batch.length)
+  }
+  if (wanted.length > 0) options.onBatchCommitted?.()
 }
 
 /** Runs Gmail's existing cursor-safe sync only while the gate says the connector may be tried. */
@@ -538,7 +638,12 @@ export async function syncGmailWithHealth(
   account: IngestAccount,
   options: SyncOptions = {}
 ) {
-  return healthAwareSyncRunner(gate)(GMAIL_CONNECTOR, () =>
-    syncGmail(db, client, config, account, options)
+  return healthAwareSyncRunner(gate)(
+    GMAIL_CONNECTOR,
+    () =>
+      recordedSync(db, GMAIL_CONNECTOR, () =>
+        syncGmail(db, client, config, account, options)
+      ),
+    () => syncOff(db, GMAIL_CONNECTOR)
   )
 }

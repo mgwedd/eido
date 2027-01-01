@@ -9,7 +9,8 @@ import {
 } from "@eido/schemas"
 import type { Intent } from "@eido/schemas"
 import { payloadHash } from "../canonical"
-import { decideRecipient } from "../decisions/places"
+import { RESTORED_REASON } from "../control-db"
+import { decideRecipient, EIDO } from "../decisions/places"
 import type { StepRules } from "../decisions/places"
 import { isDeterministicSensitive } from "../sensitivity"
 import type { SensitivityConfig } from "../sensitivity"
@@ -43,6 +44,8 @@ export type EmailHold =
   | "turned_down"
   | "altered_record"
   | "daily_limit"
+  | "hears_replies"
+  | "steered"
 
 export type EmailVerdict =
   { go: true; rule: EmailRule } | { go: false; hold: EmailHold }
@@ -128,16 +131,19 @@ const lookOf = (domain: string) =>
     .replaceAll("5", "s")
     .replaceAll("-", "")
 
-/** Whether a domain is easy to take for one of `known` without being it. */
-function looksLike(domain: string, known: Iterable<string>): boolean {
+/** The one of `known` that a domain is easy to take for without being it. */
+function lookedLike(
+  domain: string,
+  known: Iterable<string>
+): string | undefined {
   for (const other of known)
     if (
       other !== domain &&
       other.length >= 6 &&
       (oneSlipApart(domain, other) || lookOf(domain) === lookOf(other))
     )
-      return true
-  return false
+      return other
+  return undefined
 }
 
 /** Every recipient of an email, in lower case, each once. */
@@ -155,12 +161,14 @@ function recipientsOf(args: EmailSend["args"]): string[] {
  * The addresses the owner wrote to: the To of each new email that they approved with their passkey
  * and that eido sent. A copy, a reply or a forward adds none, since someone else may have picked
  * who gets those, and neither does an email that went under a rule, so none vouches for the next.
+ * Nor does one whose writer named people by their stand-ins (ADR 0025): a later email of theirs to
+ * the right address would go without asking, and say whom a stand-in stands for.
  */
 export function approvedRecipients(db: DatabaseSync): ReadonlySet<string> {
   const rows = db
     .prepare(
       `SELECT payload_json, payload_hash FROM intents i
-       WHERE i.kind = 'email.send' AND i.state = 'executed' AND i.tier = 'approval'
+       WHERE i.kind = 'email.send' AND i.state = 'executed' AND i.tier = 'approval' AND i.wording IS NULL
          AND EXISTS (SELECT 1 FROM approvals a WHERE a.intent_id = i.id AND a.decision = 'approved' AND a.bundle_hash = i.payload_hash)`
     )
     .all()
@@ -205,13 +213,16 @@ export function madeOf(
  * that says business, changed or not, does not: they may not have looked at that line again. The
  * audit log gives the order, so a clock set back changes nothing.
  *
+ * On a card for an email written with stand-ins only a domain made personal counts. One made a
+ * business would let later emails there go, for the reason `approvedRecipients` gives.
+ *
  * An approved email that was altered may have been the one that said personal. So it ends every
  * answer that said business before it, and an older card cannot bring one back.
  */
 export function confirmedDomains(db: DatabaseSync): Confirmed {
   const rows = db
     .prepare(
-      `SELECT i.payload_json, i.payload_hash, a.bundle_hash, i.edited_from,
+      `SELECT i.payload_json, i.payload_hash, a.bundle_hash, i.edited_from, i.wording,
          (SELECT MIN(e.audit_seq) FROM intent_events e WHERE e.intent_id = i.id) AS made_at,
          (SELECT MIN(e.audit_seq) FROM intent_events e WHERE e.intent_id = i.id AND e.to_state = 'approved') AS approved_at
        FROM intents i JOIN approvals a ON a.intent_id = i.id
@@ -246,6 +257,7 @@ export function confirmedDomains(db: DatabaseSync): Confirmed {
     }
     for (const { domain, kind } of domainsIn(row)) {
       if (kind === "provider" || isPersonalDomain(domain)) continue
+      if (kind === "business" && row["wording"] !== null) continue
       if (kind === "personal") {
         for (const known of confirmed.keys())
           if (known.endsWith(`.${domain}`)) confirmed.delete(known)
@@ -313,7 +325,8 @@ export function domainsProblem(
 /**
  * What the emails decided before say of this one, so that the owner's rules do not decide it again:
  * they turned down or changed one to the same people with the same subject, or the same email was
- * sent, or may have been. Letter case, order and spacing make no difference.
+ * sent, or may have been, as one may that was approved before the database was put back from a
+ * backup. Letter case, order and spacing make no difference.
  *
  * One that was altered and stopped is turned down once they discard it, and one that failed after
  * its call went out counts as sent until they say that it did not happen. As the stored text may
@@ -323,12 +336,16 @@ export function domainsProblem(
  * With neither text left as it was, nobody can tell who such an email went to or what it was about.
  * It may have been like this one, so for a while it counts against every email.
  *
+ * One written with stand-ins counts, altered or not, only for another that was (`byStandIn`). That
+ * one waits all the same, so what is found is for the owner's card alone. An email with an address
+ * in it that waits because of one with a stand-in would say whom that stands for.
+ *
  * `edited` is the card the owner is changing: it and those it was edited from say nothing.
  */
 export function decidedBefore(
   db: DatabaseSync,
   intent: EmailSend,
-  edited = ""
+  { edited = "", byStandIn = false }: { edited?: string; byStandIn?: boolean }
 ): EmailHold[] {
   const plain = (text: string) =>
     text.normalize("NFKC").toLowerCase().replaceAll(/\s+/g, " ").trim()
@@ -350,8 +367,9 @@ export function decidedBefore(
        FROM intents i LEFT JOIN approved_payloads s ON s.intent_id = i.id
          LEFT JOIN approvals a ON a.intent_id = i.id
        WHERE i.kind = 'email.send' AND i.id NOT IN (SELECT id FROM own)
+         ${byStandIn ? "" : "AND i.wording IS NULL"}
          AND (i.state IN ('approved', 'executed', 'rejected')
-         OR (i.state = 'failed' AND (${said(ALTERED_DISCARDED)}
+         OR (i.state = 'failed' AND (${said(ALTERED_DISCARDED)} OR ${said(RESTORED_REASON)}
            OR (NOT ${said(RESOLVED_NOT_HAPPENED)}
              AND EXISTS (SELECT 1 FROM execution_attempts x
                          WHERE x.intent_id = i.id AND x.direction = 'execute')))))`
@@ -526,31 +544,49 @@ const knownNow = (db: DatabaseSync, access: EmailAccess): Known => ({
 })
 
 /**
- * Whether an address has a domain that is easy to take for one the owner knows, whatever their
- * rules let go. Not where they wrote down that very address or domain themselves, or answered for
+ * The domain an address is easy to take for, among those the owner knows, whatever their rules let
+ * go. Not where they wrote down that very address or domain themselves, or answered for
  * the domain and wrote to the address.
  */
-function isLookalike(
+function lookalikeOf(
   address: string,
   { access, written, confirmed }: Known
-): boolean {
+): string | undefined {
   const domain = domainOf(address)
   if (plainAddress(address) === undefined || isPersonalDomain(domain))
-    return false
+    return undefined
   if (written.has(address) && madeOf(confirmed, domain) !== undefined)
-    return false
+    return undefined
   const listed = people(access.layers).flatMap((group) =>
     group.match.map((entry) => entry.toLowerCase().replace(/^@/, ""))
   )
-  return (
-    !listed.includes(address) &&
-    !listed.includes(domain) &&
-    looksLike(domain, [
-      ...PERSONAL_DOMAINS,
-      ...[...written, ...listed].map(domainOf),
-      ...confirmed.keys(),
-    ])
-  )
+  if (listed.includes(address) || listed.includes(domain)) return undefined
+  return lookedLike(domain, [
+    ...PERSONAL_DOMAINS,
+    ...[...written, ...listed].map(domainOf),
+    ...confirmed.keys(),
+  ])
+}
+
+/**
+ * Each domain among `addresses` that is easy to take for one the owner knows, with that one. It is
+ * for changes that carry no answer about a domain, so an address they wrote to is one they know.
+ */
+export function lookalikes(
+  db: DatabaseSync,
+  rules: StepRules,
+  addresses: readonly string[]
+): { domain: string; like: string }[] {
+  const known = knownNow(db, { ...rules, party: EIDO })
+  const found = new Map<string, string>()
+  for (const each of addresses) {
+    const address = each.toLowerCase()
+    const like = known.written.has(address)
+      ? undefined
+      : lookalikeOf(address, known)
+    if (like !== undefined) found.set(domainOf(address), like)
+  }
+  return [...found].map(([domain, like]) => ({ domain, like }))
 }
 
 /** Whether what decided is a line about a topic, alone or together with who it is from. */
@@ -592,7 +628,7 @@ function judge(address: string, known: Known): Judged {
   if (listed && names(access, domain)) return { rule: "listed" }
   if (made === "business" && written.has(address))
     return { rule: "known_address" }
-  if (isLookalike(address, known)) return { hold: "lookalike" }
+  if (lookalikeOf(address, known) !== undefined) return { hold: "lookalike" }
   // eido only guesses that a domain it does not know is a business, so the owner sees it first.
   return { hold: made === undefined ? "first_domain" : "first_email" }
 }
@@ -642,6 +678,7 @@ export function judgeEmail(
 
 /** The reasons that warn: something may be wrong with the email, or approving it opens more later. */
 const WARNS: readonly EmailHold[] = [
+  "steered",
   "lookalike",
   "secret",
   "turned_down",
@@ -651,22 +688,25 @@ const WARNS: readonly EmailHold[] = [
 
 /**
  * All that warns about an email, whatever holds it and whichever reason came first. `decided` is
- * what `decidedBefore` said of it.
+ * what `decidedBefore` said of it. `byStandIn` is set for one written with stand-ins: approving it
+ * lets no later one go (`approvedRecipients`), so nothing warns of that.
  */
 export function emailWarnings(
   db: DatabaseSync,
   access: EmailAccess,
   intent: EmailSend,
-  decided: readonly EmailHold[]
+  decided: readonly EmailHold[],
+  byStandIn: boolean
 ): EmailHold[] {
   const known = knownNow(db, access)
   const found = new Set<EmailHold>(decided)
   if (holdsSecret(intent.args)) found.add("secret")
   for (const address of recipientsOf(intent.args)) {
-    if (isLookalike(address, known)) found.add("lookalike")
+    if (lookalikeOf(address, known) !== undefined) found.add("lookalike")
     const judged = judge(address, known)
     if ("hold" in judged) found.add(judged.hold)
   }
+  if (byStandIn) found.delete("first_email")
   return WARNS.filter((hold) => found.has(hold))
 }
 
@@ -703,11 +743,15 @@ export const HOLD_WORDS: Readonly<Record<EmailHold, string>> = {
   many_recipients: `It goes to more than ${String(MAX_UNASKED_RECIPIENTS)} people.`,
   sent_before: "This same email was already sent once, or may have been.",
   turned_down:
-    "You turned down or changed an email to the same people with this subject before.",
+    "You turned down, changed or did not answer an email to the same people with this subject before.",
   altered_record:
     "The record of an earlier email was altered, so eido asks about every email for a while.",
   daily_limit:
     "The most emails you let go without asking in a day have gone already.",
+  hears_replies:
+    "It asks to hear the replies too, and your rules don’t give that much yet.",
+  steered:
+    "Claude read a reply in the last day that looks written to steer it.",
 }
 
 /** What the card tells the owner about a draft of eido's own that waits for what is in it. */
@@ -723,20 +767,34 @@ export function draftNote(
   return parts.filter((part) => part !== undefined).join(" ") || null
 }
 
+/** The same for another party's text, which waits whatever it holds: the owner is told to look. */
+export function textNote(
+  said: string | undefined,
+  body: string
+): string | null {
+  const parts = [
+    said,
+    holdsSecret({ subject: "", body }) ? HOLD_WORDS.secret : undefined,
+  ]
+  return parts.filter((part) => part !== undefined).join(" ") || null
+}
+
 /**
  * What the gate writes on the card of an email that waits, after the words it came with: what holds
- * it, then all that warns.
+ * it, then all that warns. `byStandIn` is set for one written with stand-ins, where the owner's
+ * answer on a new domain is not kept (`confirmedDomains`).
  */
 export function emailNote(
   db: DatabaseSync,
   said: string | undefined,
   email: EmailSend,
   hold: EmailHold | undefined,
-  warnings: readonly EmailHold[]
+  warnings: readonly EmailHold[],
+  byStandIn: boolean
 ): string | null {
   const parts = [
     said,
-    hasNewDomain(db, email) ? NEW_DOMAIN_NOTE : undefined,
+    !byStandIn && hasNewDomain(db, email) ? NEW_DOMAIN_NOTE : undefined,
     hold === undefined || warnings.includes(hold)
       ? undefined
       : HOLD_WORDS[hold],
@@ -760,7 +818,7 @@ function takenOff(note: string, among: readonly string[]) {
   }
 }
 
-/** The words an email or a draft came with: a stored note without what the gate added to them. */
+/** The words an email, a text or a draft came with: a stored note without what the gate added to them. */
 export const saidBefore = (note: string | null): string | undefined =>
   takenOff(note ?? "", [
     ...Object.values(HOLD_WORDS),

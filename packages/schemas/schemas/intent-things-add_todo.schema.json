@@ -31,7 +31,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 20000,
-          "description": "Free text of the to-do"
+          "description": "Free text of the to-do: its title when title is absent, else added to the notes"
         },
         "when": {
           "type": "string",

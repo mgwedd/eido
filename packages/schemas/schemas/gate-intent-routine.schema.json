@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateIntentRoutine",
+  "description": "The routine that proposed it, by the name the owner gave it, and when the last one it proposed was carried out. The gate reads all of it from its own record.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "last": {
+      "type": "string",
+      "format": "date-time",
+      "minLength": 20,
+      "maxLength": 40
+    },
+    "changed": {
+      "type": "boolean",
+      "description": "The owner changed what this step does since the last one was carried out."
+    }
+  },
+  "required": ["id", "name"],
+  "additionalProperties": false
+}

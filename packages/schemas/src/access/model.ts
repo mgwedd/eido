@@ -17,6 +17,7 @@ export const ACCESS_AREAS = [
   "docs",
   "calendar",
   "todos",
+  "memories",
 ] as const satisfies readonly AccessArea[]
 
 /** What can be hidden from a reader, most harmful first. */
@@ -126,7 +127,12 @@ const level = (
 export const NO_ACCESS: AccessLevel = level(0, ACCESS_HIDES, 0)
 const FULL_ACCESS: AccessLevel = level(100, [], 2)
 
-type DialRow = Readonly<Record<AccessArea, AccessLevel>>
+/**
+ * What a setting opens. No setting names memories: what the owner told eido about themselves goes
+ * to nobody until they draw a line for it.
+ */
+type DialRow = Readonly<Record<Exclude<AccessArea, "memories">, AccessLevel>> &
+  Readonly<Partial<Record<"memories", never>>>
 
 export type DialTick = {
   name: string
@@ -316,6 +322,8 @@ export const KIND_ACCESS: Readonly<Record<IntentKind, KindAccess>> = {
   "email.label": kind("email", "tap", { eido: "runs" }),
   "email.archive": kind("email", "tap", { eido: "runs" }),
   "email.markRead": kind("email", "tap", { eido: "runs" }),
+  // One of these can move a whole inbox, so the owner signs the exact list every time.
+  "email.sort": kind("email", "passkey"),
   // `rules`: only when every recipient and the text pass the email checks (gate email-checks.ts).
   "email.send": kind("email", "passkey", { claude: "rules" }),
   "email.reply": kind("email", "passkey"),
@@ -348,6 +356,7 @@ export const KIND_ACCESS: Readonly<Record<IntentKind, KindAccess>> = {
 /** The kinds the remote assistant has a tool for. */
 export const ASSISTANT_KINDS: readonly IntentKind[] = [
   "email.send",
+  "messages.send",
   "apple.event_create",
   "apple.event_update",
   "apple.reminder_create",

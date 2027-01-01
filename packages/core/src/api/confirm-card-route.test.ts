@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, test } from "vitest"
-import { GateRequestError, GateUnavailableError } from "@eido/gate"
+import {
+  GateRequestError,
+  GateUnavailableError,
+  GateUnconfirmedError,
+} from "@eido/gate"
 import type { IntentProposal, IntentStatus, ProposeResult } from "@eido/gate"
 import {
   validateCoreApiConfirmCardResponse,
@@ -16,8 +20,11 @@ import {
 } from "../brief/brief.test-support"
 import { confirmExtractionField } from "../ledger/confirm"
 import { insertExtraction } from "../ledger/store"
+import { createCardBuilders } from "../triage/cards"
+import { scanLedgerEvents } from "../triage/scan"
 import { emitEvent } from "../triage/store"
-import { CONFIG, NOW } from "../triage/triage.test-support"
+import { triageTick } from "../triage/tick"
+import { CONFIG, NOW, rows } from "../triage/triage.test-support"
 import { createApiHandler } from "./handler"
 import type { ApiHandler } from "./handler"
 import { createConfirmCardResolver } from "./confirm-card-route"
@@ -232,6 +239,29 @@ describe("confirm-card resolver", () => {
     expect(gate.proposals).toEqual([])
   })
 
+  test("returns the card triage proposed when the gate's answer to it was lost", async () => {
+    const statuses: Record<string, StatusAnswer> = {}
+    const gate = gateFake({
+      propose: () => new GateUnconfirmedError("no answer"),
+      statuses,
+    })
+    const { db, doc, resolver } = await setup(gate)
+    const id = await unconfirmedAmount(db, doc, 0.4)
+    await scanLedgerEvents(db, NOW, CONFIG)
+    const cards = createCardBuilders(db, NOW, CONFIG)
+    await triageTick({ db, gate, cards }, NOW, CONFIG)
+    const card = gate.proposals[0]?.id ?? ""
+    statuses[card] = {}
+    expect(rows(db)).toMatchObject([
+      { disposition: "digest", reason: "gate_unconfirmed" },
+    ])
+    expect(await resolver(id)).toMatchObject({
+      status: 200,
+      body: { intentId: card, field: "amount", created: false },
+    })
+    expect(gate.proposals).toHaveLength(1)
+  })
+
   test("proposes a new card when the stored intent is no longer pending", async () => {
     const statuses: Record<string, StatusAnswer> = { int_1: {} }
     const gate = gateFake({ statuses })
@@ -266,6 +296,25 @@ describe("confirm-card resolver", () => {
     expect(await resolver(id)).toMatchObject({
       body: { intentId: "int_2", created: true },
     })
+  })
+
+  test("a card whose answer was lost is found by the next call", async () => {
+    const statuses: Record<string, StatusAnswer> = {}
+    const gate = gateFake({
+      propose: () => new GateUnconfirmedError("no answer"),
+      statuses,
+    })
+    const { db, doc, resolver } = await setup(gate)
+    const id = await extraction(db, doc, { action: 0.5 })
+    await expect(resolver(id)).rejects.toThrow(GateUnconfirmedError)
+    const card = gate.proposals[0]?.id ?? ""
+    statuses[card] = {}
+    expect(await resolver(id)).toMatchObject({
+      ok: true,
+      status: 200,
+      body: { intentId: card, created: false },
+    })
+    expect(gate.proposals).toHaveLength(1)
   })
 
   test("a missing extraction is not found and proposes nothing", async () => {

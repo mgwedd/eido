@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { GateRequestError } from "@eido/gate"
 import type { IntentClient, IntentStatus } from "@eido/gate"
+import type { CoreApiMailLiveIntent } from "@eido/schemas"
 
 /** Gate states after which a draft intent is gone: refused, or the write failed. */
 const DEAD_STATES = new Set<IntentStatus["state"]>(["rejected", "failed"])
@@ -29,22 +30,21 @@ export async function liveDraftStatus(
   }
 }
 
-/**
- * The stored draft intent id of each of these threads that has one in `reply_drafts`. The table
- * is created by the first draft, so a database without it has none.
- */
+/** A live intent as a row of a list, or a refusal, names it. */
+export const liveRow = ({
+  id,
+  kind,
+  tier,
+  state,
+}: IntentStatus): CoreApiMailLiveIntent => ({ intentId: id, kind, tier, state })
+
+/** The stored draft intent id of each of these threads that has one in `reply_drafts`. */
 export function storedDraftIntentIds(
   db: DatabaseSync,
   threadKeys: readonly string[]
 ): Map<string, string> {
   const ids = new Map<string, string>()
   if (threadKeys.length === 0) return ids
-  const table = db
-    .prepare(
-      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reply_drafts'"
-    )
-    .get()
-  if (table === undefined) return ids
   const rows = db
     .prepare(
       "SELECT thread_key, intent_id FROM reply_drafts WHERE thread_key IN (SELECT value FROM json_each(?))"
@@ -56,19 +56,28 @@ export function storedDraftIntentIds(
   return ids
 }
 
-/** The threads among these whose stored intent was made for an obligation that is closed by now. */
+/**
+ * The threads among these whose stored intent is answered for: its obligation is closed by now or,
+ * for a text that no obligation asked for, the owner wrote in the conversation since. Whole seconds,
+ * so that both ways of writing a time compare the same.
+ */
 function answeredThreads(
   db: DatabaseSync,
   threadKeys: readonly string[]
 ): Set<string> {
-  if (storedDraftIntentIds(db, threadKeys).size === 0) return new Set()
   return new Set(
     db
       .prepare(
         `SELECT r.thread_key FROM reply_drafts r
-         JOIN obligations o ON o.id = r.obligation_id
-         WHERE o.status <> 'open'
-           AND r.thread_key IN (SELECT value FROM json_each(?))`
+         LEFT JOIN obligations o ON o.id = r.obligation_id
+         WHERE r.thread_key IN (SELECT value FROM json_each(?))
+           AND CASE WHEN r.obligation_id IS NOT NULL THEN o.status <> 'open' ELSE
+             EXISTS (SELECT 1 FROM message_facts f
+               JOIN document_text t ON t.sha256 = f.sha256
+               WHERE f.chat = r.chat AND f.from_me = 1
+                 AND substr(t.occurred_at, 1, 19) >= substr(r.created_at, 1, 19))
+             OR EXISTS (SELECT 1 FROM message_answers a WHERE a.chat = r.chat
+                 AND substr(a.sent_at, 1, 19) >= substr(r.created_at, 1, 19)) END`
       )
       .all(JSON.stringify(threadKeys))
       .map((row) => String(row["thread_key"]))
@@ -86,7 +95,7 @@ function liveReader(
   threadKeys: readonly string[]
 ): (threadKey: string) => Promise<IntentStatus | null> {
   const stored = storedDraftIntentIds(db, threadKeys)
-  const answered = answeredThreads(db, threadKeys)
+  const answered = answeredThreads(db, [...stored.keys()])
   return async (threadKey) => {
     const intentId = stored.get(threadKey)
     if (intentId === undefined) return null

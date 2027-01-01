@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateUpdateCompletion",
+  "description": "Body of POST /update/complete: the payload exactly as prepared and the control approval signed by the owner's passkey or device key.",
+  "type": "object",
+  "properties": {
+    "payload": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 1024
+    },
+    "authorization": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "nonce": {
+          "type": "string",
+          "minLength": 43,
+          "maxLength": 43,
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "assertion": {
+          "$ref": "gate-webauthn-assertion.schema.json"
+        }
+      },
+      "required": ["id", "nonce", "assertion"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["payload", "authorization"],
+  "additionalProperties": false
+}

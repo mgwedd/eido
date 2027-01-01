@@ -15,6 +15,7 @@ import {
   GateUnavailableError,
   createAuditClient,
   createEnrolmentClient,
+  createHealthClient,
   createPasskeyAdminClient,
   createIntentClient,
 } from "./client"
@@ -22,6 +23,8 @@ import type { AuditClient, IntentClient } from "./client"
 import { close, createGateServer, listen, MAX_BODY_BYTES } from "./http"
 import type { Handler } from "./http"
 import { getConnectorHealth } from "./connector-health"
+import { createCoreFacts } from "./health/core-facts"
+import type { CoreFacts } from "./health/core-facts"
 import { createInferenceClient } from "./inference/client"
 import { createOutsideInference } from "./inference/outside"
 import { intentHistory, pendingIntents } from "./intents"
@@ -94,6 +97,7 @@ let client: IntentClient
 let audit: AuditClient
 let profileAudit: ProfileAudit | undefined
 let profileVault: InMemoryVault
+let coreFacts: CoreFacts
 
 async function serve(handler: Handler, path: string): Promise<Server> {
   const server = createGateServer("test", handler, silent)
@@ -110,10 +114,11 @@ beforeEach(async () => {
   s = setup()
   startGate(s.db, s.options, WEBAUTHN)
   profileVault = new InMemoryVault()
+  coreFacts = createCoreFacts()
   profileAudit = await initializeProfileAudit(s.db, profileVault, "1")
   baseline = auditRows(s.db).length
   await serve(
-    dataPlaneHandler(() => ({ ...runningGate(), profileAudit })),
+    dataPlaneHandler(() => ({ ...runningGate(), profileAudit, coreFacts })),
     dataSocket
   )
   await serve(
@@ -185,6 +190,60 @@ describe("POST /intents", () => {
     ).toEqual({ task_id: "task-1" })
   })
 
+  it("answers a request key that came back with the proposal it made, as it is now", async () => {
+    const keyed = { ...proposal, requestKey: "triage:0001" }
+    const first = await client.propose(keyed)
+    const stored = auditRows(s.db).length
+    expect(await client.propose(keyed)).toEqual(first)
+    expect(auditRows(s.db)).toHaveLength(stored)
+    const again = await raw(
+      dataSocket,
+      "POST",
+      "/intents",
+      JSON.stringify(keyed)
+    )
+    expect(again.status).toBe(200)
+    s.db
+      .prepare("UPDATE intents SET created_at = ? WHERE id = ?")
+      .run("2026-01-01T00:00:00.000Z", first.id)
+    expect(await client.propose(keyed)).toEqual({
+      ...first,
+      state: "rejected",
+      reason: "lapsed_waited",
+    })
+  })
+
+  it("refuses a request key that names something else, and one that is no key", async () => {
+    await client.propose({ ...proposal, requestKey: "triage:0001" })
+    await expect(
+      client.propose({
+        intent: sample("email.archive"),
+        origin: "reactive",
+        requestKey: "triage:0001",
+      })
+    ).rejects.toMatchObject({ status: 409, code: "key_reused" })
+    for (const requestKey of ["short", "has a space", 7])
+      expect(
+        (
+          await raw(
+            dataSocket,
+            "POST",
+            "/intents",
+            JSON.stringify({ ...proposal, requestKey })
+          )
+        ).status
+      ).toBe(400)
+  })
+
+  it("does not list what has lapsed as waiting", async () => {
+    const { id } = await client.propose(proposal)
+    s.db
+      .prepare("UPDATE intents SET created_at = ? WHERE id = ?")
+      .run("2026-01-01T00:00:00.000Z", id)
+    const reply = await raw(dataSocket, "GET", "/intents?state=pending")
+    expect(JSON.parse(reply.text)).toMatchObject({ intents: [], total: 0 })
+  })
+
   it("lands an auto-tier intent in approved", async () => {
     const result = await client.propose({
       intent: sample("email.archive"),
@@ -192,6 +251,22 @@ describe("POST /intents", () => {
     })
     expect(result).toMatchObject({ tier: "auto", state: "approved" })
     expect(await client.status(result.id)).toMatchObject({ state: "approved" })
+  })
+
+  it("keeps the same intent waiting when it was said aloud, and takes no other word for it", async () => {
+    const archive = {
+      intent: sample("email.archive"),
+      origin: "reactive" as const,
+    }
+    const result = await client.propose({ ...archive, spoken: true })
+    expect(result).toMatchObject({ tier: "approval", state: "pending" })
+    const reply = await raw(
+      dataSocket,
+      "POST",
+      "/intents",
+      JSON.stringify({ ...archive, spoken: false })
+    )
+    expect(reply.status).toBe(400)
   })
 
   it("resolves a forbidden proposal as rejected, with its reason, and audits it", async () => {
@@ -1075,6 +1150,19 @@ describe("the server wrapper", () => {
 })
 
 const NOT_A_REPLY = { status: 200, body: {} }
+
+describe("core's health report", () => {
+  it("reaches the gate, and says so when the gate refuses it", async () => {
+    const health = createHealthClient({ socketPath: dataSocket })
+    const facts = [{ check: "gmail.sync", code: "failing" }]
+    await health.report(facts)
+    expect(coreFacts.read()).toEqual(facts)
+    await expect(
+      health.report([{ check: "vault.checkpoint", code: "verified" }])
+    ).rejects.toMatchObject({ status: 403 })
+    expect(coreFacts.read()).toEqual(facts)
+  })
+})
 
 describe("the client", () => {
   it("rejects every call with GateUnavailableError when no gate listens, within 2 s", async () => {

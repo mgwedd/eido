@@ -9,6 +9,7 @@ import {
   validateGateAccessRules,
   type AccessArea,
   type AccessWhen,
+  type GateAccessGroup,
   type GateAccessRules,
 } from "@eido/schemas"
 import { adviceFor } from "../lib/access/advice"
@@ -18,8 +19,7 @@ import {
   changesOf,
   closePair,
   decidedBy,
-  drawLine,
-  graphParties,
+  hidesBoth,
   levelAt,
   levelText,
   lineOf,
@@ -32,8 +32,10 @@ import {
   saveStrength,
   setAct,
   setReading,
+  setSee,
   setWhen,
   shownExtras,
+  shownParties,
   sourceWords,
   stillGives,
   stopArea,
@@ -92,15 +94,49 @@ describe("lines", () => {
     ).toEqual({ thing: "area:email", party: "eido", act: 0 })
   })
 
-  test("drawing a line from nothing gives who and when, with all else hidden", () => {
-    const drawn = drawLine(bare(0), EMAIL, "email")
-    expect(lineOf(drawn, EMAIL)).toEqual({
+  test("what opens from nothing or a count comes with names and dates, and the rest hidden", () => {
+    const opened = setSee(bare(0), EMAIL, 15, "email")
+    expect(lineOf(opened, EMAIL)).toEqual({
       ...EMAIL,
       see: 15,
-      hide: ["numbers", "sensitive", "contact", "amounts", "people", "when"],
+      hide: ["numbers", "sensitive", "contact", "amounts"],
     })
-    // One that is open already is left as it is.
-    expect(drawLine(bare(3), EMAIL, "email")).toEqual(bare(3))
+    expect(hidesBoth({ see: 15, hide: ["people", "when"] })).toBe(true)
+    expect(hidesBoth({ see: 15, hide: ["people"] })).toBe(false)
+    // With more than that, something still gets through.
+    expect(hidesBoth({ see: 25, hide: ["people", "when"] })).toBe(false)
+  })
+
+  test("what the owner hid of something that is open stays hidden", () => {
+    const hidden = setReading(
+      bare(),
+      EMAIL,
+      { see: 45, hide: ["people", "when"] },
+      "email"
+    )
+    expect(lineOf(setSee(hidden, EMAIL, 100, "email"), EMAIL)).toEqual({
+      ...EMAIL,
+      see: 100,
+      hide: ["people", "when"],
+    })
+  })
+
+  test("names the owner hid stay hidden when the bar goes down to nothing and up again", () => {
+    const hidden = setReading(
+      bare(),
+      EMAIL,
+      { see: 45, hide: ["numbers", "people"] },
+      "email"
+    )
+    const down = setSee(hidden, EMAIL, 0, "email")
+    expect(
+      levelAt(down, placeOf(down, EMAIL.thing, "email"), "claude").see
+    ).toBe(0)
+    expect(lineOf(setSee(down, EMAIL, 45, "email"), EMAIL)).toEqual({
+      ...EMAIL,
+      see: 45,
+      hide: ["numbers", "people"],
+    })
   })
 
   test("a suggested line goes in place of the one there, but not for a group that is gone", () => {
@@ -270,12 +306,12 @@ describe("a model eido can ask", () => {
       ],
     })
 
-  test("invariant: no line drawn, closed or changed for one says that it may act, and only such a line says when", () => {
-    const drawn = drawLine(bare(0), ON_EMAIL, "email")
+  test("invariant: no line opened, closed or changed for one says that it may act, and only such a line says when", () => {
+    const drawn = setSee(bare(0), ON_EMAIL, 15, "email")
     expect(lineOf(drawn, ON_EMAIL)).toEqual({
       ...ON_EMAIL,
       see: 15,
-      hide: ["numbers", "sensitive", "contact", "amounts", "people", "when"],
+      hide: ["numbers", "sensitive", "contact", "amounts"],
     })
     const closed = closePair(asked("first"), ON_EMAIL, true)
     expect(lineOf(closed, ON_EMAIL)).toEqual({
@@ -361,9 +397,7 @@ describe("a model eido can ask", () => {
           choices.includes(when)
         )
         // It never opens anything, so no choice there takes the passkey.
-        expect(saveStrength({ verified: true }, changesOf(rules, next))).toBe(
-          "tap"
-        )
+        expect(saveStrength({ verified: true, rules }, next)).toBe("tap")
       }
     }
   })
@@ -371,7 +405,9 @@ describe("a model eido can ask", () => {
   test("a change of when alone is signed when it is asked more, and a tap when less", () => {
     const comesTo = (from: AccessWhen, to: AccessWhen) =>
       changesOf(asked(from), asked(to)).map((change) =>
-        saveStrength({ verified: true }, [change])
+        saveStrength({ verified: true, rules: asked(from) }, asked(to), [
+          change,
+        ])
       )
     expect(comesTo("fails", "first")).toEqual(["passkey"])
     // In place of the Mac it is asked every time. Before it, a chat that goes on stays on the Mac.
@@ -413,9 +449,9 @@ describe("a model eido can ask", () => {
     )
   })
 
-  test("is on the graph once something names it, opens to it or picks it", () => {
+  test("has a column once something names it, opens to it or picks it", () => {
     const drawn = (layers: GateAccessRules[], selected = "claude"): string[] =>
-      graphParties(partiesOf(...layers), layers, selected).map(({ id }) => id)
+      shownParties(partiesOf(...layers), layers, selected).map(({ id }) => id)
     expect(drawn([bare()])).toEqual(["eido", "claude"])
     expect(drawn([bare()], "gemini")).toEqual(["eido", "claude", "gemini"])
     // Closed in the draft and open in what is in force, or the other way round.
@@ -429,8 +465,7 @@ describe("a model eido can ask", () => {
 describe("what a change comes to", () => {
   test("invariant: opening takes the passkey, closing never does", () => {
     const view = accessView()
-    const strength = (next: GateAccessRules) =>
-      saveStrength(view, changesOf(view.rules, next))
+    const strength = (next: GateAccessRules) => saveStrength(view, next)
     expect(strength(accessRules({ dial: 4 }))).toBe("passkey")
     expect(strength(accessRules({ dial: 2 }))).toBe("tap")
     expect(strength(closePair(accessRules(), ON_GARDEN, true))).toBe("tap")
@@ -441,7 +476,19 @@ describe("what a change comes to", () => {
   })
 
   test("rules nobody could verify are signed, even to close them", () => {
-    expect(saveStrength({ verified: false }, [])).toBe("passkey")
+    const view = accessView({ verified: false })
+    expect(saveStrength(view, view.rules)).toBe("passkey")
+  })
+
+  test("a change of who or what a group in force stands for takes the passkey", () => {
+    const view = accessView()
+    const strength = (group: GateAccessGroup) =>
+      saveStrength(view, saveGroup(view.rules, group))
+    expect(strength(ROWAN)).toBe("tap")
+    expect(strength({ ...ROWAN, match: ["other@example.com"] })).toBe("passkey")
+    expect(strength({ ...GARDEN, about: "sheds" })).toBe("passkey")
+    // Someone new changes no rule in force.
+    expect(strength({ ...ROWAN, id: "kai", name: "Kai Mercer" })).toBe("tap")
   })
 
   test("the rules beside the dial are told apart: held back, and going further", () => {
@@ -450,8 +497,8 @@ describe("what a change comes to", () => {
         { party: "claude", thing: "group:garden", see: 100, hide: ["numbers"] },
         { party: "claude", thing: "area:texts", see: 0, hide: [] },
         { party: "claude", thing: "group:rowan-hale", act: 2 },
-        // Says nothing of its own: in Texts it only follows the area.
-        { party: "claude", thing: "group:example-nursery", act: 1 },
+        // Says what the dial says.
+        { party: "claude", thing: "area:email", act: 1 },
       ],
     })
     const things = (pairs: readonly { thing: string }[]) =>
@@ -678,6 +725,15 @@ describe("advice", () => {
     ],
     // That it leaves the Mac is said beside the passkey.
     ["a summary of mail", "area:email", "claude", 45, undefined],
+    [
+      "what the owner said about themselves, however little of it",
+      "area:memories",
+      "claude",
+      5,
+      "eido keeps these to itself unless you open them. It’s your choice.",
+    ],
+    ["memories closed again", "area:memories", "claude", 0, undefined],
+    ["eido's own memories", "area:memories", "eido", 100, undefined],
     ["a sender that only takes away", "group:new", "claude", 45, undefined],
     [
       "a model eido can ask, as for anyone outside",
@@ -705,15 +761,17 @@ describe("advice", () => {
     expect(adviceFor(rules, { thing, party }, { see })).toBe(text)
   })
 
-  test("a guess that opens Money is not recommended, at any depth or from anyone", () => {
-    const rules = saveGroup(saveGroup(bare(), WRITTEN), {
-      ...GARDEN,
-      areas: ["money", "texts"],
-    })
-    for (const thing of ["group:garden", "group:texts/garden+written"])
-      expect(adviceFor(rules, { thing, party: "claude" }, { see: 15 })).toMatch(
-        /^Not recommended/
-      )
+  test("a guess that opens Money or Memories is not recommended, at any depth or from anyone", () => {
+    for (const area of ["money", "memories"] as const) {
+      const rules = saveGroup(saveGroup(bare(), WRITTEN), {
+        ...GARDEN,
+        areas: [area, "texts"],
+      })
+      for (const thing of ["group:garden", "group:texts/garden+written"])
+        expect(
+          adviceFor(rules, { thing, party: "claude" }, { see: 15 })
+        ).toMatch(/^Not recommended/)
+    }
   })
 })
 

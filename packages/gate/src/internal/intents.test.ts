@@ -130,7 +130,21 @@ describe("proposing", () => {
     }
   )
 
+  it.each([{}, { notes: "By Friday" }, { title: " ", when: "today" }])(
+    "things.add_todo with no words, %j, is refused at propose time",
+    (args) => {
+      const s = fresh([manifest("things", THINGS_OPS)])
+      expect(proposeKind(s, { kind: "things.add_todo", args })).toEqual({
+        ok: false,
+        code: "invalid_payload",
+        errors: ["$.args.title: a to-do needs a title"],
+      })
+      expect(intentCount(s)).toBe(0)
+    }
+  )
+
   it.each([
+    ["things.add_todo", { text: "Water the plants" }],
     ["things.add_todo", { title: "Water the plants", when: "evening" }],
     ["things.add_project", { title: "Garden", when: "evening" }],
     ["things.update_todo", { id: "todo-1", when: "tomorrow" }],
@@ -555,6 +569,7 @@ describe("proposals a connector makes (#1186, ADR 0023)", () => {
     expect(partyOf(s.db, edited.intentId)).toBe("scout")
     expect(remoteIntentStatus(s.db, first.intentId, "scout")).toEqual({
       state: "pending",
+      lapsesAt: expect.any(String) as string,
       edited: true,
     })
     // Another connection is told nothing of it.
@@ -594,12 +609,13 @@ describe("proposals a connector makes (#1186, ADR 0023)", () => {
         "claude",
         "2000-01-01T00:00:00.000Z"
       )
-    const theirs = edit(by("See you at ten").intentId, "See you at noon")
+    const first = by("See you at ten").intentId
+    const theirs = edit(first, "See you at noon")
     expect(by("See you at noon")).not.toHaveProperty("duplicate")
-    // Put back as it was, it is what the party itself proposed.
+    // Put back as it was, it is what the party itself proposed, by the id it has.
     const back = edit(theirs, "See you at ten")
     expect(by("See you at ten")).toMatchObject({
-      intentId: back,
+      intentId: first,
       duplicate: true,
     })
     transition(s.db, edit(back, "See you at one"), "approved", "approver")
@@ -697,6 +713,16 @@ describe("closing a line", () => {
       state: "rejected",
     })
     expect(intentStatus(s.db, own)?.state).toBe("pending")
+  })
+
+  it("invariant: a proposer is not told that a text was too long to keep", () => {
+    const s = fresh()
+    signedAccess(s.db, line(1))
+    const id = waiting(s)
+    transition(s.db, id, "approved", "approver")
+    transition(s.db, id, "failed", "executor", "old_text_not_kept")
+    expect(intentHistory(s.db, id).at(-1)?.reason).toBe("old_text_not_kept")
+    expect(remoteIntentStatus(s.db, id, "claude")).toEqual({ state: "failed" })
   })
 
   it("lets go only what the closed line covers", () => {
@@ -1038,6 +1064,40 @@ describe("editing", () => {
     expect(result).toEqual({ ok: false, code: "tier_changed" })
     expect(intentStatus(s.db, original.intentId)?.state).toBe("pending")
     expect(intentCount(s)).toBe(1)
+  })
+
+  it("invariant: a change that waits though the rules would let it run can be edited, and waits edited too", () => {
+    const s = fresh([manifest("things", THINGS_OPS)])
+    const titled = (title: string) => sample("things.add_todo", { title })
+    expect(ok(proposeKind(s, titled("Buy rope"))).tier).toBe("auto")
+    let { intentId } = ok(
+      propose(s.db, s.policy, {
+        intent: titled("Buy milk"),
+        origin: "task",
+        waits: true,
+      })
+    )
+    // The edit of an edit is held to the same.
+    for (const title of ["Buy oat milk", "Buy soy milk"]) {
+      const edited = editIntent(
+        s.db,
+        s.policy,
+        intentId,
+        titled(title),
+        "approver"
+      )
+      expect(edited).toMatchObject({
+        ok: true,
+        tier: "approval",
+        state: "pending",
+      })
+      if (!edited.ok) return
+      ;({ intentId } = edited)
+      expect(intentStatus(s.db, intentId)).toEqual({
+        state: "pending",
+        tier: "approval",
+      })
+    }
   })
 
   it("invariant: a forbidden edit is refused and leaves the original pending", async () => {
@@ -1492,7 +1552,7 @@ describe("more waiting than a list holds", () => {
     expect(pendingIntents(s.db).map(({ id }) => id)).toEqual(ids.slice(7))
     expect(pendingCount(s.db)).toBe(507)
     const all = () => ({ count: true, when: true })
-    expect(pendingByKind(s.db, all)).toMatchObject([
+    expect(pendingByKind(s.db, Date.now(), "claude", all)).toMatchObject([
       { kind: "things.add_todo", count: 507 },
     ])
   })

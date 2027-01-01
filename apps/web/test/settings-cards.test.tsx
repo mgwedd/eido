@@ -2,6 +2,8 @@
 import { act, type ComponentType } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import HealthCard from "../components/health/health-card"
+import SetupCard from "../components/setup/setup-card"
 import AccessCard from "../components/things/access"
 import {
   OpenThingProvider,
@@ -10,12 +12,12 @@ import {
 } from "../components/things/context"
 import DevCard from "../components/things/dev"
 import DevicesCard from "../components/things/devices"
-import HealthCard from "../components/things/health"
 import LookCard from "../components/things/look"
 import ModelCard from "../components/things/model"
 import RecoveryCard from "../components/things/recovery"
 import { ServerFactsProvider } from "../components/things/server-facts"
 import YouCard from "../components/things/you"
+import UpdateCard from "../components/update/update-card"
 import { accessView } from "./fixtures/access"
 import { modelList, stackWith } from "./fixtures/admin-model"
 import { capabilities } from "./fixtures/inference"
@@ -105,6 +107,8 @@ describe.each([
   ["model", ModelCard],
   ["devices", DevicesCard],
   ["look", LookCard],
+  ["setup", SetupCard],
+  ["update", UpdateCard],
   ["health", HealthCard],
   ["dev", DevCard],
   ["recovery", RecoveryCard],

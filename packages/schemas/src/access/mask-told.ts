@@ -1,33 +1,30 @@
+import { PASSWORD_NAME, aboutPassword } from "./mask-languages"
 import { foldText, latinLetters, sentences, withoutEnd } from "./mask-text"
 import type { Span } from "./mask-text"
 import { isFirstName, isOrdinary, isOrdinaryAbroad, isToDo } from "./mask-words"
 
 // Passwords and codes that no "is" or ":" points at (ADR 0023): the answer to a question, the end of
-// a short note, the other part of an item, and what is said in other languages. Where only the shape
-// says so, ordinary words are left alone. The same rule as in mask-secrets.ts holds for every
-// pattern: anyone can send the text, so each gap is bounded.
+// a short note, and the other part of an item. Where only the shape says so, ordinary words are left
+// alone. The same rule as in mask-secrets.ts holds for every pattern: anyone can send the text, so
+// each gap is bounded.
 
 /** A password with the words that say it is one. */
 export type Told = Span & { said: string; value: string }
 
-/** The words for a password in German, Dutch, French, Spanish, Portuguese, Italian and Russian. */
-const ABROAD =
-  "passw[\\u00F6o]rt(?:er)?|kennwort|wachtwoord(?:en)?|mots? de passe|contrase[\\u00F1n]as?|palavras?-passe|parola d['\\u2019]ordine|(?<!\\p{L})senhas?|\\u043F\\u0430\\u0440\\u043E\\u043B[\\u044C\\u0438]"
-/** And in Chinese and Japanese, where no space stands around them. */
-const NO_SPACES =
-  "\\u5BC6\\u7801|\\u5BC6\\u78BC|\\u53E3\\u4EE4|\\u30D1\\u30B9\\u30EF\\u30FC\\u30C9|\\u6697\\u8A3C\\u756A\\u53F7"
-export const ABROAD_WORD = new RegExp(`${ABROAD}|${NO_SPACES}`, "iu")
 /** What a password is called: the answer can be plain words. */
-const WORD = `(?:pass ?(?:word|code|phrase)s?|passwd|(?<!\\p{L})pwd?|${ABROAD}|${NO_SPACES})(?!\\p{L})`
+const WORD = `(?:pass ?(?:word|code|phrase)s?|passwd|(?<!\\p{L})pwd?|${PASSWORD_NAME})(?!\\p{L})`
 const OPENER = "key ?pad|buzzer|lock ?box|pad ?lock|intercom"
 /** What opens a door or a lock: the answer is a number. */
 const LOCK = `${OPENER}|alarm|safe|gate|garage(?: door)?|entry|(?:front |back |side |main )?door`
 const CODE = "(?<!\\p{L})(?:pin|codes?|combination|combo)(?!\\p{L})"
 /** What alone says that a number beside it opens it. */
 const LABELS_CODE = `(?:${CODE}|(?<!\\p{L})(?:${OPENER}|(?:front |back |side |main |garage )door)(?!\\p{L}))`
-/** Every word that says that a text speaks of a password or a code, in any of the languages. */
-export const NAMES_SECRET = `${ABROAD_WORD.source}|${CODE}|(?<!\\p{L})(?:${OPENER})(?!\\p{L})`
+/** What a line of a note starts with when what follows opens something: "Garage", "Wifi". */
+export const NAMES_LOCK = `(?<!\\p{L})(?:${LOCK}|wi-?fi)(?!\\p{L})`
+/** What says that a text speaks of a code or of what one opens. */
+export const NAMES_CODE = `${CODE}|(?<!\\p{L})(?:${OPENER})(?!\\p{L})`
 const HAS_WORD = new RegExp(WORD, "iu")
+const NAMED_ABROAD = new RegExp(PASSWORD_NAME, "iu")
 const HAS_CODE = new RegExp(CODE, "iu")
 
 const OTHER_CODES =
@@ -128,7 +125,7 @@ export const filedAs = (
         .trim()
       return (
         NAMES_SECRETS.test(plain) ||
-        (ABROAD_WORD.test(plain) && namesOnly(plain)?.plain === true)
+        (NAMED_ABROAD.test(plain) && namesOnly(plain)?.plain === true)
       )
     })
     .join("\n")
@@ -306,6 +303,7 @@ const standsBare = (value: string): boolean =>
   (/^\p{Ll}[\p{L}-]*$/u.test(value) &&
     !isOrdinary(value) &&
     !isOrdinaryAbroad(value) &&
+    !aboutPassword(value) &&
     !isFirstName(value))
 
 /** What the lines of a short note give away without a word between. */
@@ -382,63 +380,11 @@ function shaped(text: string): Told[] {
   return [...login, ...app, ...codes]
 }
 
-/** "Das Passwort f\u00FCr das WLAN ist x", "mot de passe : x", "contrase\u00F1a es x". */
-const SAID_ABROAD = new RegExp(
-  `(?:${ABROAD}|pass(?:word|code))(?!\\p{L})(?:[ \\t]{1,3}(?:f[\\u00FCu]r|vom|zum|des|der|du|de|del|della|do|da|per|pour|para|por|voor|van|\\u0434\\u043B\\u044F|\\u043E\\u0442|\\u043A)[ \\t][^\\n:=]{0,40}?)?(?:[ \\t]{0,5}([:=]|[-=]{1,3}>|\\u2192)|[ \\t]{1,5}([-\\u2013\\u2014])[ \\t]|[ \\t]{1,5}(?:ist|lautet|est|es|\\u00E9|\\u00E8|e['\\u2019]|is|\\u044D\\u0442\\u043E)[ \\t])[ \\t]{0,5}(?=\\S)`,
-  "giu"
-)
-/** The value is in plain letters and signs, where the words around it are not. */
-const SAID_NO_SPACES = new RegExp(
-  `(?:${NO_SPACES})[\\s"'\\u300C]{0,3}(?:\\u662F|\\u4E3A|\\u70BA|\\u306F|[:=])[\\s"'\\u300C]{0,5}([\\x21-\\x7E]{3,80})`,
-  "giu"
-)
-
-/** What is said to be a password in one of these languages. */
-function abroad(text: string): Told[] {
-  if (!ABROAD_WORD.test(text) && !/pass(?:word|code)/iu.test(text)) return []
-  const spaced = [...text.matchAll(SAID_ABROAD)].flatMap((match): Told[] => {
-    const { 0: said, 1: sign, index } = match
-    // "The password is" and "password:" are read by the patterns for English.
-    if (
-      !ABROAD_WORD.test(said) &&
-      (sign !== undefined || /\sis\s*$/iu.test(said))
-    )
-      return []
-    const start = index + said.length
-    const rest = text.slice(start, start + 300)
-    const [word = ""] = /^\S{3,80}/u.exec(rest) ?? []
-    const value = withoutEnd(word, ".,;:!?)")
-    const ends =
-      /^(?:[.,;:!?)]|\s*(?:$|\n)|\s+(?:und|et|y|e|en|and|f\u00FCr|pour|para|per|voor)\s)/iu.test(
-        rest.slice(value.length)
-      )
-    if (sign === undefined)
-      return value.length >= 3 &&
-        (isMadeUp(value) ||
-          (ends && !isOrdinaryAbroad(value) && !isOrdinary(value)))
-        ? [{ start, end: start + value.length, said, value }]
-        : []
-    // After such a sign it is the password, spaces and all.
-    const [line = ""] = rest.split("\n", 1)
-    const whole = line.trimEnd()
-    return whole.length < 3
-      ? []
-      : [{ start, end: start + whole.length, said, value: word }]
-  })
-  const close = [...text.matchAll(SAID_NO_SPACES)].map((match) => {
-    const value = match[1] ?? ""
-    const end = match.index + match[0].length
-    return { start: end - value.length, end, said: "password: ", value }
-  })
-  return [...spaced, ...close]
-}
-
 /** Every password or code a text tells in one of these ways, by itself or under its title. */
 export const toldIn = (text: string, under: string): Told[] => [
   ...answers(text, under),
   ...noted(text),
   ...shaped(text),
-  ...abroad(text),
 ]
 
 /**

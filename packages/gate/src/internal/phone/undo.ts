@@ -9,8 +9,9 @@ import type { ExecutionResult } from "../executor"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { heldBefore } from "../things/things-undo"
-import { BATCH_REPLY_MS, forAWhile } from "./batch"
+import { isSort } from "./approvals"
 import { notRunOutcome } from "./execution-outcome"
+import { forAWhile, REPLY_WAIT_MS } from "./reply-wait"
 import { invalid, jsonBody } from "./shared"
 import type { PhoneState } from "./types"
 
@@ -23,7 +24,8 @@ export async function undo(
   state: PhoneState,
   request: GateRequest,
   id: string,
-  executeUndo?: (id: string) => Promise<ExecutionResult>
+  executeUndo?: (id: string) => Promise<ExecutionResult>,
+  replyMs?: number
 ): Promise<Reply> {
   const body = await jsonBody(request)
   if (!body.ok) return body.reply
@@ -50,7 +52,16 @@ export async function undo(
     )
   }
   try {
-    const { outcome, ...rest } = await undoOne(state.db, id, executeUndo)
+    const undoing = undoOne(state.db, id, executeUndo)
+    // Putting an inbox back can take minutes; the undo goes on after the reply.
+    const ended = isSort(state.db, id)
+      ? await forAWhile(undoing, replyMs)
+      : await undoing
+    if (ended === undefined) {
+      const response: GateUndoResult = { id, undone: false }
+      return { status: 200, body: response }
+    }
+    const { outcome, ...rest } = ended
     if (outcome === "undone") {
       const response: GateUndoResult = { id, undone: true, ...rest }
       return { status: 200, body: response }
@@ -70,14 +81,15 @@ export async function undo(
 /**
  * POST /executions/undo: takes back a whole run, each change through the same checks as its own
  * Undo. Newest first, so that where one to-do was changed twice each step finds what it expects.
- * One that cannot be undone does not stop the rest. The reply says how each stands, and does not
- * wait for a long run to finish.
+ * One that cannot be undone does not stop the rest, and a cleared inbox is put back beside them,
+ * since that can take minutes. The reply says how each stands, and does not wait for a long run to
+ * finish.
  */
 export async function undoRun(
   state: PhoneState,
   request: GateRequest,
   executeUndo?: (id: string) => Promise<ExecutionResult>,
-  replyMs: number = BATCH_REPLY_MS
+  replyMs: number = REPLY_WAIT_MS
 ): Promise<Reply> {
   const body = await jsonBody(request)
   if (!body.ok) return body.reply
@@ -97,16 +109,23 @@ export async function undoRun(
     [...ids].sort((a, b) => (seq.get(b) ?? 0) - (seq.get(a) ?? 0))
   )
   const outcomes = new Map<string, Undone>()
-  const work = async () => {
+  const inOrder = async (some: readonly string[]) => {
     try {
-      for (const id of claimed.ids) {
+      for (const id of some) {
         outcomes.set(id, await undoOne(state.db, id, executeUndo))
         claimed.release(id)
       }
     } finally {
-      for (const id of claimed.ids) claimed.release(id)
+      for (const id of some) claimed.release(id)
     }
   }
+  const work = () =>
+    Promise.all([
+      inOrder(claimed.ids.filter((id) => !isSort(state.db, id))),
+      ...claimed.ids
+        .filter((id) => isSort(state.db, id))
+        .map((id) => inOrder([id])),
+    ])
   await forAWhile(work(), replyMs)
   const result: GateUndoRunResult = {
     items: ids.map((id) => {

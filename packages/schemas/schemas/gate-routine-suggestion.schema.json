@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateRoutineSuggestion",
+  "description": "A routine a remote assistant proposed. It does nothing until the owner turns it on.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "at": {
+      "type": "string",
+      "format": "date-time",
+      "minLength": 20,
+      "maxLength": 40
+    },
+    "routine": {
+      "$ref": "gate-routine.schema.json"
+    },
+    "filledIn": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000,
+      "description": "For the owner: whom eido filled in where the assistant knew a person only by a stand-in (ADR 0025). Absent when it named nobody that way."
+    }
+  },
+  "required": ["id", "at", "routine"],
+  "additionalProperties": false
+}

@@ -29,6 +29,22 @@ export const plain = (text: string): string => replaceUnseen(text, "")
 /** What is about to be signed: a character that cannot be seen shows as a mark instead. */
 export const exact = (text: string): string => replaceUnseen(text, "\ufffd")
 
+const ISOLATED = /(\u2068[^\u2068\u2069]*\u2069)/u
+
+/**
+ * A title the same way. A title of ours isolates the name in it (`textRecipient`), so that one
+ * written right to left stays in its place: those two marks do their work and are not shown.
+ */
+export const exactTitle = (title: string): string =>
+  title
+    .split(ISOLATED)
+    .map((part) =>
+      ISOLATED.test(part)
+        ? `\u2068${exact(part.slice(1, -1))}\u2069`
+        : exact(part)
+    )
+    .join("")
+
 /** Whether `text` holds something a person cannot see. */
 export const hasUnseen = (text: string): boolean => plain(text) !== lines(text)
 

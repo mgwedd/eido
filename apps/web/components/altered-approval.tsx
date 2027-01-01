@@ -26,12 +26,14 @@ import {
   failureText,
   loadAltered,
   prepareResend,
+  readFirst,
   resendNotice,
   settledNotice,
   type AlteredField,
   type AlteredLoad,
   type Notice,
 } from "@/lib/altered-approval"
+import { saysMore } from "@/lib/approval/about"
 import { signApproval, type ApprovalFailure } from "@/lib/approval/sign"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { exact } from "@/lib/replies/plain"
@@ -213,11 +215,12 @@ function Choice({ intentId, onSettled }: AlteredApprovalProps) {
     if (!prepared.ok) return failed(prepared.error)
     const { injection, rationale } = prepared.value
     if (
-      altered.approved?.cut ||
+      readFirst(altered) ||
       injection !== undefined ||
-      rationale !== undefined
+      rationale !== undefined ||
+      saysMore(prepared.value)
     ) {
-      // Too long to show whole here, or the gate warns of something that is not on screen (ADR
+      // There is more to it than is on screen, or the gate warns of something that is not (ADR
       // 0024): nothing is signed unseen.
       setAction({ status: "idle" })
       return open("waiting", { intent: prepared.value.intentId })
@@ -273,8 +276,8 @@ function Choice({ intentId, onSettled }: AlteredApprovalProps) {
         </p>
         <NotShown />
         <div className="flex flex-wrap gap-2">
-          {view.again === undefined ? null : altered.approved?.cut ? (
-            // Too long to show whole here: it is read and signed among what waits.
+          {view.again === undefined ? null : readFirst(altered) ? (
+            // There is more to it than is on screen: it is read and signed among what waits.
             <Button
               type="button"
               className="min-h-11 flex-1 basis-full @md:flex-none"

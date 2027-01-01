@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MessagesReaderNames",
+  "description": "Result of the reader's names op: the Contacts name of each asked handle that exactly one contact name matches. A handle that no contact, or contacts with different names, match is left out. Names only: no other contact field leaves the reader. names is empty unless contacts is granted.",
+  "type": "object",
+  "properties": {
+    "contacts": {
+      "type": "string",
+      "enum": ["granted", "denied", "not_asked"]
+    },
+    "names": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "handle": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 320
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": ["handle", "name"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["contacts", "names"],
+  "additionalProperties": false
+}

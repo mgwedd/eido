@@ -61,6 +61,23 @@ const LINK = /^https:\/\/drive\.proton\.me\/urls\/[A-Za-z0-9]+#[A-Za-z0-9_-]+$/
 const refuse = () => Promise.reject(new ReaderError("not_a_read"))
 const nothing = () => undefined
 
+/**
+ * When a file last changed, as whoever uploaded it says, or else when Proton got it: a claimed date
+ * can be none at all, or one outside the years 0 to 9999 that a listing can hold.
+ */
+function modifiedAt(revision: {
+  claimedModificationTime?: Date
+  creationTime: Date
+}): string {
+  const claimed = revision.claimedModificationTime
+  const year = claimed?.getUTCFullYear() ?? NaN
+  return (
+    claimed !== undefined && year >= 0 && year <= 9999
+      ? claimed
+      : revision.creationTime
+  ).toISOString()
+}
+
 /** No account is signed in, so there are no addresses, and no other person's key is looked up. */
 export const NO_ACCOUNT: ProtonDriveAccount = {
   getOwnPrimaryAddress: refuse,
@@ -247,9 +264,7 @@ export async function openFolder(
             path,
             mediaType: (node.mediaType ?? "").slice(0, 255),
             size,
-            modifiedAt: (
-              revision.claimedModificationTime ?? revision.creationTime
-            ).toISOString(),
+            modifiedAt: modifiedAt(revision),
           })
         }
       }

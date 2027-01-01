@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import { afterEach, describe, expect, it } from "vitest"
+import { validateGateMailEntries } from "@eido/schemas"
 import type { GateRequest, Reply } from "../http"
 import { dataPlaneHandler } from "../routes"
 import { auditRows, MAIL_OPS, manifest, setup } from "../test-fixtures"
@@ -17,6 +18,22 @@ afterEach(() => {
   s?.cleanup()
   s = undefined
 })
+
+const ENTRIES = {
+  uidValidity: "1700000001",
+  entries: [
+    {
+      uid: 7,
+      id: "Id-1==",
+      messageId: "<a@example.invalid>",
+      from: "news@shop.example.com",
+      date: "2026-10-19T09:00:00.000Z",
+      seen: false,
+      starred: true,
+    },
+  ],
+  next: 8,
+}
 
 type Call = { read: string; args: unknown[] }
 
@@ -72,6 +89,13 @@ function stub(overrides: Partial<MailReads> = {}): {
               }
             : undefined
         )
+      )
+    },
+    listEntries: (...args) => {
+      calls.push({ read: "entries", args })
+      return (
+        overrides.listEntries?.(...args) ??
+        Promise.resolve(args[0] === "INBOX" ? ENTRIES : undefined)
       )
     },
   }
@@ -408,6 +432,65 @@ describe("Bridge failures", () => {
     expect(reply.status).toBe(502)
     expect(lastAudit()).toMatchObject({
       action: "mail.read.state.failed.auth_failed",
+    })
+  })
+})
+
+describe("GET /mail/proton/folders/:folder/entries", () => {
+  const entries = (query: string, folder = "INBOX") =>
+    get(`/mail/proton/folders/${folder}/entries`, query)
+
+  it("answers who and where, and audits a count and nothing else", async () => {
+    const { mail, calls } = stub()
+    const reply = await call(entries("fromUid=3&limit=20"), mail)
+    expect(reply).toMatchObject({ status: 200 })
+    expect(validateGateMailEntries(reply.body)).toEqual({
+      ok: true,
+      value: ENTRIES,
+    })
+    expect(calls).toEqual([{ read: "entries", args: ["INBOX", 3, 20] }])
+    expect(lastAudit()).toEqual({
+      action: "mail.read.entries",
+      target: PROTON_CONNECTOR,
+      detail_hash: sha256('{"messages":1}'),
+    })
+  })
+
+  it.each([
+    ["fromUid=1", 500],
+    ["fromUid=1&limit=9000", 500],
+    ["fromUid=1&limit=1", 1],
+  ])("reads at most a page for %s", async (query, limit) => {
+    const { mail, calls } = stub()
+    await call(entries(query), mail)
+    expect(calls).toEqual([{ read: "entries", args: ["INBOX", 1, limit] }])
+  })
+
+  it.each(["", "fromUid=0", "fromUid=x", "fromUid=1&limit=0"])(
+    "refuses %j without asking Bridge",
+    async (query) => {
+      const { mail, calls } = stub()
+      expect(await call(entries(query), mail)).toMatchObject({ status: 400 })
+      expect(calls).toEqual([])
+      expect(lastAudit()).toMatchObject({ action: "mail.read.entries.refused" })
+    }
+  )
+
+  it("answers 404 for a folder Bridge does not have, and 503 when busy", async () => {
+    expect(await call(entries("fromUid=1", "Nope"), stub().mail)).toMatchObject(
+      { status: 404 }
+    )
+    expect(lastAudit()).toMatchObject({ action: "mail.read.entries.not_found" })
+    s?.cleanup()
+    const { mail } = stub({
+      listEntries: () => Promise.reject(new BridgeError("busy", "busy")),
+    })
+    expect(await call(entries("fromUid=1"), mail)).toMatchObject({
+      status: 503,
+      headers: { "retry-after": "5" },
+    })
+    expect(lastAudit()).toMatchObject({
+      action: "mail.read.entries.failed.busy",
     })
   })
 })

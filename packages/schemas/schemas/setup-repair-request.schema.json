@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SetupRepairRequest",
+  "description": "Body of POST /setup/repairs: one repair eido can make by itself, safe to run twice.",
+  "type": "object",
+  "properties": {
+    "repair": {
+      "type": "string",
+      "enum": [
+        "start-again",
+        "start-core",
+        "restart-core",
+        "start-model",
+        "apply-routes",
+        "start-relay-agent",
+        "clean-old-versions",
+        "mend-settings"
+      ]
+    }
+  },
+  "required": ["repair"],
+  "additionalProperties": false
+}

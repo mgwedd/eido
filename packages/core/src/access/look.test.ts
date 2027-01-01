@@ -2,16 +2,25 @@ import type { DatabaseSync } from "node:sqlite"
 import {
   validateGateAssistantLookFacts,
   validateGateAssistantLookTexts,
+  validateGateAssistantTextTarget,
 } from "@eido/schemas"
 import type { AccessHide, GateAccessRules } from "@eido/schemas"
 import { beforeEach, describe, expect, it } from "vitest"
 import {
+  GROUP_CHAT,
   MIRA,
+  MIRA_CHAT,
+  TOBIN,
+  chatWith,
+  nameMira,
+  namePeople,
+  own as ownText,
   syncTexts,
   text,
 } from "../connectors/messages/messages.test-support"
 import { attachment, mail, sha } from "../context/context.test-support"
 import type { MailSpec } from "../context/context.test-support"
+import { createMemoryStore } from "../memory/store"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
 import {
   cachedText,
@@ -23,6 +32,8 @@ import {
   topicGroup,
 } from "./access.test-support"
 import type { FakeModel } from "./access.test-support"
+import { insertObligation } from "../ledger/store"
+import { owe } from "../prepared/prepared.test-support"
 import { SENSITIVE_TERMS } from "../propose/sensitivity"
 import { createLook } from "./look"
 import type { Look, LookDeps } from "./look"
@@ -69,8 +80,10 @@ function setUp(model: FakeModel, over: Partial<LookDeps> = {}) {
     reader: createUnitReader(db, () => new Set(), nothingUnasked),
     model: () => Promise.resolve(model),
     opensArea: () => true,
+    textsCurrent: () => true,
     wanted: (unit, _topics, summary) => wanted.push({ unit, ...summary }),
     words: () => ({ terms: SENSITIVE_TERMS, flags: [] }),
+    listed: () => ({ shown: [] }),
     now: () => NOW,
     stepMs: 1,
     ...over,
@@ -139,7 +152,7 @@ const stuck = () =>
   })
 
 describe("look", () => {
-  it("reports facts and never content", async () => {
+  it("reports facts, and no content but the subject for the gate", async () => {
     const [a, b] = letters(
       { id: "a", from: "Ada Quill", to: ["Cleo Varn"] },
       { id: "b", body: "My surgery went well." }
@@ -165,6 +178,7 @@ describe("look", () => {
           matches: { topics: [{ group: "garden", sure: 92 }], unjudged: [] },
           sensitive: false,
           length: 35,
+          titled: "Note a",
         },
         {
           id: b,
@@ -174,6 +188,7 @@ describe("look", () => {
           matches: { topics: [{ group: "garden", sure: 3 }], unjudged: [] },
           sensitive: true,
           length: 21,
+          titled: "Note b",
         },
       ],
     })
@@ -413,6 +428,75 @@ describe("a search", () => {
     expect(await found(set, "dahlia", { see: 70 })).toHaveLength(1)
   })
 
+  it("invariant: has nothing judged or written on account of a word that is hidden", async () => {
+    const [id = ""] = letters({
+      id: "a",
+      named: "Dana Whitlock",
+      subject: "Shed",
+      body: `Ask Dana Whitlock. ${"Filler words here. ".repeat(40)}`,
+    })
+    for (const over of [
+      { topics: [garden], hide: ["sensitive", "people"] as const, see: 100 },
+      { hide: ["people"] as const, see: 70 },
+    ]) {
+      const set = setUp(fakeModel())
+      const wanted = async (about: string) => {
+        const search = { ...over, hide: [...over.hide] }
+        expect(await found(set, about, search)).toHaveLength(
+          about === "shed" && over.see === 70 ? 1 : 0
+        )
+        return set.wanted.splice(0).map(({ unit }) => unit.id)
+      }
+      expect(await wanted("whitlock")).toEqual([])
+      expect(await wanted("quinnell")).toEqual([])
+      expect(await wanted("filler")).toEqual([id])
+    }
+  })
+
+  const apart = {
+    items: [],
+    titled: [
+      {
+        area: "email" as const,
+        between: ["Fence panel, ", ""],
+        since: "2030-01-05T08:00:00.000Z",
+      },
+    ],
+  }
+
+  it("invariant: calls a mail of such a thread private for no word that may be the name", async () => {
+    const [id = ""] = letters({ id: "a", subject: "Fence panel, Divorce Desk" })
+    const set = setUp(fakeModel({ topic: () => 0.01 }))
+    const facts = async (over: Parameters<typeof ask>[0]) =>
+      (await set.look(ask({ topics: [], ...over }), never)).items
+    expect(await facts({})).toMatchObject([{ id, sensitive: true }])
+    expect(await facts({ about: "panel" })).toEqual([])
+    expect(await facts({ apart })).toMatchObject([{ id, sensitive: false }])
+    expect(await facts({ apart, about: "panel" })).toMatchObject([{ id }])
+    const thread = async (own?: typeof apart) =>
+      (await set.thread([], own, never))(id).map(({ sensitive }) => sensitive)
+    expect(await thread()).toEqual([true])
+    expect(await thread(apart)).toEqual([false])
+  })
+
+  it("invariant: finds a mail of a thread the reader began by what it wrote there, and by nothing else", async () => {
+    const [id = ""] = letters({
+      id: "a",
+      named: "Dana Whitlock",
+      subject: "Re: Fence panel, Dana Whitlock",
+      body: "Dana Whitlock here, about the fee.",
+    })
+    // Where people show too: which name it is would say whom the stand-in stands for.
+    for (const hide of [[], ["people" as const]]) {
+      const set = setUp(fakeModel())
+      const search = (about: string) => found(set, about, { apart, hide })
+      expect(await search("panel fence fee")).toEqual([{ id, words: 2 }])
+      for (const about of ["whitlock", "quinnell", "fee"])
+        expect(await search(about), about).toEqual([])
+    }
+    expect(await found(setUp(fakeModel()), "whitlock")).toHaveLength(1)
+  })
+
   it("puts an item whose date the reader is not given after the others with as many words", async () => {
     const [a = "", b = "", c = ""] = letters(
       { id: "a", from: "Cleo Varn", body: "The shed." },
@@ -486,7 +570,7 @@ describe("the mails of a thread", () => {
     })
     const { look, thread: judgedBefore, wanted } = setUp(model)
     const ofAll = async () => {
-      const mails = await judgedBefore([PLANS], never)
+      const mails = await judgedBefore([PLANS], undefined, never)
       return ["a", "b", "other"].map((id) =>
         Object.fromEntries(
           mails(sha(id)).map(({ id, sensitive, matches }) => [
@@ -520,7 +604,7 @@ describe("the mails of a thread", () => {
     letters({ id: "a", subject: "Therapy on Friday" }, { id: "b" })
     const set = setUp(fakeModel({ topic: () => 0.02 }))
     await set.look(ask(), never)
-    const mails = await set.thread([], never)
+    const mails = await set.thread([], undefined, never)
     expect(
       ["a", "b"].map((id) => mails(sha(id)).map((one) => one.sensitive))
     ).toEqual([[true], [false]])
@@ -528,7 +612,7 @@ describe("the mails of a thread", () => {
 
   it("says who each is from, and nothing of a thread nobody can be given or that is gone", async () => {
     letters({ id: "a" })
-    const mails = await setUp(fakeModel()).thread([], never)
+    const mails = await setUp(fakeModel()).thread([], undefined, never)
     const [only] = mails(sha("a"))
     expect(only).toMatchObject({ area: "email", version: sha("a") })
     expect(only?.addresses.length).toBeGreaterThan(0)
@@ -561,7 +645,7 @@ describe("the mails of a thread", () => {
       model: () => Promise.reject(new Error("away")),
     })
     const sensitive = async ({ thread: of }: Pick<Look, "thread">) =>
-      (await of([], never))(sha("a")).map((one) => one.sensitive)
+      (await of([], undefined, never))(sha("a")).map((one) => one.sensitive)
     expect(await sensitive(away)).toEqual([true])
     expect(await sensitive(setUp(model))).toEqual([false])
   })
@@ -648,6 +732,104 @@ describe("an attachment", () => {
 describe("look_texts", () => {
   const BODY = "The inspection of plot a is booked."
 
+  it.each([
+    ["changed", [{ later: true }]],
+    ["deleted", []],
+  ])(
+    "does not give a memory as it was once it is %s, whatever the model is still writing",
+    async (how, given) => {
+      const memories = createMemoryStore({ db })
+      const id = async (text: string) => {
+        const saved = await memories.save(text, { origin: "list" })
+        return saved.ok ? saved.memory.id : ""
+      }
+      const tea = await id("My budget for tea is 1250")
+      const slow = await id("I like long walks by the river in spring")
+      const late: { write?: () => Promise<unknown> } = {}
+      const model = fakeModel({
+        before: async (request) => {
+          if (request.kind === "digest.summarize") await late.write?.()
+        },
+      })
+      const { look, texts: read } = setUp(model)
+      const listed = await look(ask({ area: "memories", topics: [] }), never)
+      const asItIs = (id: string) => ({
+        id,
+        version: listed.items.find((item) => item.id === id)?.version ?? "",
+      })
+      late.write = () =>
+        how === "changed"
+          ? memories.change(tea, "I like tea")
+          : memories.remove(tea)
+      const { items } = await read(
+        texts(
+          { ...asItIs(tea), part: "every" },
+          { ...asItIs(slow), part: "summary", cap: 80 }
+        ),
+        never
+      )
+      expect(items.filter((item) => item.id === tea)).toEqual(
+        given.map((item) => ({ id: tea, ...item }))
+      )
+      expect(items.find((item) => item.id === slow)).toHaveProperty("summary")
+    }
+  )
+
+  it("sums up a mail of the reader's own thread without what it repeats, and any other whole", async () => {
+    const quoted = "Ten on Saturday with Dana Whitlock?"
+    const [id = ""] = letters({ id: "a", body: `Ten is fine.\n\n> ${quoted}` })
+    const model = fakeModel({
+      summary: (item) => (item.includes("Saturday") ? "All of it." : "Ten."),
+    })
+    const { look, texts: read } = setUp(model)
+    const summary = async (own?: true) => {
+      await look(ask(), never)
+      const { items, ...job } = texts({ id, part: "summary", cap: 80 })
+      const { items: given } = await read(
+        {
+          ...job,
+          items: items.map((item) => ({
+            ...item,
+            ...(own === undefined ? {} : { own }),
+          })),
+        },
+        never
+      )
+      return given[0]?.summary
+    }
+    // One after the other, so that neither is given for the other.
+    expect(await summary()).toBe("All of it.")
+    expect(await summary(true)).toBe("Ten.")
+    expect(await summary()).toBe("All of it.")
+  })
+
+  it("invariant: hides no word of another mail for what stands as a password in the reader's own thread", async () => {
+    const [a = "", b = ""] = letters(
+      { id: "a", body: "The wifi password is velvetharbor." },
+      { id: "b", body: "We met at velvetharbor." }
+    )
+    const { look, texts: read } = setUp(fakeModel())
+    await look(ask(), never)
+    const other = async (own?: true) => {
+      const { items, ...job } = texts(
+        { id: a, part: "every" },
+        { id: b, part: "every" }
+      )
+      const { items: given } = await read(
+        {
+          ...job,
+          items: items.map((item) =>
+            item.id === a && own !== undefined ? { ...item, own } : item
+          ),
+        },
+        never
+      )
+      return given.find(({ id }) => id === b)?.text
+    }
+    expect(await other()).toBe("We met at [hidden].")
+    expect(await other(true)).toBe("We met at velvetharbor.")
+  })
+
   it("gives each part only what it names", async () => {
     const [a = "", b = "", c = "", d = ""] = letters(
       { id: "a" },
@@ -669,9 +851,11 @@ describe("look_texts", () => {
       never
     )
     expect(validateGateAssistantLookTexts({ items }).ok).toBe(true)
+    const from = { address: "ada.quill@example.invalid", who: true }
     const who = {
       who: "ada.quill@example.invalid",
       names: ["ada", "quill", "bram", "oster"],
+      people: [from],
     }
     expect(items).toEqual([
       { id: a, ...who, when: "2030-01-09T08:00:00.000Z" },
@@ -742,12 +926,14 @@ describe("look_texts", () => {
     let at = NOW
     const { look, texts: read } = setUp(fakeModel(), { now: () => at })
     const job = texts({ id: a, part: "every" })
-    expect(await read(job, never)).toEqual({ items: [] })
+    expect(await read(job, never)).toEqual({
+      items: [{ id: a, unknown: true }],
+    })
     await look(ask(), never)
     at += 120_000
     expect((await read(job, never)).items).toHaveLength(1)
     at += 1
-    expect(await read(job, never)).toEqual({ items: [] })
+    expect((await read(job, never)).items).toEqual([{ id: a, unknown: true }])
   })
 
   it("answers each of two looks that overlap", async () => {
@@ -773,6 +959,31 @@ describe("look_texts", () => {
     expect(await read(texts({ id, version, part: "every" }), never)).toEqual({
       items: [{ id, later: true }],
     })
+  })
+
+  it("invariant: a group's own name can make it sensitive, and no search finds it by that name", async () => {
+    await syncTexts(db, entityId, [
+      text("t1", "2030-01-09T09:00:00.000Z", "At six in the hall?", {
+        chat: GROUP_CHAT,
+      }),
+    ])
+    namePeople(db, [
+      chatWith(
+        GROUP_CHAT,
+        { [MIRA]: null },
+        { group: true, title: "Biopsy support" }
+      ),
+    ])
+    const { look } = setUp(fakeModel())
+    const { items } = await look(
+      ask({ area: "texts", hide: ["sensitive"] }),
+      never
+    )
+    expect(items).toMatchObject([{ sensitive: true }])
+    for (const about of ["biopsy", "hall"])
+      expect(
+        (await look(ask({ area: "texts", hide: [], about }), never)).items
+      ).toHaveLength(about === "hall" ? 1 : 0)
   })
 
   it("invariant: gives each of two looks no other version of an item than the one it saw", async () => {
@@ -962,10 +1173,19 @@ describe("look_texts", () => {
   }, 60_000)
 
   /** Every word of these mails, as one answer gives them. */
-  const everyWord = async (set: ReturnType<typeof setUp>, ids: string[]) => {
+  const everyWord = async (
+    set: ReturnType<typeof setUp>,
+    ids: string[],
+    beside: string[] = []
+  ) => {
     await set.look(ask(), never)
     const { items } = await set.texts(
-      texts(...ids.map((id) => ({ id, part: "every" as const }))),
+      {
+        ...texts(...ids.map((id) => ({ id, part: "every" as const }))),
+        ...(beside.length === 0
+          ? {}
+          : { beside: beside.map((id) => ({ id, version: id })) }),
+      },
       never
     )
     return items.map(({ about, text }) => `${about ?? ""} | ${text ?? ""}`)
@@ -987,6 +1207,10 @@ describe("look_texts", () => {
     const set = setUp(fakeModel({ topic: () => 0.01 }))
     expect(await everyWord(set, [a, b])).toEqual([
       "At home | The wifi password is [hidden].",
+      "Re: [hidden] | Is [hidden] for guests?",
+    ])
+    // An answer can take more than one job. Each names the items of the others.
+    expect(await everyWord(set, [b], [a])).toEqual([
       "Re: [hidden] | Is [hidden] for guests?",
     ])
     // Alone, nothing says what it is. The decision names this limit.
@@ -1013,5 +1237,207 @@ describe("look_texts", () => {
       for (const said of [facts, answer, model.prompts, cachedText(db)])
         expect(JSON.stringify(said)).not.toMatch(/Maple7Lantern|482913/)
     }
+  })
+})
+
+describe("a search in texts", () => {
+  it("invariant: finds texts by someone's name only for who may see names", async () => {
+    await syncTexts(db, entityId, [
+      text("t1", "2030-01-09T09:00:00.000Z", "Is lunch at noon?"),
+    ])
+    nameMira(db)
+    const { look } = setUp(fakeModel())
+    const found = async (about: string, see: number, hide: AccessHide[]) =>
+      (await look(ask({ area: "texts", about, topics: [], see, hide }), never))
+        .items
+    expect(await found("mira", 100, ["contact"])).toMatchObject([{ words: 1 }])
+    expect(await found("mira", 15, ["contact"])).toMatchObject([{ words: 1 }])
+    expect(await found("mira lunch", 100, [])).toMatchObject([{ words: 2 }])
+    expect(await found("mira", 100, ["people"])).toEqual([])
+    // A word that is hidden counts as one that stands nowhere.
+    expect(await found("mira lunch", 100, ["people"])).toMatchObject([
+      { words: 1 },
+    ])
+    expect(await found("dana lunch", 100, ["people"])).toMatchObject([
+      { words: 1 },
+    ])
+    // The number is on it, and nobody is given it: not even that it is there.
+    expect(await found("5555550123", 100, [])).toEqual([])
+  })
+})
+
+describe("text_target", () => {
+  const target = (item: string, topic = garden) => {
+    const { party, layers } = ask({ area: "texts", topics: [topic], hide: [] })
+    return { kind: "text_target" as const, item, party, layers }
+  }
+  const idOf = async (): Promise<string> => {
+    const { items } = await setUp(fakeModel()).look(
+      ask({ area: "texts" }),
+      never
+    )
+    return items[0]?.id ?? ""
+  }
+
+  it("names the one person a conversation is with, on the service they last used, and judges the item", async () => {
+    await syncTexts(db, entityId, [
+      text("t1", "2030-01-08T09:00:00.000Z", "Hi", { service: "iMessage" }),
+      text("t2", "2030-01-09T09:00:00.000Z", "The hedge?", { service: "SMS" }),
+    ])
+    nameMira(db)
+    const { look, target: find } = setUp(fakeModel({ topic: () => 0.9 }))
+    const { items } = await look(ask({ area: "texts", hide: [] }), never)
+    const answer = await find(target(items[0]?.id ?? ""), never)
+    expect(validateGateAssistantTextTarget(answer).ok).toBe(true)
+    expect(answer).toMatchObject({
+      target: {
+        item: {
+          addresses: [MIRA],
+          matches: { topics: [{ group: "garden", sure: 90 }], unjudged: [] },
+          sensitive: true,
+        },
+        conversation: MIRA_CHAT,
+        to: MIRA,
+        service: "SMS",
+      },
+    })
+    expect(JSON.stringify(answer)).not.toMatch(/Holt|The hedge/)
+  })
+
+  it("says that a topic was not judged while the model is away", async () => {
+    await syncTexts(db, entityId, [text("t1", "2030-01-09T09:00:00.000Z", "a")])
+    const id = await idOf()
+    const { target: find } = setUp(fakeModel(), {
+      model: () => Promise.reject(new Error("away")),
+    })
+    // Another topic: the first is known from the look above.
+    const dogs = { id: "dogs", name: "Dogs", about: "" }
+    expect(await find(target(id, dogs), never)).toMatchObject({
+      target: { item: { matches: { topics: [], unjudged: ["dogs"] } } },
+    })
+  })
+
+  it("gives none for a group, a service eido cannot send over, a closed area or an id of nothing", async () => {
+    const { target: find } = setUp(fakeModel())
+    await syncTexts(db, entityId, [
+      text("g1", "2030-01-08T09:00:00.000Z", "Hi all", { chat: GROUP_CHAT }),
+    ])
+    const group = await idOf()
+    expect(await find(target(group), never)).toEqual({})
+    // One person writes, and the gate knows of another who only reads.
+    namePeople(db, [chatWith(GROUP_CHAT, { [MIRA]: null, [TOBIN]: null })])
+    expect(await find(target(group), never)).toEqual({})
+    const [mailed = ""] = letters({ id: "a" })
+    for (const other of [mailed, "nothing", MIRA_CHAT, MIRA])
+      expect(await find(target(other), never), other).toEqual({})
+
+    await syncTexts(db, entityId, [
+      text("t1", "2030-01-09T09:00:00.000Z", "Hi", { service: "RCS" }),
+    ])
+    const direct = await idOf()
+    expect(await find(target(direct), never)).toEqual({})
+    await syncTexts(db, entityId, [
+      text("t2", "2030-01-09T10:00:00.000Z", "Hi", { service: "SMS" }),
+    ])
+    expect(await find(target(direct), never)).toHaveProperty("target")
+    const { target: closed } = setUp(fakeModel(), { opensArea: () => false })
+    expect(await closed(target(direct), never)).toEqual({})
+  })
+
+  it("gives none once the conversation closed, nor where the other person never wrote", async () => {
+    await syncTexts(db, entityId, [
+      ownText("t1", "2030-01-08T09:00:00.000Z", "Hi"),
+    ])
+    const { target: find } = setUp(fakeModel())
+    expect(await find(target(await idOf()), never)).toEqual({})
+    await syncTexts(db, entityId, [text("t2", "2030-01-09T09:00:00.000Z", "a")])
+    const id = await idOf()
+    expect(await find(target(id), never)).toHaveProperty("target")
+    await syncTexts(db, entityId, [], [GROUP_CHAT])
+    expect(await find(target(id), never)).toEqual({})
+  })
+})
+
+describe("look, for what is owed a reply", () => {
+  const MARCH = Date.parse("2030-03-01T12:00:00.000Z")
+  const march = () => setUp(fakeModel(), { now: () => MARCH })
+  const owedIds = async (
+    over: Parameters<typeof ask>[0] = {}
+  ): Promise<string[]> => {
+    const { items } = await march().look(ask({ owed: true, ...over }), never)
+    return items.map(({ id }) => id)
+  }
+
+  it("gives the mail of each thread that somebody waits on, newest first", async () => {
+    await owe(db, {
+      thread: "lease",
+      entityId,
+      mails: [{ body: "Hello." }, { body: "Can we renew the lease?" }],
+    })
+    await owe(db, {
+      thread: "boat",
+      entityId,
+      mails: [
+        {
+          subject: "Boat",
+          body: "Is the boat sold?",
+          date: "2030-02-20T08:00:00.000Z",
+        },
+      ],
+    })
+    await owe(db, {
+      thread: "answered",
+      entityId,
+      status: "done",
+      mails: [{ body: "Did you get this?" }],
+    })
+    await owe(db, {
+      thread: "asked",
+      entityId,
+      direction: "waiting",
+      mails: [{ body: "Could you call?" }],
+    })
+    expect(await owedIds()).toEqual([sha("boat-1"), sha("lease-2")])
+    // Without it, the look gives every mail.
+    expect(await owedIds({ owed: false })).toHaveLength(5)
+    expect(await owedIds({ days: 10 })).toEqual([sha("boat-1")])
+    expect(await owedIds({ about: "the lease" })).toEqual([sha("lease-2")])
+    const cut = await march().look(ask({ owed: true, limit: 1 }), never)
+    expect(cut).toMatchObject({ more: true, items: [{ id: sha("boat-1") }] })
+  })
+
+  it("gives no mail until the sent mail is in, when an answered thread still looks owed", async () => {
+    await owe(db, { thread: "lease", entityId, mails: [{ body: "Renew?" }] })
+    db.exec("DELETE FROM cursors WHERE stream = 'sent-complete'")
+    expect(await owedIds()).toEqual([])
+  })
+
+  it("gives the day of texts with the question in it, and no mail beside it", async () => {
+    await owe(db, { thread: "lease", entityId, mails: [{ body: "Renew?" }] })
+    await syncTexts(db, entityId, [
+      text("t1", "2030-02-26T09:00:00Z", "I am off."),
+      text("t2", "2030-02-27T09:00:00Z", "Can you call me?"),
+      text("t3", "2030-02-27T09:05:00Z", "It is about the boat."),
+    ])
+    const question = db
+      .prepare("SELECT sha256 FROM message_facts WHERE guid = 't2'")
+      .get()?.["sha256"]
+    await insertObligation(db, {
+      entityId,
+      action: `Reply to ${MIRA}`,
+      status: "open",
+      docId: String(question),
+      span: { start: 0, end: 3 },
+      direction: "owed",
+      threadId: "texts",
+      anchorMessageId: String(question),
+    })
+    const { items } = await march().look(
+      ask({ area: "texts", owed: true }),
+      never
+    )
+    expect(items).toMatchObject([{ id: question, addresses: [MIRA] }])
+    expect(await owedIds()).toEqual([sha("lease-1")])
+    expect(await owedIds({ area: "docs" })).toEqual([])
   })
 })

@@ -554,6 +554,47 @@ describe("maskText hides what the owner chose, and only that", () => {
     ).toBe("ask [hidden] about [hidden] keys")
   })
 
+  it.each([
+    ["J. Marsh", "J. Marsh: at six"],
+    ["Kit \u{1F43B}", "Kit \u{1F43B}: at six"],
+    ["\u{1F43B}", "\u{1F43B}: at six"],
+  ])("leaves no initial or emoji of %s readable", (name, text) => {
+    expect(mask(text, ["people"], [name])).toBe("[hidden]: at six")
+  })
+
+  it.each([
+    ["今天跟王小明吃饭", "王小明", "今天跟[hidden]吃饭"],
+    ["お母さんに会う", "お母さん", "[hidden]に会う"],
+    ["タナカさんと話す", "タナカ", "[hidden]さんと話す"],
+    ["어제 김미라가 왔어", "김미라", "어제 [hidden]가 왔어"],
+    ["Mira가 왔어", "Mira Holt", "[hidden]가 왔어"],
+    ["พบสมชายที่บ้าน", "สมชาย", "พบ[hidden]ที่บ้าน"],
+    ["Mirandola and mirage", "Mira", "Mirandola and mirage"],
+    ["анна и аннапурна", "Анна", "[hidden] и аннапурна"],
+  ])("finds a name in %s", (text, name, shown) => {
+    expect(mask(text, ["people"], [name])).toBe(shown)
+  })
+
+  it("finds a sensitive subject in a text without spaces", () => {
+    expect(
+      maskedText(
+        maskText("明天做手术。见", {
+          hide: ["sensitive"],
+          terms: { health: ["手术"] },
+        })
+      )
+    ).toBe("[hidden]")
+  })
+
+  it.each([
+    ["numbers", "بطاقة ٥٥٥٥ ٥٥٥٥ ٥٥٥٥ ٤٤٤٤", "بطاقة [hidden]"],
+    ["contact", "फ़ोन +४४ २० ७९४६ ०९५८", "फ़ोन [hidden]"],
+    ["contact", "tel. ۵۵۵-۰۱۴۲", "tel. [hidden]"],
+    ["amounts", "$٦٠ please", "[hidden] please"],
+  ] as const)("reads the digits of every script: %s", (kind, text, shown) => {
+    expect(mask(text, [kind]).normalize("NFC")).toBe(shown.normalize("NFC"))
+  })
+
   it("drops the whole sentence of a sensitive subject, not only the word", () => {
     expect(
       mask("Mom had knee surgery on Monday. Bring the cooler.", ["sensitive"])
@@ -597,6 +638,17 @@ describe("maskText hides what the owner chose, and only that", () => {
         .filter(({ from }) => from < raw.indexOf(" 555"))
         .map(({ kind, from, to }) => [kind, raw.slice(from, to)])
     ).toEqual([["secret", "Maple7Lantern 555-0142"]])
+  })
+
+  it("finds digits of two characters in place", () => {
+    // Digits outside the first plane, which fold to one character each.
+    const raw = "pin: \u{1E950}\u{1E954}\u{1E958}\u{1E952} ok"
+    expect(
+      privatePlaces(raw, { hide: [], terms }).map(({ from, to }) =>
+        raw.slice(from, to)
+      )
+    ).toEqual(["\u{1E950}\u{1E954}\u{1E958}\u{1E952}"])
+    expect(mask("\u{1E950}\u{1E954}\u{1E959}")).toBe("049")
   })
 
   it("says where each detail stands in the text as it was written", () => {
@@ -895,6 +947,71 @@ describe("amounts and dates with their ends", () => {
     )
     expect(mask(text, ["when"])).toBe("Paid 7,654.32 on [hidden] at [hidden].")
   })
+})
+
+describe("a date written as 2026-12-30", () => {
+  it.each([
+    "Lease ends 2026-12-30",
+    "2026-12-30",
+    "Leap day 2028-02-29.",
+    "Call 2026-12-30 09:15",
+    "Away 2026-12-30 2027-01-02",
+    "notes (2026-12-30), then lunch",
+    "2026-12-30 minutes.pdf",
+  ])("stays with numbers hidden and dates shown: %s", (text) => {
+    expect(mask(text, ["numbers"])).toBe(text)
+  })
+
+  it.each([
+    ["Lease ends 2026-12-30", "Lease ends [hidden]"],
+    ["Start 2026-12-30T09:15:00Z", "Start [hidden]"],
+  ])("is hidden with dates, numbers hidden or not: %s", (text, masked) => {
+    expect(mask(text, ["when"])).toBe(masked)
+    expect(mask(text, ["numbers", "when"])).toBe(masked)
+  })
+
+  it.each([
+    // No such day.
+    ["Lease 2026-13-45", "2026-13-45"],
+    ["Lease 2026-02-30", "2026-02-30"],
+    ["Lease 2027-02-29", "2027-02-29"],
+    ["Lease 1234-12-30", "1234-12-30"],
+    // Said to be a number.
+    ["Account 2026-12-30", "2026-12-30"],
+    ["a/c 2026-12-30", "2026-12-30"],
+    // Part of something longer.
+    ["Paid from 48 2026-12-30 21", "2026-12-30"],
+    ["Paid from 4111 2026-12-30", "4111"],
+    ["Paid from 2026-12-30 4821", "4821"],
+    ["Paid from 2026-12-30-4821", "4821"],
+    ["Paid from 4821-2026-12-30", "4821"],
+    ["Paid from 992026-12-30", "992026"],
+    ["Paid from 2026-12-3077", "3077"],
+    ["Paid from 2026-12-30\u200B4821", "4821"],
+    ["Parcel AB-2026-12-30", "2026-12-30"],
+    ["Parcel 2026-12-30-AB7", "AB7"],
+    ["Parcel 2026-12-30T48213", "48213"],
+    // Another number.
+    ["Paid from 12345678 on 2026-12-30", "12345678"],
+    ["Paid from 1234-5678-9012", "1234-5678-9012"],
+  ])("does not let a number through: %s", (text, number) => {
+    expect(mask(text, ["numbers"])).not.toContain(number)
+  })
+
+  it("does not let a phone number through", () => {
+    const text = "Ring 202-555-0142 or 020 2612 3045 by 2026-12-30"
+    expect(mask(text, ["numbers", "contact"])).toBe(
+      "Ring [hidden] or [hidden] by 2026-12-30"
+    )
+  })
+
+  it.each(["Your sign-in code is 2026-12-30", "Password: 2026-12-30"])(
+    "invariant: is hidden as a password or a code, whatever the rules say: %s",
+    (text) => {
+      expect(mask(text)).not.toContain("2026")
+      expect(mask(text, ["numbers"])).not.toContain("2026")
+    }
+  )
 })
 
 describe("sensitiveText", () => {

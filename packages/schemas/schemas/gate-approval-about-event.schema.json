@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateApprovalAboutEvent",
+  "description": "A calendar event as its guests get it by email (GateApprovalAbout).",
+  "type": "object",
+  "properties": {
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 600,
+      "description": "The title as its guests see it, with the calendar and the category eido puts before it."
+    },
+    "start": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40
+    },
+    "end": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40
+    },
+    "allDay": {
+      "type": "boolean"
+    },
+    "location": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 20000
+    },
+    "guests": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 320
+      }
+    }
+  },
+  "required": ["title", "start", "end", "allDay", "guests"],
+  "additionalProperties": false
+}

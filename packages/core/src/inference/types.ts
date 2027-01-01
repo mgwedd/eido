@@ -61,6 +61,11 @@ export interface InferenceRequest {
   /** Stable and ordered; part of the prefix. */
   tools?: ToolDef[]
   messages: ChatMessage[]
+  /**
+   * It holds what the owner told eido about themselves (ADR 0027), so only a model that eido runs
+   * itself may read it: Apple's on-device model declines it.
+   */
+  onMac?: true
   /** JSON-schema mode: the server turns the schema into a grammar. */
   jsonSchema?: Record<string, unknown>
   /** Defaults to `maxReplyTokens`. */

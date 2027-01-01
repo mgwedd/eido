@@ -416,6 +416,33 @@ test(
 )
 
 test(
+  "Past chats says that the list could not be read, and Retry brings it",
+  async () => {
+    let failing = true
+    stubAsk()
+    const answering = globalThis.fetch
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+      failing && urlOf(input).startsWith("/api/core/conversations?limit=")
+        ? Promise.resolve(new Response(null, { status: 500 }))
+        : answering(input, init)
+    )
+    const problem = () => text().includes("Couldn't load your chats.")
+    await mount()
+    await waitUntil(problem, "the problem never showed")
+    failing = false
+    act(() => button("Retry").click())
+    expect(problem()).toBe(false)
+    expect(rail().parentElement?.textContent).toContain("Loading chats…")
+    await waitUntil(
+      () => rail().textContent?.includes("Rental taxes") === true,
+      "Retry never brought the list"
+    )
+    expect(text()).not.toContain("Loading chats…")
+  },
+  WAITING_TEST_TIMEOUT_MS
+)
+
+test(
   "a search result from a bound thread carries that thread's name, one from Main carries none",
   async () => {
     window.history.replaceState(null, "", "/?open=chats&search=roof")

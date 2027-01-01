@@ -59,7 +59,7 @@ const LEGEND: readonly LegendGroup[] = [
       { keys: ["k"], label: "Previous" },
       { keys: ["Enter"], label: "Open it" },
       { keys: ["Esc"], label: "Close it" },
-      { keys: ["m"], label: "Done" },
+      { keys: ["m"], label: "Done, or Clear a text" },
     ],
   },
 ]

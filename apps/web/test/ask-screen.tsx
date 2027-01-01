@@ -10,6 +10,7 @@ export function logOf(...turns: TurnState[]): ChatLog {
     entries: turns.map((turn, index) => ({
       type: "turn",
       id: `turn-${String(index)}`,
+      asked: { askId: `ask-${String(index)}`, askedAt: 0 },
       turn,
     })),
   }

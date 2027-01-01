@@ -34,7 +34,8 @@ const TOOLS_COMPLETE_PATH = "/permissions/tools/complete"
 /**
  * What saving a setting came to. `closed`: it only took something away and is in force, unsigned.
  * `opens`: the gate wants the passkey for it after all. `mismatch`: the gate prepared another change.
- * `stale`: the setting in force is no longer the one the change was made from.
+ * `stale`: the setting in force is no longer the one the change was made from. `late`: it waited too
+ * long to be signed, or something else was prepared or closed since, so it can be asked for again.
  */
 export type ToolLimitOutcome =
   | { status: "saved" }
@@ -43,6 +44,7 @@ export type ToolLimitOutcome =
   | { status: "cancelled" }
   | { status: "mismatch" }
   | { status: "stale" }
+  | { status: "late" }
   | { status: "expired" }
   | { status: "unreachable" }
   | { status: "refused"; message?: string }
@@ -99,7 +101,7 @@ export async function signToolLimits(
   )
   if (saved.kind === "ok") return { status: "saved" }
   if (saved.kind === "cancelled") return { status: "cancelled" }
-  return failedOutcome(saved)
+  return unsavedOutcome(saved)
 }
 
 type Ceremony = AskSettingsProposal["ceremony"]
@@ -196,6 +198,12 @@ export function failedOutcome(
   }
 }
 
+/** The outcome for a signed change the gate did not save: here "stale" is about the signature. */
+export const unsavedOutcome = (
+  outcome: Exclude<GateOutcome<unknown>, { kind: "ok" }>
+): ToolLimitOutcome =>
+  isStale(outcome) ? { status: "late" } : failedOutcome(outcome)
+
 /** What the card says when the ceremony ends, and whether it is an alert. */
 export function outcomeMessage(outcome: ToolLimitOutcome): {
   role: "status" | "alert"
@@ -225,6 +233,11 @@ export function outcomeMessage(outcome: ToolLimitOutcome): {
       return {
         role: "alert",
         text: "This changed since you opened it. Nothing was saved.",
+      }
+    case "late":
+      return {
+        role: "alert",
+        text: "This waited too long, or it changed since. Nothing was saved. Try again.",
       }
     case "expired":
       return {

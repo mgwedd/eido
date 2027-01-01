@@ -2,6 +2,7 @@ import type {
   AccessArea,
   AccessHide,
   AccessWhen,
+  EmailRepliesChoice,
   GateAccessGroup,
 } from "../generated/types"
 import { groupAreas, parseThing } from "./decide"
@@ -17,7 +18,7 @@ import {
 import type { AccessAct, AccessLevel } from "./model"
 import { seeZone } from "./view"
 
-// The one set of words for access rules, so the graph, the card, the settings page and Activity
+// The one set of words for access rules, so the table, the card, the settings page and Activity
 // say the same thing. A rule's sentence has the words; everything shorter is a piece of it.
 
 export const AREA_WORDS: Readonly<Record<AccessArea, string>> = {
@@ -27,6 +28,7 @@ export const AREA_WORDS: Readonly<Record<AccessArea, string>> = {
   docs: "Documents",
   calendar: "Calendar",
   todos: "To-dos",
+  memories: "Memories",
 }
 
 export const HIDE_WORDS: Readonly<Record<AccessHide, string>> = {
@@ -72,6 +74,8 @@ const ABOUT_IN_WORDS: Readonly<Record<AccessArea, string>> = {
   docs: "who, when and the title",
   calendar: "who, when and the title",
   todos: "who, when and the title",
+  // The owner said it themselves, and the model on the Mac writes the words.
+  memories: "the date and a few words",
 }
 
 /** How much gets through, as a rule's sentence says it. Some areas have words of their own. */
@@ -177,7 +181,7 @@ const ACT_SHORT = ["nothing", "asks first", "some without asking"] as const
 /** What a party may do in two or three words, beside a sentence that says it in full. */
 export const actShort = (act: AccessAct): string => capital(ACT_SHORT[act])
 
-/** What a party gets and may do in a few words, for a node on the graph. */
+/** What a party gets and may do in a few words, where there is room for one line. */
 export function levelWords(
   level: { see: number; act: AccessAct },
   area?: AccessArea
@@ -188,37 +192,22 @@ export function levelWords(
     .join(" · ")
 }
 
-/**
- * The same for a small node, whose line already draws how much gets through and the stop where it
- * asks. What runs unasked comes first, so that it is not what a narrow node cuts off.
- */
-export function shortLevelWords(level: {
-  see: number
-  act: AccessAct
-}): string {
-  const see = ((): string => {
-    switch (seeZone(level.see)) {
-      case "nothing":
-        return "Nothing"
-      case "count":
-        return "Count"
-      case "who":
-        return "Who and when"
-      case "about":
-        return "Who, when, what"
-      case "summary":
-        return level.see < 55
-          ? "Short summary"
-          : level.see < 80
-            ? "Summary"
-            : "Most"
-      case "every":
-        return "Every word"
-    }
-  })()
-  if (level.see <= 0)
-    return ["Nothing", "Asks", "Some unasked"][level.act] ?? see
-  return level.act === 2 ? `Some unasked · ${see.toLowerCase()}` : see
+/** How much gets through, in the two or three words a cell of the table has room for. */
+export function seeShort(see: number): string {
+  switch (seeZone(see)) {
+    case "nothing":
+      return "Nothing"
+    case "count":
+      return "A count"
+    case "who":
+      return "Who and when"
+    case "about":
+      return "Who, when, what"
+    case "summary":
+      return see < 55 ? "Short summary" : see < 80 ? "Summary" : "Most"
+    case "every":
+      return "Every word"
+  }
 }
 
 /** The areas a group can count in at all: for a topic, every one it could be looked for in. */
@@ -249,13 +238,17 @@ const AREA_IN_WORDS: Readonly<Record<AccessArea, string>> = {
   docs: "documents",
   calendar: "the calendar",
   todos: "to-dos",
+  memories: "memories",
 }
 
 /** Every area, or the ones a rule counts in, by name: "email and documents". */
-export const areasInWords = (areas: readonly AccessArea[]): string =>
-  areas.length === ACCESS_AREAS.length
-    ? "anything"
-    : listInWords(areas.map((area) => AREA_IN_WORDS[area]))
+export function areasInWords(areas: readonly AccessArea[]): string {
+  if (areas.length === ACCESS_AREAS.length) return "anything"
+  // Where a new topic starts out.
+  if (areas.length === ACCESS_AREAS.length - 1 && !areas.includes("memories"))
+    return "anything but memories"
+  return listInWords(areas.map((area) => AREA_IN_WORDS[area]))
+}
 
 /** Where a rule that names no area counts: only where each of its groups does. */
 function areasNamed(
@@ -292,7 +285,8 @@ export function thingWords(
 ): string {
   if (thing === "dial") return "the main dial"
   const parsed = parseThing(thing.replace(/^(item:[a-z]+)$/, "$1:"))
-  if (parsed === undefined) return "an earlier rule"
+  if (parsed === undefined || parsed.kind === "conversation")
+    return "an earlier rule"
   const where = parsed.area === undefined ? "" : AREA_IN_WORDS[parsed.area]
   if (parsed.kind === "area") return `your rule for ${where}`
   if (parsed.kind === "item") return `your rule for one item in ${where}`
@@ -413,6 +407,25 @@ export function ruleSentence(
       }
     )
   return [...parts, { text: "." }]
+}
+
+/**
+ * What a party gets of the replies to one email, in the words of a rule's sentence: "Claude gets a
+ * short summary of the replies, for 30 days after it is sent, with amounts hidden."
+ */
+export function repliesSentence(
+  party: string,
+  { see, hide }: Pick<EmailRepliesChoice, "see" | "hide">,
+  time: string
+): string {
+  const name = ACCESS_PARTIES.find(({ id }) => id === party)?.name ?? party
+  const gets = `${name} gets ${seeInWords(see, "email")}`
+  if (seeZone(see) === "nothing") return `${gets} from the replies.`
+  const hidden =
+    seeZone(see) === "count" || hide.length === 0
+      ? ""
+      : `, with ${hideInWords(hide)} hidden`
+  return `${gets} of the replies, ${time}${hidden}.`
 }
 
 export const sentenceText = (parts: readonly RulePart[]): string =>

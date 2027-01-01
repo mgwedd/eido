@@ -8,6 +8,7 @@ import type {
 } from "../executor"
 import { THINGS_CONNECTOR } from "./things-routes"
 import { thingsDestination } from "./destinations"
+import { todoWords } from "./todo-words"
 import {
   keepsText,
   partsOf,
@@ -18,6 +19,7 @@ import {
 } from "./things-undo"
 import type { ItemState } from "./things-undo"
 import { payloadHash } from "../canonical"
+import { NOT_KEPT_REASON } from "../settled-reasons"
 import { WriteRefusedError } from "../executor"
 import { SessionBridgeOutcomeUnknownError } from "../session-bridge/client"
 import type { ThingsScriptRunner } from "./runner"
@@ -195,36 +197,30 @@ export function createThingsTransport(
         ? await readItemState(runner, intent.args.id, true)
         : undefined
     // It runs unasked, so what the owner wrote there must not be lost with it.
-    if (!keepsText(intent, before))
-      throw new WriteRefusedError("old_text_not_kept")
+    if (!keepsText(intent, before)) throw new WriteRefusedError(NOT_KEPT_REASON)
 
     let createdOrUpdatedId: string
     switch (intent.kind) {
       case "things.add_todo": {
-        const { title, notes, when, deadline, tags, checklist, project, area } =
-          intent.args
+        const { when, deadline, tags, checklist, project, area } = intent.args
+        const { title, notes } = todoWords(intent.args)
+        // Stored before the gate refused a to-do with no words.
+        if (title === "") throw new WriteRefusedError("invalid_request")
         // A Things to-do sits in a project or an area, not both; refuse before anything runs.
         if (project !== undefined && area !== undefined) {
           throw new Error("a to-do goes in a project or an area, not both")
         }
         const evening = when === "evening"
         const viaUrl = evening || (checklist?.length ?? 0) > 0
-        if (viaUrl && title === undefined) {
-          throw new Error(
-            "a title is required to add a to-do with a checklist or for this evening"
-          )
-        }
         const output = await runner(
           "add-todo",
           [
-            title ?? "",
-            notes ?? "",
+            title,
+            notes,
             when ?? "",
             deadline ?? "",
             (tags ?? []).join(","),
-            viaUrl
-              ? thingsAddUrl("add", { title: title ?? "", evening, checklist })
-              : "",
+            viaUrl ? thingsAddUrl("add", { title, evening, checklist }) : "",
             project ?? "",
             area ?? "",
           ],

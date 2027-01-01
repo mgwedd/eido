@@ -159,6 +159,8 @@ export function settingsWorld(plant?: Plant): SettingsWorld {
         }),
       webSessionKey: () =>
         Promise.reject(new Error("the settings eval has no web session")),
+      webSessionLive: () =>
+        Promise.reject(new Error("the settings eval has no web session")),
       recordToolCall: ({ tool, outcome }) => {
         calls.push({ tool, outcome })
         return Promise.resolve({ seq: calls.length })

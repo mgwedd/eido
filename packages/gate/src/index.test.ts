@@ -1,11 +1,12 @@
 import { expect, it } from "vitest"
 import * as gate from "./index"
 
-it("exports only the intent API, audit, mail/file/inference/settings/assistant work clients and the ask deadline, the order that tells no date, the hash that names a setting, web session verification, and the request trace", () => {
+it("exports only the intent API, audit, mail/file/inference/settings/health/assistant work clients and the ask deadline, the order that tells no date, the hash that names a setting, web session verification, the control assertion check, and the request trace", () => {
   expect(Object.keys(gate).sort()).toEqual([
     "ASK_TIMEOUT_MS",
     "GateRequestError",
     "GateUnavailableError",
+    "GateUnconfirmedError",
     "RemoteInferenceError",
     "SESSION_COOKIE",
     "SESSION_COOKIE_PATH",
@@ -19,11 +20,14 @@ it("exports only the intent API, audit, mail/file/inference/settings/assistant w
     "createAssistantWorkClient",
     "createAuditClient",
     "createFileClient",
+    "createHealthClient",
     "createInferenceClient",
     "createIntentClient",
+    "createMailSortClient",
     "createMessagesClient",
     "createProtonDriveClient",
     "createProtonMailClient",
+    "createRoutineClient",
     "createSettingsClient",
     "createThingsClient",
     "currentTrace",
@@ -33,6 +37,7 @@ it("exports only the intent API, audit, mail/file/inference/settings/assistant w
     "normalizeText",
     "payloadHash",
     "publicKeyFromRaw",
+    "verifyControlAssertion",
     "verifyWebSession",
     "webSessionCookie",
     "withTrace",

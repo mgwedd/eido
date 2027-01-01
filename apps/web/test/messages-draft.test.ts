@@ -5,7 +5,7 @@ import {
   readMessagesDraft,
   saveMessagesDraft,
 } from "@/lib/messages-draft"
-import { pendingDraft } from "./fixtures/messages"
+import { pendingDraft, ruleDraft } from "./fixtures/messages"
 
 afterEach(() => {
   clearMessagesDraft()
@@ -26,8 +26,16 @@ describe("the kept Messages list", () => {
   test("survives a reload of the tab, which keeps session storage only", () => {
     saveMessagesDraft(pendingDraft)
     expect(window.sessionStorage.getItem("eido.messages.draft")).toBe(
-      '{"conversations":["chat-0001","chat-0002","chat-0006"]}'
+      '{"conversations":["chat-sam","chat-trip","chat-sample"]}'
     )
+  })
+
+  test("the rule and its exceptions survive a reload too", () => {
+    window.sessionStorage.setItem(
+      "eido.messages.draft",
+      '{"conversations":["chat-trip"],"everyoneWrittenTo":true,"except":["chat-friend"]}'
+    )
+    expect(readMessagesDraft()).toEqual(ruleDraft)
   })
 
   test("clearing forgets the list in both places", () => {

@@ -114,7 +114,7 @@ pnpm stack:status
 
 With the plane applied, its keychain created (`host keychain set`) and the daemons loaded (`pnpm stack:status` shows them running):
 
-1. `pnpm stack:setup` writes `stack.env` only. In split mode it creates no keychain, creates no development vault and writes no `EIDO_GATE_KEYCHAIN_PATH`: nothing of the gate's is created or named under your account. It asks for the unset settings, runs `stack:doctor`, and ends with where to get the first code instead of issuing one.
+1. `pnpm stack:setup` writes `stack.env` only. In split mode it creates no keychain, creates no development vault and writes no `EIDO_GATE_KEYCHAIN_PATH`: nothing of the gate's is created or named under your account. It asks nothing, and ends with where to get the first code instead of issuing one.
 2. `pnpm stack:gate enrol-code` issues the first phone enrolment code from the plane's gate, and you enter it at the first-run page `https://<host>.ts.net:8443/enroll`. The same command is the recovery path for a new or lost phone.
 3. `pnpm stack:gate connect <connector>` stores a connector credential in the plane's gate vault (`infra/connectors.md` lists the connectors). `pnpm stack:gate passkeys` lists and revokes the enrolled passkeys.
 
@@ -307,11 +307,11 @@ The plan stops when the path is relative or not a file, the file is writable by 
 
 1. Copies the binary to `<Eido dir>/messages-reader/eido-messages-reader` as `root:wheel` 0755, replacing anything there, so neither your account nor the gate's can swap the binary that holds Full Disk Access.
 2. Makes `run/messages-reader/` in your stack dir (you, 0700) with the gate's ACL entries, the same shape as the bridge's: `_eidogate allow search` on each directory down to it and `_eidogate allow read,write,file_inherit,only_inherit` on it. `_eidodata`, `_eidoparse` and `_eidoipc` get none.
-3. Installs `~/Library/LaunchAgents/com.eido.messages.reader.plist` as you (Aqua only, `PATH` as the only environment, logs in `~/Library/Logs/eido-dev/messages-reader.{out,err}.log`) and loads it with `launchctl bootout` then `bootstrap gui/<your uid>`. The reader admits `_eidogate`'s uid for every operation, and your uid for `status` and `doctor` only.
+3. Installs `~/Library/LaunchAgents/com.eido.messages.reader.plist` as you (Aqua only, `PATH` as the only environment, logs in `~/Library/Logs/eido-dev/messages-reader.{out,err}.log`) and loads it with `launchctl bootout` then `bootstrap gui/<your uid>`. The reader admits `_eidogate`'s uid for every operation, and your uid for `status`, `doctor` and `ask_contacts` only.
 
 Then grant Full Disk Access to the installed copy, which is the path macOS ties the grant to: System Settings > Privacy & Security > Full Disk Access, add `<Eido dir>/messages-reader/eido-messages-reader` and enable it, then `launchctl kickstart -k gui/$(id -u)/com.eido.messages.reader`. Repeat it when the plan installs a changed binary.
 
-`pnpm stack:doctor` (split plane, macOS) has a `messages reader` check. It asks the reader's socket for `doctor` as you and prints one of: not installed (a warning), not running, no Full Disk Access (with the step above), schema mismatch (chat.db has a layout the reader does not know, or the reader and this checkout differ), or ok with the row counts of chats, messages, handles and attachments. It never prints an identifier or message text.
+`pnpm stack:doctor` (split plane, macOS) checks the Messages reader (`messages.reader`). It asks the reader's socket for `doctor` as you and says one of: not installed (not a problem: reading Messages is a choice), not running, no Full Disk Access (with the step above), older than this eido, or a chat.db layout this eido does not know. With `--details` a reader that works shows the row counts of chats and messages. It never prints an identifier or message text.
 
 Live checks (owner's host, not run in CI): the grant applying to the root-owned copy, the socket ACL admitting `_eidogate` and refusing every other account, and the check reporting counts once access is granted.
 

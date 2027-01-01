@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAssistantTextTarget",
+  "description": "Core's answer to a text_target job (ADR 0017, ADR 0023): the item as facts, and the one conversation, person and service a text about it would go to. Without a target there is none: the item is gone, or its conversation is closed, a group or on a service eido cannot send over. The gate takes none of it on trust: it decides on that person by the owner's rules, checks the conversation with the Messages reader, and the owner signs what the card shows. Never sent on.",
+  "type": "object",
+  "properties": {
+    "target": {
+      "title": "GateAssistantTextTargetFound",
+      "type": "object",
+      "properties": {
+        "item": {
+          "$ref": "gate-assistant-look-fact.schema.json"
+        },
+        "conversation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[\\x21-\\x7e]+$"
+        },
+        "to": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 320,
+          "pattern": "^[\\x21-\\x7e]+$"
+        },
+        "service": {
+          "type": "string",
+          "enum": ["iMessage", "SMS"]
+        }
+      },
+      "required": ["item", "conversation", "to", "service"],
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

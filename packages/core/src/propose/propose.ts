@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { GateRequestError } from "@eido/gate"
 import type { AppleClient, IntentClient, IntentState, Tier } from "@eido/gate"
-import { INTENT_KINDS } from "@eido/schemas"
+import { MODEL_INTENT_KINDS } from "@eido/schemas"
 import type { GateIntentInjection, Intent } from "@eido/schemas"
 import {
   APPLE_CALENDAR_CONNECTOR,
@@ -42,9 +42,18 @@ import { fence, INJECTION_REASONS, toMaterial } from "../inference/fence"
 import type { PromptPart } from "../inference/fence"
 import type { InferenceQueue } from "../inference/queue"
 import type { ToolDef } from "../inference/types"
+import {
+  NO_MEMORIES,
+  memoryBlock,
+  memoryBudget,
+  noteUsed,
+} from "../memory/prompt"
+import type { PromptMemories } from "../memory/prompt"
+import { stillKnown } from "../memory/known"
+import { wishesOf } from "../memory/wishes"
 import { carryAppleDetails, checkReply } from "./check"
 import type { AppleUpdateTarget } from "./check"
-import { draftBounds } from "./draft-recipients"
+import { draftBounds, withBareRecipients } from "./draft-recipients"
 import { isEmailKind } from "./email-connectors"
 import type { EmailConnectorChoice } from "./email-connectors"
 import { emptyContextPack } from "./empty-pack"
@@ -53,6 +62,7 @@ import { pinThingsList, thingsListFor } from "./things-list"
 import type { ThingsListReader } from "./things-list"
 import { recordProposalFailure } from "./failure-log"
 import type { ProposalLimiter } from "./limiter"
+import { unconfirmedOnceTaken } from "./unconfirmed"
 import {
   buildProposalRequest,
   referableMessages,
@@ -115,6 +125,8 @@ export interface ProposalRequest {
    * check like any other bad reply.
    */
   replyDraft?: boolean
+  /** The owner said `text` aloud: the gate keeps each intent waiting for them. */
+  spoken?: boolean
 }
 
 /** What the owner is asked to pick when the request does not settle an Apple calendar or list, or a Things list. */
@@ -164,6 +176,14 @@ export interface ProposeDeps {
    * Inbox, and any project or area the reply named is dropped.
    */
   things?: ThingsListReader
+  /** False for a try: neither the context pack nor a failure is kept. */
+  store?: boolean
+  /**
+   * What the owner told eido about how they like things. Its wishes about writing and times shape
+   * what is proposed (`wishesOf`). A reply is written again without them when one was deleted or
+   * changed before it reached the gate.
+   */
+  memory?: PromptMemories
   /** Hears each intent the gate stored, as it does: a caller that stops the request still knows. */
   onProposed?: (intent: ProposedIntent) => void
   now?: () => Date
@@ -222,8 +242,8 @@ const unreadReason = (
     ? {}
     : { reason: `${[...apps].sort().join("_and_")}_unread` }
 
-/** Every intent kind as a write verb, so `selectTools` picks the kinds a request may propose. */
-const INTENT_TOOLS: ToolDef[] = INTENT_KINDS.map((name) => ({
+/** Every intent kind a model may write as a write verb, so `selectTools` picks the kinds a request may propose. */
+const INTENT_TOOLS: ToolDef[] = MODEL_INTENT_KINDS.map((name) => ({
   type: "function",
   function: { name },
 }))
@@ -459,9 +479,17 @@ function validConfig(config: ProposeConfig): void {
  * submit each intent to the gate with `origin: "reactive"`. A failed reply (schema, kind,
  * reference or gate refusal) is retried once with a note naming the failures; a second failure
  * rejects the request and writes a `proposal_failures` row. So is a reply with a time that is not on
- * the owner's clock (`onOwnersTime`), but a second one stands.
+ * the owner's clock (`onOwnersTime`), but a second one stands. Rejects with
+ * GateUnconfirmedError when it is not known whether the gate has a proposal, or when it fails after
+ * the gate took one.
  */
-export async function proposeIntents(
+export const proposeIntents = (
+  request: ProposalRequest,
+  deps: ProposeDeps
+): Promise<ProposalResult> =>
+  unconfirmedOnceTaken(deps.gate, (gate) => run(request, { ...deps, gate }))
+
+async function run(
   request: ProposalRequest,
   deps: ProposeDeps
 ): Promise<ProposalResult> {
@@ -582,7 +610,7 @@ export async function proposeIntents(
       : []
   const assembled =
     request.seed === undefined
-      ? await emptyContextPack(deps.db, deps.config.charsPerToken)
+      ? await emptyContextPack(deps.db, deps.config.charsPerToken, deps.store)
       : await assembleContext(
           deps.db,
           {
@@ -590,7 +618,11 @@ export async function proposeIntents(
             task: "propose",
             budgetTokens: deps.config.budgetTokens,
           },
-          { charsPerToken: deps.config.charsPerToken, timezone }
+          {
+            charsPerToken: deps.config.charsPerToken,
+            timezone,
+            ...(deps.store === undefined ? {} : { store: deps.store }),
+          }
         )
   if ("refused" in assembled)
     return { ...base, status: "refused", reason: assembled.reason }
@@ -639,6 +671,7 @@ export async function proposeIntents(
     ...input.reminders,
     ...input.appleTargets,
   ])
+  const { budgetTokens, charsPerToken } = deps.config
   const sources = {
     contextPackId: pack.id,
     documentIds: pack.members.map((m) => m.sha256),
@@ -649,17 +682,44 @@ export async function proposeIntents(
   const codes = new Set<string>()
   let failures: ProposalFailure[] = []
   let limited = 0
+  let hasPart = false
+  // The memories that the reply at hand was written with.
+  let memories = NO_MEMORIES
+  // Once set, no later try has any: there is none left to go out of date.
+  let without = false
+  let tries = 2
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < tries; attempt++) {
     const retried = attempt > 0
-    const inference = buildProposalRequest(input, failures)
+    const complete = async (): Promise<string> => {
+      const { text } = await deps.queue.run("foreground", (client) => {
+        // Read when the prompt is built and not before the wait, so a deleted one is not in it.
+        memories =
+          without || deps.memory === undefined
+            ? NO_MEMORIES
+            : memoryBlock(
+                wishesOf(deps.memory.known()),
+                memoryBudget(budgetTokens),
+                charsPerToken
+              )
+        return client.complete(
+          buildProposalRequest({ ...input, memories: memories.text }, failures)
+        )
+      })
+      return text
+    }
     let text: string
     try {
-      text = (
-        await deps.queue.run("foreground", (client) =>
-          client.complete(inference)
+      text = await complete().catch((error: unknown) => {
+        // The material and the request come first: with no room for both, the memories go.
+        if (
+          !(error instanceof PromptTooLargeError) ||
+          memories.used.length === 0
         )
-      ).text
+          throw error
+        without = true
+        return complete()
+      })
     } catch (error) {
       if (!(error instanceof PromptTooLargeError)) throw error
       return {
@@ -672,6 +732,7 @@ export async function proposeIntents(
     }
 
     const checked = checkReply(text, context, deps.config.maxIntentsPerRequest)
+    let stale = false
     const placed = checked.ok
       ? checked.intents
           .slice(0, deps.config.maxIntentsPerRequest)
@@ -686,7 +747,7 @@ export async function proposeIntents(
     // the approval card shows the owner when that is.
     if (checked.ok && (retried || failures.length === 0)) {
       failures = []
-      const chosen = placed.map((times) => times.intent)
+      const chosen = placed.map((times) => withBareRecipients(times.intent))
       const mailConnector = await emailConnectorFor(
         request,
         mailChoices,
@@ -751,12 +812,36 @@ export async function proposeIntents(
       for (const [index, intent] of kept.entries()) {
         const key = JSON.stringify(intent)
         if (stored.has(key)) continue
+        // Settling the lists and the gate take time, and the owner may delete one meanwhile.
+        stale =
+          deps.memory !== undefined &&
+          !stillKnown(memories.used, deps.memory.known())
+        if (stale) {
+          // What the gate has may have run, and written again it could come out in other words and
+          // be proposed twice. So the rest is left for the owner to ask for again.
+          if (stored.size === 0) break
+          return {
+            intents: [...stored.values()],
+            retried,
+            limited:
+              limited +
+              failures.length +
+              kept
+                .slice(index)
+                .filter((left) => !stored.has(JSON.stringify(left))).length,
+            // With what was stored, so the owner reads that the rest was not proposed.
+            status: "rejected",
+            reason: "memory_changed",
+          }
+        }
+        noteUsed(deps.memory, memories)
         try {
           const proposed = await deps.gate.propose({
             intent,
             origin: "reactive",
             sources,
             ...injection,
+            ...(request.spoken === true ? { spoken: true as const } : {}),
           })
           const title = intentTitle(intent)
           const held: ProposedIntent = {
@@ -776,7 +861,7 @@ export async function proposeIntents(
           failures.push(...gateFailures(error, index))
         }
       }
-      if (failures.length === 0) {
+      if (failures.length === 0 && !stale) {
         const intents = [...stored.values()]
         if (intents.length === 0 && unread.length > 0)
           return {
@@ -796,14 +881,32 @@ export async function proposeIntents(
       }
     }
     for (const failure of failures) codes.add(failure.code)
+    // The gate has some of it, and may have run it. The model could word the same thing another way
+    // the second time, which would make it twice.
+    hasPart = [...stored.values()].some((one) => one.status !== "rejected")
+    if (hasPart) break
+    if (stale) {
+      // Written without them it always gets a try. That happens once at most.
+      without = true
+      tries = attempt + 2
+    }
   }
 
-  await recordProposalFailure(deps.db, {
-    failedAt: (deps.now?.() ?? new Date()).toISOString(),
-    requestId: request.id,
-    contextPackId: pack.id,
-    failureCodes: [...codes],
-  })
+  if (deps.store !== false)
+    await recordProposalFailure(deps.db, {
+      failedAt: (deps.now?.() ?? new Date()).toISOString(),
+      requestId: request.id,
+      contextPackId: pack.id,
+      failureCodes: [...codes],
+    })
+  if (hasPart)
+    return {
+      intents: [...stored.values()],
+      retried: false,
+      limited,
+      status: "rejected",
+      reason: "part_failed",
+    }
   if (stored.size === 0 && unread.length > 0)
     return {
       ...base,

@@ -26,6 +26,7 @@ import type {
   GateOutsideRequest,
 } from "@eido/schemas"
 import { readSummary } from "../access/cache"
+import { NOBODY_LISTED } from "../access/listed"
 import { judgeUnit, judgedUnit, summarizeUnit } from "../access/model"
 import type { AccessModel, Asking } from "../access/model"
 import {
@@ -37,7 +38,7 @@ import {
 } from "../access/rules"
 import type { AccessLayers } from "../access/rules"
 import { matchesOf } from "../access/topics"
-import { breathe } from "../access/text"
+import { SEES_ALL, breathe } from "../access/text"
 import { unitKey } from "../access/units"
 import type { AccessUnit, UnitReader } from "../access/units"
 import { ownersNow } from "../context/owners-time"
@@ -92,9 +93,23 @@ const stayedHere = (error: unknown): boolean =>
           // A gate that cannot write a call down, or was told to stop, says 503 and sends nothing.
           ((error.status >= 400 && error.status < 500) || error.status === 503))
 
+/**
+ * The item without the passwords that hold a name or an address on it. They are left in it for the
+ * gate's own stand-ins (`withNamesLeft`), and nobody outside may read one here.
+ */
+function withoutLeft(unit: AccessUnit): AccessUnit {
+  if (unit.readBy === undefined) return unit
+  const clean = { ...unit, ...unit.readBy(SEES_ALL) }
+  delete clean.readBy
+  delete clean.passwords
+  return clean
+}
+
 export function createAskOutside(deps: {
   db: DatabaseSync
   reader: UnitReader
+  /** Whether the texts that are stored are those of this choice of conversations. */
+  textsOf: (choice: string) => boolean
   gate: Pick<InferenceClient, "rules" | "capabilities" | "outside">
   /** The main model on the Mac; rejects when there is none or it is away. */
   model: () => Promise<AccessModel>
@@ -109,7 +124,8 @@ export function createAskOutside(deps: {
   async function rulesNow() {
     try {
       const access = await gate.rules()
-      return { layers: access.layers, ...wordsOf(access) }
+      const { layers, messages } = access
+      return { layers, messages, ...wordsOf(access) }
     } catch (error) {
       log("outside.rules_unreadable", { reason: failureReason(error) })
       return undefined
@@ -184,23 +200,30 @@ export function createAskOutside(deps: {
     now,
     timezone,
     signal,
+    agreed,
   }) => {
     const rules = await untilAborted(rulesNow(), signal)
     if (rules === undefined) return undefined
-    const { layers, terms, flags } = rules
-    const readers = MODEL_PARTIES.map(({ id }) => id).filter((party) =>
-      ACCESS_AREAS.some(
-        (area) => widest(layers, area, party).see >= LEAST_TO_ASK
-      )
+    const { layers, messages, terms, flags } = rules
+    const readers = MODEL_PARTIES.map(({ id }) => id).filter(
+      (party) =>
+        (agreed === undefined || agreed.includes(party)) &&
+        ACCESS_AREAS.some(
+          (area) => widest(layers, area, party).see >= LEAST_TO_ASK
+        )
     )
     if (readers.length === 0) return undefined
 
+    // Asked in one go with reading the items, for a sync can end while the Mac writes its answer: what
+    // is read here would then be of the choice before, and the stored texts of the one in force.
+    const textsOpen = messages !== undefined && deps.textsOf(messages)
     const units = new Map<string, FoundUnit>()
     // Every item the Mac found, even one nobody can be told about: a reader that goes first has to
     // have them all.
     const unknown: string[] = []
     for (const source of sources) {
-      const unit = reader.ofDocument(source.documentId)
+      const stored = reader.ofDocument(source.documentId)
+      const unit = stored === undefined ? undefined : withoutLeft(stored)
       if (unit === undefined) unknown.push(source.documentId)
       else {
         // The rules may open an event in one calendar and not in another it is in too.
@@ -226,6 +249,7 @@ export function createAskOutside(deps: {
     async function levels(party: string, mac: Preparer): Promise<OpenedUnit[]> {
       const found: OpenedUnit[] = []
       for (const { unit, sources } of units.values()) {
+        if (unit.area === "texts" && !textsOpen) continue
         const needed = judgementsFor(layers, unit, party, LEAST_TO_ASK)
         if (needed === undefined) continue
         const known = judgedUnit(db, unit, needed, mac.modelId)
@@ -268,15 +292,17 @@ export function createAskOutside(deps: {
     let telling: Promise<readonly string[] | undefined> | undefined
     async function readGiven(): Promise<readonly string[] | undefined> {
       const given = new Set(givenAway(secretsOf([{ text: question }])))
-      const refs = [
-        ...[...units.values()].map(({ unit }) => unit.ref),
-        ...unknown.map((sha256) => ({ kind: "document", sha256 }) as const),
+      const found = [
+        ...[...units.values()].map(({ unit }) => unit),
+        ...unknown.map((sha256) => ({
+          ref: { kind: "document" as const, sha256 },
+          sources: [sha256],
+        })),
       ]
-      for (const ref of refs) {
+      for (const one of found) {
         await breathe()
         signal?.throwIfAborted()
-        for (const value of givenAway(reader.passwordsOf({ ref })))
-          given.add(value)
+        for (const value of givenAway(reader.passwordsOf(one))) given.add(value)
         if (given.size > MOST_GIVEN) {
           log("outside.too_many_secrets", {})
           return undefined
@@ -311,7 +337,13 @@ export function createAskOutside(deps: {
         timezone,
         async (unit, length, hide) => {
           if (repeats.has(unit)) return undefined
-          const hidden = { hide, terms, flags }
+          const hidden = {
+            hide,
+            terms,
+            flags,
+            listed: NOBODY_LISTED,
+            bare: true as const,
+          }
           const stored = readSummary(db, unit, length, hidden, mac.modelId)
           if (stored?.cap === length) return stored.text
           const made = await mac.run(party, (asking) =>
@@ -356,6 +388,11 @@ export function createAskOutside(deps: {
         question: withoutGiven(question, (await givenByAll()) ?? []),
         today: ownersNow(now, timezone).date,
         items: made.map(({ item }) => item),
+        // The gate refuses a text once another choice of conversations is in force.
+        ...(messages !== undefined &&
+        made.some(({ item }) => item.area === "texts")
+          ? { messages }
+          : {}),
       }
       const tags = request.items.map(({ tag }) => tag)
       if (answering.over()) {

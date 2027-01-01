@@ -3,6 +3,8 @@
 //   check    read `tailscale serve status --json` and `tailscale funnel status --json`; exit 1 on any problem
 //   apply    refuse if Eido's port holds a route it does not own or funnel is on, run the three
 //            `tailscale serve --bg` commands, then check
+//   private  close Eido's port to the internet (`tailscale funnel ... off`), then apply: closing it
+//            takes the app's own route along
 //   measure  with the routes applied and Next, core and the gate stopped, start echo servers on the
 //            targets and report the path, Host and Tailscale-User-Login each backend receives
 // Only Eido's port (default 8443) is ever read for problems or written.
@@ -17,6 +19,7 @@ import {
   routesFor,
   type CheckResult,
   type EdgeConfig,
+  type Problem,
 } from "./serve-routes.ts"
 
 export type RunResult = { code: number; stdout: string; stderr: string }
@@ -29,10 +32,10 @@ export type Deps = {
 }
 
 const USAGE =
-  "usage: serve-routes plan|check|apply|measure [--port N] [--web-port N] [--core-port N] [--gate-port N]"
+  "usage: serve-routes plan|check|apply|private|measure [--port N] [--web-port N] [--core-port N] [--gate-port N]"
 
 async function tailscaleJson(
-  deps: Deps,
+  deps: Pick<Deps, "tailscale">,
   args: readonly string[]
 ): Promise<string> {
   const run = await deps.tailscale(args)
@@ -43,7 +46,10 @@ async function tailscaleJson(
   return run.stdout
 }
 
-async function readCheck(deps: Deps, config: EdgeConfig): Promise<CheckResult> {
+async function readCheck(
+  deps: Pick<Deps, "tailscale">,
+  config: EdgeConfig
+): Promise<CheckResult> {
   const serve = parseServeConfig(
     await tailscaleJson(deps, ["serve", "status", "--json"])
   )
@@ -56,6 +62,13 @@ async function readCheck(deps: Deps, config: EdgeConfig): Promise<CheckResult> {
   )
   return result
 }
+
+/** What is wrong with Eido's routes now; throws when Tailscale does not answer. Changes nothing. */
+export const readServeProblems = async (
+  tailscale: Deps["tailscale"],
+  config: EdgeConfig
+): Promise<readonly Problem[]> =>
+  (await readCheck({ tailscale }, config)).problems
 
 function printResult(
   deps: Deps,
@@ -97,6 +110,22 @@ async function apply(deps: Deps, config: EdgeConfig): Promise<number> {
   return printResult(deps, await readCheck(deps, config), config)
 }
 
+async function makePrivate(deps: Deps, config: EdgeConfig): Promise<number> {
+  const { problems } = await readCheck(deps, config)
+  if (problems.some(({ kind }) => kind === "funnel")) {
+    const args = ["funnel", `--https=${config.port}`, "off"]
+    deps.out(`$ tailscale ${args.join(" ")}`)
+    const run = await deps.tailscale(args)
+    if (run.code !== 0) {
+      deps.err(
+        `FAIL: tailscale ${args.join(" ")}: ${run.stderr.trim() || `exit ${run.code}`}`
+      )
+      return 1
+    }
+  }
+  return await apply(deps, config)
+}
+
 async function measure(deps: Deps, config: EdgeConfig): Promise<number> {
   const result = await readCheck(deps, config)
   if (printResult(deps, result, config) !== 0) {
@@ -136,6 +165,8 @@ export async function main(
         return printResult(deps, await readCheck(deps, config), config)
       case "apply":
         return await apply(deps, config)
+      case "private":
+        return await makePrivate(deps, config)
       case "measure":
         return await measure(deps, config)
       default:

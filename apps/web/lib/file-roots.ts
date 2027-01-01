@@ -63,6 +63,7 @@ export const FILE_ROOTS_MESSAGES = {
   refused: "eido did not take the signature. Nothing changed.",
   cannotCheck:
     "eido can't check the signature or the folders right now. Nothing changed.",
+  late: "This list waited too long, or the setting changed since. Nothing changed. Review it again.",
   changed: "A folder changed on the Mac since you reviewed it. Review again.",
 } as const
 
@@ -281,9 +282,11 @@ export async function signFileRoots(
         ? FILE_ROOTS_MESSAGES.changed
         : error.code === "root_not_approved"
           ? folderNotApprovedMessage(error.rootId)
-          : status === 503
-            ? FILE_ROOTS_MESSAGES.cannotCheck
-            : FILE_ROOTS_MESSAGES.refused
+          : error.code === "stale"
+            ? FILE_ROOTS_MESSAGES.late
+            : status === 503
+              ? FILE_ROOTS_MESSAGES.cannotCheck
+              : FILE_ROOTS_MESSAGES.refused
   )
   if (!complete.ok) return complete.outcome
   return validateGateFileRootsSaved(complete.json).ok

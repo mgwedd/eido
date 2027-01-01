@@ -247,6 +247,28 @@ describe("gate refusal", () => {
     })
   })
 
+  test("an event names its card the same way after a stop, so the gate finds the one it stored", async () => {
+    const db = openDb()
+    const id = emit(db)
+    const gate = fakeGate()
+    // The gate stored the card, and core stopped before it had the answer.
+    const stopped = {
+      ...gate,
+      propose: async (...args: Parameters<typeof gate.propose>) => {
+        await gate.propose(...args)
+        throw new TypeError("stopped")
+      },
+    }
+    await expect(
+      triageTick({ db, gate: stopped, cards: ALL_CARDS }, NOW, CONFIG)
+    ).rejects.toThrow("stopped")
+    await triageTick({ db, gate, cards: ALL_CARDS }, NOW, CONFIG)
+    expect(gate.proposals.map(({ requestKey }) => requestKey)).toEqual([
+      `triage:${id}`,
+      `triage:${id}`,
+    ])
+  })
+
   test("an unexpected error is not swallowed and leaves the event queued", async () => {
     const db = openDb()
     emit(db)

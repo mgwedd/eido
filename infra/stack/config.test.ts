@@ -100,7 +100,7 @@ describe("buildStackConfig", () => {
       EIDO_CORE_BASE_PATH: "",
       EIDO_CORE_ALLOWED_HOSTS: `127.0.0.1:8789,localhost:8789,${HOST},${HOST}:8443`,
     })
-    expect(core.healthUrl).toBe("http://127.0.0.1:8789/connectors/health")
+    expect(core.healthUrl).toBe("http://127.0.0.1:8789/healthz")
   })
 
   it("passes an explicitly selected Keychain path to the gate alone", () => {
@@ -189,8 +189,23 @@ describe("buildStackConfig", () => {
       "-p",
       "3000",
     ])
-    expect(web.env).toEqual({ EIDO_TAILNET_HOST: HOST })
+    expect(web.env).toEqual({
+      EIDO_TAILNET_HOST: HOST,
+      EIDO_GATE_PHONE_HOST: "127.0.0.1",
+      EIDO_GATE_PHONE_PORT: "8791",
+    })
     expect(web.healthUrl).toBe("http://127.0.0.1:3000/healthz")
+  })
+
+  it("tells web where the gate listens, also on a port the owner chose", () => {
+    const config = buildStackConfig(
+      input({ env: { EIDO_GATE_PHONE_PORT: "8792" } })
+    )
+    // Without it nobody can unlock: web asks the gate for the key of a session.
+    expect(byName(config, "web").env).toMatchObject({
+      EIDO_GATE_PHONE_HOST: "127.0.0.1",
+      EIDO_GATE_PHONE_PORT: "8792",
+    })
   })
 
   it("runs no watchers and next start in prod mode", () => {
@@ -783,6 +798,10 @@ describe("DATA_PLANE_ENV against the stack", () => {
       "names the parser broker's socket; only the split plane sets it (infra/host/plane.ts)",
     EIDO_ON_DEVICE_SOCKET:
       "names Eido Helper's inference socket; only the host plane sets it, with the helper's LaunchAgent (#1069)",
+    EIDO_TRIAL:
+      "makes a start a trial of a new version; only the updater sets it (ADR 0029)",
+    EIDO_RUNNING_COMMIT:
+      "the commit a trial answers with; only the updater sets it for core (ADR 0029)",
   }
 
   const dataPlaneEnv = (): string[] => {

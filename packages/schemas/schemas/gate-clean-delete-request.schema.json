@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateCleanDeleteRequest",
+  "description": "POST /clean/delete: deletes one saved text at once.",
+  "type": "object",
+  "properties": {
+    "letters": {
+      "type": "string",
+      "pattern": "^[BCDFGHJKMNPQRSTVWXZ]{3}$"
+    }
+  },
+  "required": ["letters"],
+  "additionalProperties": false
+}

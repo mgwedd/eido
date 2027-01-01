@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateMailSortList",
+  "description": "Body of POST /mail/sort/lists (data plane): the messages an email.sort names. The gate stores it under the SHA-256 of its canonical JSON and checks every message against the mailbox again before it touches it.",
+  "type": "object",
+  "properties": {
+    "connector": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "uidValidity": {
+      "description": "Proton: the INBOX's UIDVALIDITY when the UIDs were read. Null for Gmail.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "groups": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 30,
+      "items": {
+        "title": "GateMailSortListGroup",
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20000,
+            "items": {
+              "title": "GateMailSortMessage",
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256,
+                  "description": "Proton: the X-Pm-Internal-Id header Bridge sets. Gmail: the message id."
+                },
+                "from": {
+                  "type": "string",
+                  "minLength": 0,
+                  "maxLength": 320,
+                  "description": "The sender's address, in lower case; empty when the message names none. The gate skips a message whose sender is not this one."
+                },
+                "uid": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 4294967295,
+                  "description": "Proton: where the message was, to find it faster. Never trusted: the id decides."
+                },
+                "starred": {
+                  "type": "boolean",
+                  "description": "True when it was starred when the owner saw the list. One starred since is left alone."
+                }
+              },
+              "required": ["id", "from"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["messages"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["connector", "uidValidity", "groups"],
+  "additionalProperties": false
+}

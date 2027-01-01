@@ -55,6 +55,7 @@ function setup(
   const client: SimpleFinClient = { getAccounts }
   const log =
     vi.fn<(event: string, fields?: Readonly<Record<string, string>>) => void>()
+  const ended: string[] = []
   let clock = options.startMs ?? NOW_MS
   let health = options.health ?? [
     { name: "simplefin", health: "healthy" as const, consecutiveFailures: 0 },
@@ -65,9 +66,15 @@ function setup(
     client,
     ...(options.syncTime === undefined ? {} : { syncTime: options.syncTime }),
     log,
+    syncStatus: {
+      synced: (name) => ended.push(`${name} synced`),
+      failed: (name) => ended.push(`${name} failed`),
+      idle: (name) => ended.push(`${name} idle`),
+    },
     now: () => clock,
   })
   return {
+    ended,
     db,
     runtime,
     getAccounts,
@@ -118,6 +125,38 @@ describe("SimpleFIN runtime", () => {
     expect(runtime.messages()).toEqual([
       "1 account needs an entity",
       "Lorem notice",
+    ])
+  })
+
+  it("tells how each run went, and counts the accounts for the doctor", async () => {
+    const s = setup({ health: [] })
+    expect(s.runtime.accounts()).toEqual({
+      stored: 0,
+      waiting: 0,
+      bankProblem: false,
+    })
+    await s.runtime.sync()
+    s.setHealth([
+      { name: "simplefin", health: "healthy", consecutiveFailures: 0 },
+    ])
+    await s.runtime.sync()
+    // The one account waits for its owner, and SimpleFIN had a word on the bank.
+    expect(s.runtime.accounts()).toEqual({
+      stored: 1,
+      waiting: 1,
+      bankProblem: true,
+    })
+    await assignSimpleFinAccount(s.db, "acc_1", "ent_a")
+    expect(s.runtime.accounts()).toMatchObject({ stored: 1, waiting: 0 })
+    s.advance(SIMPLEFIN_SYNC_INTERVAL_MS)
+    s.setAnswer(() =>
+      Promise.reject(new SimpleFinError("unauthorized", "refused"))
+    )
+    await s.runtime.sync()
+    expect(s.ended).toEqual([
+      "simplefin idle",
+      "simplefin synced",
+      "simplefin failed",
     ])
   })
 

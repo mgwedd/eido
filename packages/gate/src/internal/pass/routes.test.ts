@@ -8,6 +8,7 @@ import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { canonicalize, payloadHash } from "../canonical"
+import { createSeen } from "../health/seen"
 import type { GateRequest, Reply } from "../http"
 import { getInferenceCapabilities } from "../inference/models"
 import { vendorKeyEntry } from "../inference/vendor-key"
@@ -231,6 +232,22 @@ describe("the settings ceremony", () => {
     }
   )
 
+  unixIt(
+    "keeps how the last read of each key went, until the settings change",
+    async () => {
+      const seen = createSeen()
+      state.seen = seen
+      await sign(SET, FAKE_TOKEN)
+      await vendorKey(state, "lumo")
+      expect([...seen.pass]).toEqual([["lumo", "ok"]])
+      fake.setFields({})
+      await vendorKey(state, "lumo").catch(() => undefined)
+      expect([...seen.pass]).toEqual([["lumo", "not_readable"]])
+      await sign({ token: "keep", keys: KEYS })
+      expect([...seen.pass]).toEqual([])
+    }
+  )
+
   it("stores no token without a signature, twice, or for settings that do not set one", async () => {
     const unsigned = {
       id: "ctl-1",
@@ -312,6 +329,16 @@ describe("the settings ceremony", () => {
     })
     vi.spyOn(vault, "get").mockRejectedValue(new Error("locked"))
     expect(status(await getPass(state))).toBe(503)
+  })
+
+  it("invariant: a token removed while a new one is being stored stays removed", async () => {
+    const forget = vault.delete.bind(vault)
+    vi.spyOn(vault, "delete").mockImplementationOnce(async (key) => {
+      passSettings.narrow(env.db, { token: "remove", keys: [] })
+      await forget(key)
+    })
+    expect(status(await sign(SET, FAKE_TOKEN))).toBe(200)
+    expect(await vault.get(PASS_TOKEN_KEY)).toBeUndefined()
   })
 
   it("removes the token and its session, after which nothing is read", async () => {

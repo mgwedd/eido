@@ -3,4 +3,5 @@
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>com.eido.messages-reader</string>
 <key>CFBundleName</key><string>Eido Messages Reader</string>
+<key>NSContactsUsageDescription</key><string>Eido shows names instead of numbers beside your texts. It looks up names by phone number and email address, and they stay on this Mac.</string>
 </dict></plist>

@@ -16,7 +16,7 @@ import { ConfirmButton } from "@/components/confirm/confirm-button"
 import type { SwitchesOn } from "@/hooks/use-switched-on"
 
 /**
- * Everything a draft opens, one line each, and the one button that signs it. It takes the place of
+ * Everything a draft opens and everyone it changes, one line each, and the one button that signs it. It takes the place of
  * the bar when there is more than the bar can list, so no signature covers a line left out.
  */
 export function AccessChanges({
@@ -40,6 +40,7 @@ export function AccessChanges({
   onBack: () => void
 }) {
   const id = React.useId()
+  const opens = words.opens.length > 0
   const heading = React.useRef<HTMLHeadingElement>(null)
   React.useEffect(() => heading.current?.focus(), [])
   return (
@@ -53,14 +54,14 @@ export function AccessChanges({
         tabIndex={-1}
         className="text-base font-semibold outline-none"
       >
-        Allow all of this?
+        {opens ? "Allow" : "Sign"} all of this?
       </h2>
       {words.dial === undefined ? null : (
         <p>
           <ArrowText text={words.dial} />
         </p>
       )}
-      <ChangeRows rows={words.opens} />
+      <ChangeRows rows={opens ? words.opens : words.closes} />
       <AfterRows words={words} switches={switches} />
       <SaveNotice notice={notice} />
       <div className="flex flex-wrap gap-2">
@@ -74,7 +75,7 @@ export function AccessChanges({
         </Button>
         <ConfirmButton
           strength={strength}
-          action="Allow"
+          action={opens ? "Allow" : "Sign"}
           className="min-h-11"
           busy={busy}
           disabled={held}

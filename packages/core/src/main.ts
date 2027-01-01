@@ -4,26 +4,35 @@ import { dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { DatabaseSync } from "node:sqlite"
 import {
+  GateUnconfirmedError,
   createAssistantWorkClient,
   createAuditClient,
   createInferenceClient,
   createIntentClient,
   createFileClient,
+  createHealthClient,
   createProtonDriveClient,
+  createMailSortClient,
   createProtonMailClient,
   createAppleClient,
   createThingsClient,
   createMessagesClient,
   createSettingsClient,
+  createRoutineClient,
 } from "@eido/gate"
 import type { IntentClient, SettingsClient, ThingsClient } from "@eido/gate"
 import { AHEAD_TICK_INTERVAL_MS, createAhead } from "./access/ahead"
+import { createChanges } from "./access/changes"
+import { DAY_MS, createFacts } from "./access/facts"
+import type { FactsDeps } from "./access/facts"
 import { createLook } from "./access/look"
 import { topicsIn } from "./access/rules"
 import type { AccessModel } from "./access/model"
 import { findPasswords } from "./access/passwords"
+import { createReplies } from "./access/replies"
 import { tryAccess } from "./access/try"
 import type { UnaskedMail } from "./access/senders"
+import type { WrittenTexts } from "./access/units"
 import { createUnitReader } from "./access/units"
 import { createAskOutside } from "./outside/outside"
 import type { AskOutside } from "./ask/types"
@@ -31,16 +40,29 @@ import { assistantAsk } from "./assistant/ask"
 import { replyTracking } from "./assistant/replies"
 import { startAssistantWork } from "./assistant/work-poller"
 import { createFilesFacade } from "./connectors/files/reads"
-import { createProtonDriveSync } from "./connectors/proton-drive/sync"
-import { createMessagesSyncRuntime } from "./connectors/messages"
+import {
+  PROTON_DRIVE,
+  PROTON_DRIVE_LIST_EVERY_MS,
+  createProtonDriveSync,
+} from "./connectors/proton-drive/sync"
+import { createCoreHealth, modelCode } from "./health/facts"
+import { createHealthReporter, HEALTH_TICK_MS } from "./health/report"
+import {
+  MESSAGES_CONNECTOR,
+  createMessagesChoice,
+  createMessagesSyncRuntime,
+} from "./connectors/messages"
 import type { FilesFacade } from "./connectors/files/reads"
 import {
+  FILES_CONNECTOR,
+  FILES_SYNC_EVERY_MS,
   FILES_TICK_INTERVAL_MS,
   createScheduledFiles,
 } from "./connectors/files/scheduled"
 import { createSimpleFinClient } from "./connectors/simplefin/client"
 import {
   SIMPLEFIN_CONNECTOR,
+  SIMPLEFIN_SYNC_INTERVAL_MS,
   SIMPLEFIN_TICK_INTERVAL_MS,
   simplefinPlaneConfig,
 } from "./connectors/simplefin/config"
@@ -53,24 +75,33 @@ import { ask } from "./ask/ask"
 import { computeLeanings } from "./ask/capabilities"
 import type { Leanings } from "./ask/capabilities"
 import { runChat } from "./ask/chat"
+import { codeAnswer } from "./ask/memories"
 import { warmAsk } from "./ask/warm"
 import { createEarlyWork } from "./ask/early"
 import type { AskDeps, AskRoutingDeps, RouteHistory } from "./ask/types"
 import type { Turn } from "./conversation/types"
 import type { AskRole, AskSettingsDeps } from "./ask/settings"
+import { cleanNames as findCleanNames } from "./clean/names"
 import { voiceTurn as runVoiceTurn } from "./ask/voice"
 import type { VoiceTurnCaller } from "./ask/voice"
 import { createGateSettingsToolkit } from "./mcp"
 import type { FileRootsReader } from "./mcp"
 import { coverageLabel } from "./ask/answer"
+import { errorFields, trialCommit, trialRequested } from "@eido/schemas"
 import type {
   AskFigure,
+  CheckCode,
   CoreApiAskReaders,
   CoreApiConnectorSyncStatus,
   Logger,
 } from "@eido/schemas"
+import { serveTrial, tryDataPlane } from "./trial"
 import type { KeyObject } from "node:crypto"
-import { createWebSessionKey, rolePublicKey } from "./api/caller-role"
+import {
+  createSessionCheck,
+  createWebSessionKey,
+  rolePublicKey,
+} from "./api/caller-role"
 import { basePath, listenCoreApi, loopbackHost } from "./api/listen"
 import type { ApiDeps } from "./api/handler"
 import type { CoreApi, LoopbackHost } from "./api/listen"
@@ -80,19 +111,23 @@ import type { SimpleFinAccountsDeps } from "./api/simplefin-accounts-route"
 import { createConfirmCardResolver } from "./api/confirm-card-route"
 import type { ConfirmCardResolver } from "./api/confirm-card-route"
 import { createProposer } from "./api/proposal-route"
-import type { ProposalRouteDeps, Proposer } from "./api/proposal-route"
+import type { ProposalRouteDeps } from "./api/proposal-route"
+import { createEmailCatchUp } from "./catch-up/email"
+import type { EmailCatchUp } from "./catch-up/email"
+import { gmailCatchUpAccount, protonCatchUpAccount } from "./catch-up/read"
+import type { CatchUpAccount } from "./catch-up/types"
 import { createReplyPreparer } from "./prepared/prepare"
+import { dropStalePreparations } from "./prepared/store"
 import { createReplyDrafter } from "./api/reply-draft-route"
 import { DEFAULT_CHARS_PER_TOKEN } from "./inference/budget"
 import { emailConnectorChoices } from "./propose/email-connectors"
 import { createProposalLimiter } from "./propose/limiter"
 import { openIndex } from "./index/schema"
-import {
-  DEFAULT_BRIEF_CONFIG,
-  briefInputsReady,
-  scheduleBrief,
-} from "./brief/index"
-import { openDataDb } from "./ledger/db"
+import { briefInputsReady } from "./brief/index"
+import { createRoutines } from "./routines/index"
+import { dropStaleAnswers } from "./routines/store"
+import type { RoutineGate, Routines } from "./routines/index"
+import { assertKnownLedger, openDataDb } from "./ledger/db"
 import {
   connectModelClient,
   loopbackBaseUrl,
@@ -110,6 +145,10 @@ import type { MailOwner } from "./mail/list"
 import { createConversationOrder } from "./conversation/order"
 import { createConversationStore } from "./conversation/store"
 import type { ConversationStore } from "./conversation/store"
+import type { PromptMemories } from "./memory/prompt"
+import { createMemoryStore } from "./memory/store"
+import { queueForTurns, turnMemories } from "./memory/turn"
+import type { MemoryStore } from "./memory/types"
 import { openConversationIndex } from "./conversation/search-index"
 import {
   compactConversation,
@@ -125,6 +164,7 @@ import { ownersTimezone } from "./profile/timezone"
 import { createAccessAuditor } from "./access-audit/index"
 import type { AccessAuditor } from "./access-audit/index"
 import { abortable } from "./inference/abortable"
+import { onlyAgreed } from "./outside/agreed"
 import { onlyFor } from "./inference/queue"
 import type { InferenceQueue } from "./inference/queue"
 import type { ModelClient } from "./inference/types"
@@ -135,7 +175,7 @@ import { isOutgoingMail, ownerAddresses } from "./connectors/mail/sent"
 import type { IndexedDocument } from "./index/ingest"
 import { DEFAULT_SECTION_TOKENS } from "./digest/types"
 import { secureDataDir, secureDataFiles } from "./data-perms"
-import { coreLog } from "./log"
+import { coreLog, errorLabel } from "./log"
 import { createBrokerClient } from "./parsers/broker-client"
 import { createParser } from "./parsers/index"
 import type { Parser } from "./parsers/index"
@@ -173,6 +213,8 @@ import {
   syncFailureReason,
   type SyncStatusRecorder,
 } from "./connectors/sync-status"
+import { recordedSync, syncOff } from "./connectors/sync-runs"
+import { EntityRequiredError } from "./connectors/ingest-entity"
 import type { IngestEntities } from "./connectors/ingest-entity"
 import { THINGS_CONNECTOR, syncThingsTodos } from "./connectors/things/sync"
 import {
@@ -185,6 +227,7 @@ import {
   DRIVE_CONNECTOR,
   driveCheckDue,
   syncDrive,
+  waitingFiles,
 } from "./connectors/drive/sync"
 import type { KnownAccount } from "./connectors/accounts"
 import { GMAIL_CONNECTOR } from "./connectors/gmail/routes"
@@ -262,6 +305,10 @@ export const DATA_PLANE_ENV = [
   "EIDO_APPLE_CALENDARS",
   "EIDO_PARSER_SOCKET",
   "EIDO_ON_DEVICE_SOCKET",
+  // Set by the updater alone (ADR 0029). They are listed because core re-runs itself with only
+  // these names: a trial that lost its own would start live.
+  "EIDO_TRIAL",
+  "EIDO_RUNNING_COMMIT",
 ] as const
 
 /**
@@ -300,12 +347,12 @@ export const APPLE_CALENDAR_SYNC_INTERVAL_MS = 5 * 60_000
 export const THINGS_TICK_INTERVAL_MS = 60_000
 /** How often Things is read, unless `EIDO_THINGS_SYNC_MINUTES` says otherwise. */
 export const DEFAULT_THINGS_SYNC_MINUTES = 10
-/** A question, a request or the morning brief reads Things first when the last read is older than this. */
+/** A question, a request or a routine that reads, reads Things first when the last read is older than this. */
 export const THINGS_FRESH_MS = 2 * 60_000
 /** How long a question or a request waits for that read. It goes on after the answer has started. */
 export const THINGS_ASK_WAIT_MS = 3000
-/** How long the morning brief waits for that read. */
-export const THINGS_BRIEF_WAIT_MS = 30_000
+/** How long a routine that reads, such as the morning brief, waits for that read. */
+export const THINGS_ROUTINE_WAIT_MS = 30_000
 /**
  * After a run that failed, Things is left alone for this many times as long as the run took, and at
  * most until the next read would be due. A failure that came at once is tried again at the next tick;
@@ -339,6 +386,8 @@ const DRIVE_BUDGET_RESERVE = 0.2
 /** Drive is one Google account behind the gate's read client; its assignments name it by this ref. */
 export const DRIVE_ACCOUNT_REF = "drive"
 export const CONVERSATION_DIGEST_SWEEP_INTERVAL_MS = 60_000
+/** How often core asks the gate about the inbox batches that wait or run. With none it asks nothing. */
+export const CATCH_UP_TICK_INTERVAL_MS = 30_000
 /** How often triage looks at the ledger, so a date that passes raises its due event. */
 export const TRIAGE_TICK_INTERVAL_MS = 15 * 60_000
 
@@ -383,7 +432,8 @@ export type CoreApiConfig = {
   allowedHosts: string[]
   /**
    * The web app's role-assertion public key (`EIDO_CORE_ROLE_PUBLIC_KEY`, base64 SPKI). Set when
-   * Auth0 roles are in use: state-changing requests then need a signed role (ADR 0010).
+   * Auth0 roles are in use: a signed role then lets a request in as well as the gate's session
+   * does (ADR 0010).
    */
   rolePublicKey?: KeyObject
   /** Present only when a local llama-server host and port are configured. */
@@ -435,6 +485,8 @@ export type DataPlaneConfig = {
    * model is never asked, whatever the access rules open to it.
    */
   onDeviceSocket?: string
+  /** The gate's side of the owner's routines (ADR 0028). */
+  routineGate?: RoutineGate
 }
 
 /** The helper's inference socket from `EIDO_ON_DEVICE_SOCKET`: absent when unset, else an absolute path. */
@@ -464,7 +516,7 @@ function llamaBaseUrl(host: string, value: string, name: string): string {
   return loopbackBaseUrl(`http://${literal}:${String(port)}`)
 }
 
-/** Core's API settings. A bind address other than 127.0.0.1 or ::1 throws: core has no auth. */
+/** Core's API settings. A bind address other than 127.0.0.1 or ::1 throws. */
 export function coreApiConfig(env: Env): CoreApiConfig {
   const modelHost = env["EIDO_LLAMA_HOST"]
   const modelPort = env["EIDO_LLAMA_PORT"]
@@ -737,6 +789,8 @@ export function dataPlaneConfig(env: Env): DataPlaneConfig {
 export type DataPlane = {
   db: DatabaseSync
   conversation?: ConversationStore
+  /** What the owner told eido about how they like things. Absent while the ledger is pending. */
+  memories?: MemoryStore
   conversationIndex: DatabaseSync
   gate: IntentClient
   /** The gate's settings view, tool limits and tool-call audit, for the Ask panel's settings mode (ADR 0015). */
@@ -776,6 +830,8 @@ export type DataPlane = {
   connectorAccounts: () => readonly KnownAccount[]
   /** Who the owner is in mail, and which senders never count as people (#1425). */
   mailOwner: () => MailOwner
+  /** The whole inbox in groups, to clear in approved batches; absent while the ledger waits. */
+  catchUp?: EmailCatchUp
   /** Each connector's last sync outcome since core started (#1249). */
   connectorSyncStatus: () => CoreApiConnectorSyncStatus["connectors"]
   /**
@@ -787,6 +843,8 @@ export type DataPlane = {
   /** The Things read client: `POST /proposals` reads the projects and areas a new to-do may go in. */
   things: NonNullable<ProposalRouteDeps["things"]>
   getInferenceQueue: () => Promise<InferenceQueue>
+  /** The owner's routines (ADR 0028); absent while the ledger waits for a default entity. */
+  routines?: Routines
   /** What a party would get of a text the owner typed (ADR 0023); absent without a local model. */
   tryAccess?: NonNullable<ApiDeps["tryAccess"]>
   /** The model-backed digest service; Ask reads thread digests through it. */
@@ -848,6 +906,7 @@ export function createGmailSyncRuntime(
           }
         )
         if (run.status === "synced") input.syncStatus?.synced(GMAIL_CONNECTOR)
+        else input.syncStatus?.idle(GMAIL_CONNECTOR)
       } catch (error) {
         input.syncStatus?.failed(GMAIL_CONNECTOR, error)
         input.log("gmail_sync_failed", {
@@ -900,7 +959,7 @@ export function createProtonSyncRuntime(
         if (run.status === "synced") {
           input.syncStatus?.synced(PROTON_HEALTH_NAME)
           input.onBatchCommitted?.()
-        }
+        } else input.syncStatus?.idle(PROTON_HEALTH_NAME)
       } catch (error) {
         input.syncStatus?.failed(PROTON_HEALTH_NAME, error)
         input.log("proton_sync_failed", {
@@ -926,6 +985,7 @@ type AppleCalendarSyncRuntime = Omit<AppleCalendarSyncOptions, "onCalendar"> & {
   /** Called with each enabled calendar the Helper lists, so the accounts card can assign it. */
   onCalendar?: AppleCalendarSyncOptions["onCalendar"]
   onBatchCommitted?: () => void
+  syncStatus?: SyncStatusRecorder
   log: DataPlane["log"]
 }
 
@@ -936,7 +996,7 @@ type AppleCalendarSyncRuntime = Omit<AppleCalendarSyncOptions, "onCalendar"> & {
 export function createAppleCalendarSyncRuntime(
   input: AppleCalendarSyncRuntime
 ): () => Promise<void> {
-  const { gate, log, onBatchCommitted, ...options } = input
+  const { gate, log, onBatchCommitted, syncStatus, ...options } = input
   let running: Promise<void> | undefined
   return async () => {
     if (running !== undefined) return running
@@ -944,9 +1004,29 @@ export function createAppleCalendarSyncRuntime(
       try {
         const run = await healthAwareSyncRunner(gate)(
           APPLE_CALENDAR_CONNECTOR,
-          () => syncAppleCalendars(options)
+          () =>
+            recordedSync(
+              options.db,
+              APPLE_CALENDAR_CONNECTOR,
+              () => syncAppleCalendars(options),
+              ({ calendars }) =>
+                calendars.every(({ status }) => status !== "failed")
+            ),
+          () => syncOff(options.db, APPLE_CALENDAR_CONNECTOR)
         )
-        if (run.status === "skipped") return
+        if (run.status === "skipped")
+          return syncStatus?.idle(APPLE_CALENDAR_CONNECTOR)
+        const failure = run.result.calendars.find(
+          (calendar) => calendar.status === "failed"
+        )
+        if (failure === undefined) syncStatus?.synced(APPLE_CALENDAR_CONNECTOR)
+        else
+          syncStatus?.failed(
+            APPLE_CALENDAR_CONNECTOR,
+            failure.reason === "entity_required"
+              ? new EntityRequiredError(APPLE_CALENDAR_CONNECTOR)
+              : failure.reason
+          )
         for (const calendar of run.result.calendars) {
           if (calendar.status === "synced")
             log("apple_calendar_synced", {
@@ -995,7 +1075,8 @@ export function createAppleCalendarSyncRuntime(
           disabled.some((c) => c.retired > 0)
         )
           onBatchCommitted?.()
-      } catch {
+      } catch (error) {
+        syncStatus?.failed(APPLE_CALENDAR_CONNECTOR, error)
         log("apple_calendar_sync_failed", { reason: "run_failed" })
       } finally {
         running = undefined
@@ -1067,10 +1148,15 @@ export function createThingsSyncRuntime(input: ThingsSyncRuntime): ThingsSync {
     running ??= (async () => {
       const startedAt = now()
       try {
-        const run = await healthAwareSyncRunner(gate)(THINGS_CONNECTOR, () =>
-          syncThingsTodos(options)
+        const run = await healthAwareSyncRunner(gate)(
+          THINGS_CONNECTOR,
+          () =>
+            recordedSync(options.db, THINGS_CONNECTOR, () =>
+              syncThingsTodos(options)
+            ),
+          () => syncOff(options.db, THINGS_CONNECTOR)
         )
-        if (run.status === "skipped") return
+        if (run.status === "skipped") return syncStatus?.idle(THINGS_CONNECTOR)
         readAt = startedAt
         syncStatus?.synced(THINGS_CONNECTOR)
         const { itemsIngested, itemsRetired, lookupFailed } = run.result
@@ -1177,15 +1263,18 @@ export function createDriveSyncRuntime(
       if (today !== undefined && today.used >= today.limit)
         return defer({ reason: "daily_limit" })
       const maxReads = driveReadsAllowed(today)
-      const outcome = await healthAwareSyncRunner(gate)(DRIVE_CONNECTOR, () =>
-        syncDrive({
-          ...options,
-          account: { accountRef: DRIVE_ACCOUNT_REF, entities },
-          checkEveryMs: everyMs,
-          maxReads,
-        })
+      const outcome = await healthAwareSyncRunner(gate)(
+        DRIVE_CONNECTOR,
+        () =>
+          syncDrive({
+            ...options,
+            account: { accountRef: DRIVE_ACCOUNT_REF, entities },
+            checkEveryMs: everyMs,
+            maxReads,
+          }),
+        () => syncOff(options.db, DRIVE_CONNECTOR)
       )
-      if (outcome.status === "skipped") return
+      if (outcome.status === "skipped") return syncStatus?.idle(DRIVE_CONNECTOR)
       const { checked, inserted, failed, waiting } = outcome.result
       if (checked || inserted > 0) syncStatus?.synced(DRIVE_CONNECTOR)
       if (inserted > 0 || failed > 0)
@@ -1237,6 +1326,9 @@ export function createDriveSyncRuntime(
 /** How long core waits to try again when the first entity could not be created. */
 export const FIRST_ENTITY_RETRY_INTERVAL_MS = 60_000
 
+/** SimpleFIN reads four times a day, or once at a time the owner set. */
+const SIMPLEFIN_LONGEST_WAIT_MS = 24 * 60 * 60_000
+
 /** How often core asks which Proton Drive folders are signed; each is listed far less often. */
 const PROTON_DRIVE_TICK_INTERVAL_MS = 5 * 60_000
 
@@ -1287,6 +1379,8 @@ function createModelQueueProvider(
   log: DataPlane["log"]
 ): {
   getQueue: () => Promise<InferenceQueue>
+  /** Whether the local model can be used; undefined before anything asked for it. */
+  health: () => CheckCode<"model.use"> | undefined
   /** The same queue, but every job runs on the main model, whose judgements the rules rest on. */
   getMainQueue: () => Promise<InferenceQueue>
   getModelId: () => Promise<string>
@@ -1296,6 +1390,7 @@ function createModelQueueProvider(
     Promise<{ queue: InferenceQueue; main: ModelClient }> | undefined
   let modelIdPromise: Promise<string> | undefined
   let modelContextTokens = 0
+  let failingSince: number | undefined
   const connect = async (): Promise<{
     queue: InferenceQueue
     main: ModelClient
@@ -1328,8 +1423,10 @@ function createModelQueueProvider(
                   log,
                 })
           const queue = createInferenceQueue(models, { log })
+          failingSince = undefined
           return { queue, main: client }
         } catch (error) {
+          failingSince ??= Date.now()
           queuePromise = undefined
           throw error
         }
@@ -1356,6 +1453,13 @@ function createModelQueueProvider(
     },
     getModelId,
     getContextTokens: () => modelContextTokens,
+    health: () =>
+      modelCode({
+        configured: modelBaseUrl !== undefined,
+        connected: modelContextTokens > 0,
+        failingForMs:
+          failingSince === undefined ? undefined : Date.now() - failingSince,
+      }),
   }
 }
 
@@ -1370,7 +1474,7 @@ export function openDataPlaneDb(
   path: string,
   log: DataPlane["log"]
 ): DatabaseSync {
-  const index = openIndex(path)
+  const index = openIndex(path, assertKnownLedger)
   let defaultEntityId: string | null
   try {
     defaultEntityId = readDefaultEntityId(index)
@@ -1523,8 +1627,14 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     if (!hasEvents) return
     try {
       const ownerName = (await profile.getProfile())?.displayName ?? ""
+      const timezone = await ownersTimezone(profile)
       const result = await writeQueueFor(db).run(() =>
-        syncTextObligations(new Date(), { db, ownerName, excludeSenders })
+        syncTextObligations(new Date(), {
+          db,
+          ownerName,
+          excludeSenders,
+          timezone,
+        })
       )
       if (result.created + result.resolved + result.dismissed > 0)
         log("text_obligations_synced", {
@@ -1614,14 +1724,56 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reply_preparations'"
       )
       .get() !== undefined
+  // A ledger that waits for a default entity has not been moved on to the routines' tables yet.
+  const hasRoutines =
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'routine_runs'"
+      )
+      .get() !== undefined
+  const memories =
+    conversation === undefined
+      ? undefined
+      : createMemoryStore({
+          db,
+          conversations: conversation,
+          log,
+          onChange: async () => {
+            if (hasRoutines)
+              try {
+                await dropStaleAnswers(db, () => ({
+                  memories: memories?.list() ?? [],
+                }))
+              } catch (error) {
+                log("stale_routine_answers_kept", {
+                  reason:
+                    error instanceof Error ? error.message : "unknown error",
+                })
+              }
+            if (!hasPreparations) return
+            try {
+              await dropStalePreparations(db, {
+                memories: memories?.list() ?? [],
+              })
+            } catch (error) {
+              // The next run drops them before it writes any.
+              log("stale_preparations_kept", {
+                reason:
+                  error instanceof Error ? error.message : "unknown error",
+              })
+            }
+            replyPreparer?.schedule()
+          },
+        })
   const replyPreparer =
     config.api.modelBaseUrl === undefined || !hasPreparations
       ? undefined
       : createReplyPreparer(async () => {
-          const [queue, modelId, owner] = await Promise.all([
+          const [queue, modelId, owner, timezone] = await Promise.all([
             model.getMainQueue(),
             model.getModelId(),
             profile.getProfile(),
+            ownersTimezone(profile),
           ])
           return {
             db,
@@ -1629,6 +1781,12 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             modelId,
             contextTokens: model.getContextTokens(),
             ownerName: owner?.displayName ?? "",
+            ...(memories === undefined
+              ? {}
+              : { memories: () => ({ memories: memories.list() }) }),
+            ownerSignature: owner?.signature ?? "",
+            timezone,
+            excludeSenders: mailOwner().excludeSenders,
           }
         }, log)
   // What a reader outside the Mac may be given of an item is judged and summed up by the main model
@@ -1641,10 +1799,13 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     return { queue, modelId, contextTokens: model.getContextTokens() }
   }
   let unaskedMail: UnaskedMail | undefined
+  let writtenTexts: WrittenTexts = []
+  const messagesChoice = createMessagesChoice(() => messagesTimer?.runNow())
   const accessItems = createUnitReader(
     db,
     () => ownerAddresses(db, ownAccounts()),
-    () => unaskedMail
+    () => unaskedMail,
+    () => writtenTexts
   )
   const { onDeviceSocket } = config
   const outside =
@@ -1653,11 +1814,13 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       : createAskOutside({
           db,
           reader: accessItems,
+          textsOf: messagesChoice.isOf,
           gate: {
             ...inferenceClient,
             rules: async () => {
               const access = await inferenceClient.rules()
               unaskedMail = access.unasked
+              messagesChoice.heard(access.messages)
               return access
             },
           },
@@ -1690,13 +1853,42 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     ...(config.api.modelBaseUrl === undefined ? {} : { model: accessModel }),
     log,
   })
-  const look = createLook({
+  const factsDeps: FactsDeps = {
     db,
     reader: accessItems,
     model: accessModel,
     opensArea: ahead.opensArea,
+    textsCurrent: messagesChoice.current,
     words: ahead.words,
     wanted: ahead.want,
+  }
+  const facts = createFacts(factsDeps)
+  const look = createLook({ ...factsDeps, listed: ahead.listed }, facts)
+  // Every source core is set up to read, and how often it does.
+  const readEvery = new Map<string, number>()
+  /**
+   * Names a sync that core has started, to whoever asks what changed and to the doctor, which
+   * allows it `longestMs` between two reads.
+   */
+  const reads = (name: string, everyMs: number, longestMs = everyMs): void => {
+    readEvery.set(name, everyMs)
+    syncStatus.started(name, longestMs)
+  }
+  const changes = createChanges({
+    ...factsDeps,
+    facts,
+    sources: () => readEvery,
+  })
+  // The replies to an email the owner approved together with hearing them (ADR 0026).
+  const replies = createReplies({
+    db,
+    reader: accessItems,
+    model: accessModel,
+    words: ahead.words,
+    listed: ahead.listed,
+    own: () => ownerAddresses(db, ownAccounts()),
+    checkedAt: syncStatus.syncedAt,
+    log,
   })
   const passwordAbort = new AbortController()
   let passwordScan = Promise.resolve()
@@ -1859,14 +2051,18 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     }
   }, FIRST_ENTITY_RETRY_INTERVAL_MS)
   let gmailTimer: ReturnType<typeof startSyncTimer> | undefined
-  if (config.api.gmailProxyUrl !== undefined) {
+  const gmailClient =
+    config.api.gmailProxyUrl === undefined
+      ? undefined
+      : createGmailClient(
+          createGmailEgressTransport({ proxyUrl: config.api.gmailProxyUrl })
+        )
+  if (gmailClient !== undefined) {
     const sync = createGmailSyncRuntime({
       db,
       gate: syncGate,
       profile,
-      client: createGmailClient(
-        createGmailEgressTransport({ proxyUrl: config.api.gmailProxyUrl })
-      ),
+      client: gmailClient,
       parser,
       onIngested,
       onBatchCommitted,
@@ -1880,11 +2076,13 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         }),
       log,
     })
+    reads(GMAIL_CONNECTOR, GMAIL_SYNC_INTERVAL_MS)
     gmailTimer = startSyncTimer(sync, GMAIL_SYNC_INTERVAL_MS, () =>
       macRetryAt(syncGate, GMAIL_CONNECTOR)
     )
   }
   let protonTimer: ReturnType<typeof startSyncTimer> | undefined
+  const protonSource = createProtonMailClient({ socketPath: config.gateSocket })
   if (config.api.protonUsername !== undefined) {
     addAccount({
       connector: PROTON_CONNECTOR,
@@ -1896,7 +2094,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       db,
       gate: syncGate,
       profile,
-      source: createProtonMailClient({ socketPath: config.gateSocket }),
+      source: protonSource,
       username: config.api.protonUsername,
       parser,
       onIngested,
@@ -1904,10 +2102,57 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       syncStatus: syncStatus.recorder,
       log,
     })
+    reads(PROTON_HEALTH_NAME, PROTON_SYNC_INTERVAL_MS)
     protonTimer = startSyncTimer(sync, PROTON_SYNC_INTERVAL_MS, () =>
       macRetryAt(syncGate, PROTON_HEALTH_NAME)
     )
   }
+  /** The mail accounts whose inbox can be read. Gmail's address is known after its first sync. */
+  const catchUpAccounts = (): CatchUpAccount[] => [
+    ...(config.api.protonUsername === undefined
+      ? []
+      : [protonCatchUpAccount(protonSource, config.api.protonUsername)]),
+    ...(gmailClient === undefined
+      ? []
+      : accounts
+          .list()
+          .filter(({ connector }) => connector === GMAIL_CONNECTOR)
+          .map(({ accountRef }) =>
+            gmailCatchUpAccount(
+              db,
+              gmailClient,
+              { accountRef, entities: profile },
+              { onIndexed: onBatchCommitted }
+            )
+          )),
+  ]
+  const catchUp = !hasEvents
+    ? undefined
+    : createEmailCatchUp({
+        db,
+        owner: mailOwner,
+        accounts: catchUpAccounts,
+        gate,
+        lists: createMailSortClient({ socketPath: config.gateSocket }),
+        health: syncGate,
+        ...(config.api.modelBaseUrl === undefined
+          ? {}
+          : {
+              // Senders and subjects stay on this Mac whatever the rules open.
+              model: async () => {
+                const [queue, modelId] = await Promise.all([
+                  model.getMainQueue(),
+                  model.getModelId(),
+                ])
+                return { queue, modelId }
+              },
+            }),
+        log,
+      })
+  const catchUpTimer =
+    catchUp === undefined
+      ? undefined
+      : startSyncTimer(catchUp.tick, CATCH_UP_TICK_INTERVAL_MS)
   let appleCalendarTimer: ReturnType<typeof startSyncTimer> | undefined
   let apple: DataPlane["apple"]
   if (config.appleCalendars !== undefined) {
@@ -1929,8 +2174,10 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         })
       },
       onBatchCommitted,
+      syncStatus: syncStatus.recorder,
       log,
     })
+    reads(APPLE_CALENDAR_CONNECTOR, APPLE_CALENDAR_SYNC_INTERVAL_MS)
     appleCalendarTimer = startSyncTimer(sync, APPLE_CALENDAR_SYNC_INTERVAL_MS)
   }
   let drive: DriveSyncRuntime | undefined
@@ -1954,6 +2201,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       syncStatus: syncStatus.recorder,
       log,
     })
+    reads(DRIVE_CONNECTOR, config.drive.checkEveryMs)
     driveTimer = startSyncTimer(drive.tick, DRIVE_TICK_INTERVAL_MS)
   }
   const thingsClient = createThingsClient({ socketPath: config.gateSocket })
@@ -1967,7 +2215,10 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     syncStatus: syncStatus.recorder,
     log,
   })
+  reads(THINGS_CONNECTOR, config.thingsSyncMs)
   const thingsTimer = startSyncTimer(things.tick, THINGS_TICK_INTERVAL_MS)
+  if (process.platform === "darwin")
+    reads(MESSAGES_CONNECTOR, MESSAGES_SYNC_INTERVAL_MS)
   const messagesTimer =
     process.platform === "darwin"
       ? startSyncTimer(
@@ -1976,7 +2227,12 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             gate: syncGate,
             client: createMessagesClient({ socketPath: config.gateSocket }),
             entities: profile,
-            onBatchCommitted,
+            onBatchCommitted: () => {
+              conversation?.refreshIndex()
+              onBatchCommitted()
+            },
+            onChoice: messagesChoice.synced,
+            syncStatus: syncStatus.recorder,
             log,
           }),
           MESSAGES_SYNC_INTERVAL_MS
@@ -1995,17 +2251,34 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
           ...(config.simplefin.syncTime === undefined
             ? {}
             : { syncTime: config.simplefin.syncTime }),
+          syncStatus: syncStatus.recorder,
           log,
         })
+  // Once a day at a set time, or else every few hours.
+  if (config.simplefin !== undefined)
+    reads(
+      SIMPLEFIN_CONNECTOR,
+      config.simplefin.syncTime === undefined
+        ? SIMPLEFIN_SYNC_INTERVAL_MS
+        : DAY_MS,
+      SIMPLEFIN_LONGEST_WAIT_MS
+    )
   const simplefinTimer =
     simplefin === undefined
       ? undefined
       : startSyncTimer(simplefin.sync, SIMPLEFIN_TICK_INTERVAL_MS, () =>
           macRetryAt(syncGate, SIMPLEFIN_CONNECTOR)
         )
+  if (config.filesSync) reads(FILES_CONNECTOR, FILES_SYNC_EVERY_MS)
   const fileTimer = config.filesSync
     ? startSyncTimer(
-        createScheduledFiles({ files, onIngested, log }),
+        createScheduledFiles({
+          db,
+          files,
+          onIngested,
+          syncStatus: syncStatus.recorder,
+          log,
+        }),
         FILES_TICK_INTERVAL_MS
       )
     : undefined
@@ -2016,11 +2289,37 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
     parser,
     entityId: async () => (await profile.getDefaultEntityId()) ?? undefined,
     onIngested,
+    syncStatus: syncStatus.recorder,
     log,
   })
+  reads(PROTON_DRIVE, PROTON_DRIVE_LIST_EVERY_MS)
   const protonDriveTimer = startSyncTimer(
     protonDrive.tick,
     PROTON_DRIVE_TICK_INTERVAL_MS
+  )
+  const healthTimer = startSyncTimer(
+    createHealthReporter({
+      client: createHealthClient({ socketPath: config.gateSocket }),
+      facts: createCoreHealth({
+        db,
+        syncs: syncStatus.records,
+        indexFailing: syncStatus.indexFailing,
+        waitingFiles: () => (drive === undefined ? 0 : waitingFiles(db)),
+        model: model.health,
+        defaultEntity: () => profile.getDefaultEntityId(),
+        ownerName: async () => (await profile.getProfile())?.displayName ?? "",
+        reads: {
+          calendars: config.appleCalendars !== undefined,
+          folders: config.filesSync === true,
+        },
+        pickedFolders: async () => (await files.roots()).roots.length,
+        connections: gate.getConnectorHealth,
+        ...(catchUp === undefined ? {} : { inbox: catchUp.health }),
+        ...(simplefin === undefined ? {} : { accounts: simplefin.accounts }),
+      }),
+      log,
+    }),
+    HEALTH_TICK_MS
   )
   const stopGmailSync = (): void => gmailTimer?.stop()
   const stopProtonSync = (): void => protonTimer?.stop()
@@ -2036,37 +2335,70 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   // Replies run first on every tick so an `afterDays` threshold is crossed without a new sync.
   const triageTimer = setInterval(onBatchCommitted, TRIAGE_TICK_INTERVAL_MS)
   triageTimer.unref()
-  const brief = scheduleBrief(
-    db,
-    async () => ({
-      ...DEFAULT_BRIEF_CONFIG,
-      timezone: await ownersTimezone(profile),
-    }),
-    {
-      beforeBrief: () => things.freshen(THINGS_BRIEF_WAIT_MS),
-      // Calendar events are not in a brief, so their sync is not waited for.
-      inputsReady: briefInputsReady({
-        connectors: [
-          ...(gmailTimer === undefined ? [] : [GMAIL_CONNECTOR]),
-          ...(protonTimer === undefined ? [] : [PROTON_HEALTH_NAME]),
-          THINGS_CONNECTOR,
-        ],
-        gate: syncGate,
-        syncStatus: syncStatus.list,
-        work: () => [extractionScheduling, replyScheduling, triageScheduling],
-      }),
-      onError: (error) =>
-        log("brief_failed", {
-          reason: error instanceof Error ? error.message : "unknown error",
+  const connectorHealth =
+    simplefin === undefined
+      ? gate.getConnectorHealth
+      : withSimpleFinStatus(gate.getConnectorHealth, simplefin)
+  // The one clock of everything that eido does by itself at a time, the morning brief included.
+  const routines = !hasRoutines
+    ? undefined
+    : createRoutines(db, {
+        gate:
+          config.routineGate ??
+          createRoutineClient({ socketPath: config.gateSocket }),
+        timezone: () => ownersTimezone(profile),
+        ownerName: async () => (await profile.getProfile())?.displayName ?? "",
+        own: () => ownerAddresses(db, ownAccounts()),
+        ...(memories === undefined
+          ? {}
+          : { memories: () => ({ memories: memories.list() }) }),
+        // The queue runs on the Mac's models alone, and a step is given no way to an AI outside
+        // eido: what a routine reads never leaves the Mac.
+        ...(config.api.modelBaseUrl === undefined
+          ? {}
+          : {
+              model: async () => {
+                const queue = await model.getQueue()
+                return {
+                  queue,
+                  budgetTokens: askBudget(model.getContextTokens()),
+                }
+              },
+            }),
+        targets: {
+          emailConnectors: async () =>
+            emailConnectorChoices(accounts.list(), await connectorHealth()),
+          things: thingsClient,
+          ...(apple === undefined ? {} : { apple }),
+        },
+        passwordsOf: (sha256) =>
+          accessItems.passwordsOf({
+            ref: { kind: "document", sha256 },
+            sources: [sha256],
+          }),
+        beforeReading: () => things.freshen(THINGS_ROUTINE_WAIT_MS),
+        // Calendar events are not in a brief, so their sync is not waited for.
+        inputsReady: briefInputsReady({
+          connectors: [
+            ...(gmailTimer === undefined ? [] : [GMAIL_CONNECTOR]),
+            ...(protonTimer === undefined ? [] : [PROTON_HEALTH_NAME]),
+            THINGS_CONNECTOR,
+          ],
+          gate: syncGate,
+          syncStatus: syncStatus.list,
+          work: () => [extractionScheduling, replyScheduling, triageScheduling],
         }),
-    }
-  )
+        onError: (error) =>
+          log("routine_failed", { reason: errorLabel(error) }),
+      })
   // The remote assistant's jobs (#1337): core polls the gate and answers from its own index.
   const assistantWork = startAssistantWork({
     client: createAssistantWorkClient({
       socketPath: config.gateSocket,
       onAccess: (access) => {
         unaskedMail = access.unasked
+        writtenTexts = access.written ?? []
+        messagesChoice.heard(access.messages)
         ahead.learn(access)
       },
     }),
@@ -2080,6 +2412,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             {
               threadOf: await look.thread(
                 topicsIn(job.layers, "email"),
+                job.apart,
                 signal
               ),
               read: accessItems.ofDocument,
@@ -2088,8 +2421,19 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         case "look":
           ahead.learn({ layers: job.layers })
           return look.look(job, signal)
+        case "look_replies":
+          ahead.learn({ layers: job.layers })
+          return replies.look(job, signal)
         case "look_texts":
-          return look.texts(job, signal)
+          return replies.mine(job)
+            ? replies.texts(job, signal)
+            : look.texts(job, signal)
+        case "text_target":
+          return look.target(job, signal)
+        case "changes":
+          return changes.changes(job, signal)
+        case "sources":
+          return changes.sources()
         case "ask": {
           // The main local model only (#1338): the question came from outside, and the answer
           // leaves. It stops at the gate's deadline, or when core stops.
@@ -2099,21 +2443,17 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
             {
               question: job.question,
               party: job.party,
+              apart: job.apart,
               rules: { layers: job.layers, ...ahead.words() },
             },
             {
               db,
               reader: accessItems,
+              textsCurrent: messagesChoice.current,
               model: local,
               wanted: ahead.want,
               queue: local.queue,
-              budgetTokens: Math.max(
-                1,
-                Math.min(
-                  ASK_CONTEXT_BUDGET_TOKENS,
-                  Math.floor(model.getContextTokens() / 2)
-                )
-              ),
+              budgetTokens: askBudget(model.getContextTokens()),
               timezone: await ownersTimezone(profile),
             },
             { signal }
@@ -2132,6 +2472,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   return {
     db,
     ...(conversation === undefined ? {} : { conversation }),
+    ...(memories === undefined ? {} : { memories }),
     conversationIndex,
     gate,
     settings: createSettingsClient({ socketPath: config.gateSocket }),
@@ -2154,10 +2495,8 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         things.freshen(THINGS_ASK_WAIT_MS),
       ])
     },
-    connectorHealth:
-      simplefin === undefined
-        ? gate.getConnectorHealth
-        : withSimpleFinStatus(gate.getConnectorHealth, simplefin),
+    connectorHealth,
+    ...(routines === undefined ? {} : { routines }),
     ...(simplefin === undefined
       ? {}
       : {
@@ -2166,6 +2505,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
         }),
     connectorAccounts: accounts.list,
     mailOwner,
+    ...(catchUp === undefined ? {} : { catchUp }),
     connectorSyncStatus: syncStatus.list,
     getInferenceQueue: model.getQueue,
     ...(config.api.modelBaseUrl === undefined
@@ -2198,6 +2538,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       fileTimer?.stop()
       // Not waited for: a folder's first listing can take minutes.
       protonDriveTimer.stop()
+      healthTimer.stop()
       protonDrive.stop()
       await fileTimer?.inFlight()
       firstEntityTimer.stop()
@@ -2213,13 +2554,17 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
       clearInterval(accessTimer)
       passwordAbort.abort()
       extractionAbort.abort()
+      catchUpTimer?.stop()
+      await catchUp?.stop()
       await replyPreparer?.stop()
-      brief.stop()
+      routines?.stop()
       await assistantWork.stop()
+      await replies.stop()
       await ahead.stop()
       await passwordScan
-      await brief.whenIdle()
+      await routines?.whenIdle()
       await firstEntityTimer.inFlight()
+      await healthTimer.inFlight()
       await gmailTimer?.inFlight()
       await protonTimer?.inFlight()
       await appleCalendarTimer?.inFlight()
@@ -2243,13 +2588,59 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
   }
 }
 
+/**
+ * Core's trial start (ADR 0029, `EIDO_TRIAL=1`): checks the settings, opens and migrates
+ * eido-data.db, answers `GET /trial` on core's own port, and starts nothing else.
+ */
+export async function runTrial(
+  env: Env
+): Promise<{ port: number; close: () => Promise<void> }> {
+  const address = {
+    host: loopbackHost(env["EIDO_CORE_HOST"] || DEFAULT_CORE_HOST),
+    port: portOf(env["EIDO_CORE_PORT"] || String(DEFAULT_CORE_PORT)),
+  }
+  // Core's own log is opened once the settings say where; until then the process's output is it.
+  let log: Logger = (event, fields) => {
+    process.stderr.write(`${event} ${JSON.stringify(fields ?? {})}\n`)
+  }
+  const outcome = tryDataPlane(
+    () => {
+      const config = dataPlaneConfig(env)
+      secureDataDir(config.dataDir)
+      secureDataFiles([config.dbPath, config.logPath])
+      log = coreLog(config.logPath)
+      dataPlaneParser(
+        config.dataDir,
+        config.api.gmailProxyUrl,
+        process.platform,
+        env["EIDO_PARSER_SOCKET"]
+      )
+      return () => openDataPlaneDb(config.dbPath, log)
+    },
+    (problem, error) => log("trial_failed", { problem, ...errorFields(error) })
+  )
+  log("trial", { ...outcome })
+  return serveTrial({ ...outcome, ...trialCommit(env) }, address, log)
+}
+/** What one request of Ask may read, in estimated tokens: half of what the model holds at most. */
+const askBudget = (contextTokens: number): number =>
+  Math.max(
+    1,
+    Math.min(ASK_CONTEXT_BUDGET_TOKENS, Math.floor(contextTokens / 2))
+  )
+
 /** Starts core's API for `plane` and logs where it listens. */
 export async function serveDataPlane(
   plane: DataPlane,
   config: CoreApiConfig
 ): Promise<CoreApi> {
   const modelBaseUrl = config.modelBaseUrl
-  const conversation = plane.conversation
+  const { memories } = plane
+  /** What a draft or a spoken answer is written with. Nothing here can save one. */
+  const known: PromptMemories | undefined =
+    memories === undefined
+      ? undefined
+      : { known: () => ({ memories: memories.list() }) }
   const getQueue = plane.getInferenceQueue
   const getDigestService = plane.getDigestService
   const inOrder = createConversationOrder()
@@ -2267,7 +2658,10 @@ export async function serveDataPlane(
             onFound?: AskDeps["onFound"]
             signal: AbortSignal
             conversationId: string
+            typed?: true
             spoken: boolean
+            outside?: readonly string[]
+            askId?: string
           }
         ) => {
           const { signal, onFound } = caller
@@ -2286,7 +2680,7 @@ export async function serveDataPlane(
             caller.role !== "owner" ||
             caller.spoken
               ? {}
-              : { outside: plane.outside }),
+              : { outside: onlyAgreed(plane.outside, caller.outside) }),
           }
           const settings: AskSettingsDeps = {
             role: caller.role,
@@ -2299,43 +2693,65 @@ export async function serveDataPlane(
               }),
           }
           const timezone = await ownersTimezone(plane.profile)
+          const { conversationId, askId = randomUUID() } = caller
+          const collectionId =
+            plane.conversation?.getConversation(conversationId)?.collectionId ??
+            null
+          const inCollection = collectionId === null ? {} : { collectionId }
+          // The first call connects the model, which then says how much it reads.
+          const modelQueue = await getQueue()
+          const askBudgetTokens = askBudget(plane.getModelContextTokens())
+          // The threads are the owner's. Anyone else's question reads none of what was said there
+          // and is not added to it, where a later prompt would take it for the owner's own words.
+          const conversation =
+            caller.role === "owner" ? plane.conversation : undefined
           if (conversation === undefined) {
             if (question.trim() === "/compact") {
               return compactAskResult("Nothing to compact yet")
             }
             const freshened = startFreshen(plane)
-            return askPipeline(question, plane.db, await getQueue(), {
+            return askPipeline(question, plane.db, modelQueue, {
               timezone,
               freshened,
               digest: await getDigestService(),
+              budgetTokens: askBudgetTokens,
               settings,
               routing: askRouting(
                 {
                   leanings: NO_LEANINGS,
                   timezone,
-                  budgetTokens: ASK_CONTEXT_BUDGET_TOKENS,
+                  budgetTokens: askBudgetTokens,
                   ...onText,
                 },
-                proposeFromText
+                proposer,
+                plane.routines?.draft,
+                caller.spoken
               ),
+              ...inCollection,
               ...turn,
             })
           }
-          const queue = await getQueue()
-          const { conversationId } = caller
-          const collectionId =
-            conversation.getConversation(conversationId)?.collectionId ?? null
-          const askBudgetTokens = Math.max(
-            1,
-            Math.min(
-              ASK_CONTEXT_BUDGET_TOKENS,
-              Math.floor(plane.getModelContextTokens() / 2)
-            )
-          )
           const compactOptions = {
             thresholdTokens: Math.max(1, Math.floor(askBudgetTokens / 2)),
             keepRecentTokens: Math.max(1, Math.floor(askBudgetTokens / 4)),
           }
+          // A question asked again after a failure is stored already, with no answer.
+          const priorTurns = conversation
+            .turnsForModel(conversationId)
+            .filter((turn) => turn.id !== askId)
+          // Together with the turns: a memory that goes while they are summed up is still known here.
+          const remembering =
+            memories === undefined
+              ? undefined
+              : turnMemories({
+                  store: memories,
+                  queue: modelQueue,
+                  question: { id: askId, text: question },
+                  earlier: priorTurns,
+                  typed: caller.typed === true,
+                  signal,
+                })
+          const queue = remembering?.queue ?? modelQueue
           const stoppable = abortable(queue, signal)
           const command = await dispatchCommand(question, conversationId, {
             store: conversation,
@@ -2347,38 +2763,44 @@ export async function serveDataPlane(
             return compactAskResult(command.reply)
           }
           const freshened = startFreshen(plane)
-          const priorTurns = conversation.getTurns(conversationId)
-          await conversation.appendTurn(conversationId, {
-            id: randomUUID(),
-            role: "user",
-            text: question,
-            at: new Date().toISOString(),
-            sources: [],
-          })
+          if (!conversation.hasTurn(askId))
+            await conversation.appendTurn(conversationId, {
+              id: askId,
+              role: "user",
+              text: question,
+              at: new Date().toISOString(),
+              sources: [],
+            })
+          const stored = storedSummary(
+            conversation,
+            conversationId,
+            () => new Date()
+          )
           const compacted = await compactConversation(
             priorTurns,
             compactOptions,
-            {
-              queue: stoppable,
-              timezone,
-              stored: storedSummary(
-                conversation,
-                conversationId,
-                () => new Date()
-              ),
-            }
+            { queue: stoppable, timezone, stored }
           )
-          // Read now, so the question that wrote the summary is routed with it like the next one.
-          const digest = conversation.getConversationDigest(conversationId)
+          const summedUp = stored.inUse(priorTurns)
+          /** For a prompt built now. A summary goes with any turn that was left out since. */
+          const earlier = (): readonly Turn[] => {
+            const left = stored.inUse(summedUp)
+            return left.length === summedUp.length
+              ? compacted.turns
+              : compacted.turns.filter((each) => left.includes(each))
+          }
           // From here a stopped turn rejects: its question is stored, and no answer is.
           signal.throwIfAborted()
           return inOrder(conversationId, signal, async () => {
             const result = await askPipeline(question, plane.db, queue, {
+              ...(remembering === undefined
+                ? {}
+                : { memory: remembering.memory }),
               timezone,
               freshened,
               digest: await getDigestService(),
               budgetTokens: askBudgetTokens,
-              conversation: compacted.turns,
+              conversation: earlier,
               allocateSourceTag: (sourceRef) =>
                 conversation.allocateSourceTag(conversationId, sourceRef),
               settings,
@@ -2389,50 +2811,92 @@ export async function serveDataPlane(
                     conversation,
                     conversation.leaningsResetAt()
                   ),
-                  conversation: compacted.turns,
+                  conversation: earlier,
                   timezone,
                   budgetTokens: askBudgetTokens,
                   ...onText,
                 },
-                proposeFromText,
-                {
-                  turns: priorTurns,
-                  ...(digest === undefined ? {} : { digest: digest.text }),
+                proposer,
+                plane.routines?.draft,
+                caller.spoken,
+                () => {
+                  const digest =
+                    conversation.getConversationDigest(conversationId)
+                  return {
+                    turns: stored.inUse(priorTurns),
+                    ...(digest === undefined ? {} : { digest: digest.text }),
+                  }
                 }
               ),
-              ...(collectionId === null ? {} : { collectionId }),
+              ...inCollection,
               ...turn,
+              // An AI outside eido is told the question word for word.
+              ...(remembering?.saysMemory === true
+                ? { outside: undefined }
+                : {}),
             })
-            await conversation.appendTurn(conversationId, {
-              id: randomUUID(),
-              role: "assistant",
-              text: result.answer,
-              at: new Date().toISOString(),
-              sources: result.citations.map((citation) => citation.tag),
-              ...(result.route === undefined ? {} : { route: result.route }),
-              ...(result.readBy === undefined ? {} : { readBy: result.readBy }),
-              ...(result.alsoAsked === undefined
-                ? {}
-                : { alsoAsked: result.alsoAsked }),
-            })
+            const answerTurn = randomUUID()
+            try {
+              await remembering?.link(answerTurn, result)
+              // Refused, as any answer whose source went meanwhile is, when a text it cites was removed.
+              await conversation.appendTurn(
+                conversationId,
+                {
+                  id: answerTurn,
+                  role: "assistant",
+                  text: result.answer,
+                  at: new Date().toISOString(),
+                  sources: result.citations.map((citation) => citation.tag),
+                  ...(result.route === undefined
+                    ? {}
+                    : { route: result.route }),
+                  ...(result.readBy === undefined
+                    ? {}
+                    : { readBy: result.readBy }),
+                  ...(result.alsoAsked === undefined
+                    ? {}
+                    : { alsoAsked: result.alsoAsked }),
+                },
+                result.citations.map((citation) => citation.documentId)
+              )
+            } catch (error) {
+              // A memory that was saved is there, so the owner has to hear of it.
+              if (result.remembered === undefined)
+                // A change was proposed all the same: only the answer that says so is lost.
+                throw result.route === "propose"
+                  ? new GateUnconfirmedError("the answer was not stored")
+                  : error
+              plane.log("ask_answer_not_stored")
+              // Not of the rest, which may quote a text that is gone.
+              if (result.citations.length > 0)
+                return {
+                  ...codeAnswer(
+                    [
+                      result.memoryNote,
+                      "I couldn’t answer the rest. Please ask it again.",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")
+                  ),
+                  remembered: result.remembered,
+                }
+            }
             // What the next question would summarize before anything else, from the same turns and
             // options. Cut short, it stores nothing and that question does it itself.
-            early.start((signal) =>
-              compactConversation(
-                conversation.getTurns(conversationId),
-                compactOptions,
-                {
-                  queue: abortable(queue, signal),
-                  lane: "background",
-                  timezone,
-                  stored: storedSummary(
-                    conversation,
-                    conversationId,
-                    () => new Date()
-                  ),
-                }
-              )
-            )
+            early.start((signal) => {
+              const turns = conversation.turnsForModel(conversationId)
+              return compactConversation(turns, compactOptions, {
+                queue: abortable(
+                  memories === undefined
+                    ? modelQueue
+                    : queueForTurns(modelQueue, memories, turns),
+                  signal
+                ),
+                lane: "background",
+                timezone,
+                stored,
+              })
+            })
             return result
           })
         }
@@ -2451,14 +2915,9 @@ export async function serveDataPlane(
             freshened,
             db: plane.db,
             queue: await getQueue(),
+            budgetTokens: askBudget(plane.getModelContextTokens()),
+            ...(known === undefined ? {} : { memory: known }),
             timezone: await ownersTimezone(plane.profile),
-            budgetTokens: Math.max(
-              1,
-              Math.min(
-                ASK_CONTEXT_BUDGET_TOKENS,
-                Math.floor(plane.getModelContextTokens() / 2)
-              )
-            ),
             digest: await getDigestService(),
             settings: {
               role: caller.role,
@@ -2472,6 +2931,12 @@ export async function serveDataPlane(
             },
           })
         }
+  // The text stays on the Mac, whatever the owner's rules open: the queue holds only its models.
+  const cleanNames = (text: string) =>
+    findCleanNames(text, {
+      db: plane.db,
+      ...(modelBaseUrl === undefined ? {} : { queue: getQueue }),
+    })
   const draftReply =
     modelBaseUrl === undefined
       ? undefined
@@ -2482,35 +2947,22 @@ export async function serveDataPlane(
           limiter: createProposalLimiter({
             maxProposalsPerHour: DRAFT_PROPOSALS_PER_HOUR,
           }),
-          budgetTokens: () =>
-            Math.max(
-              1,
-              Math.min(
-                ASK_CONTEXT_BUDGET_TOKENS,
-                Math.floor(plane.getModelContextTokens() / 2)
-              )
-            ),
+          budgetTokens: () => askBudget(plane.getModelContextTokens()),
           charsPerToken: DEFAULT_CHARS_PER_TOKEN,
+          ...(known === undefined ? {} : { memory: known }),
           timezone: () => ownersTimezone(plane.profile),
         })
-  const proposeFromText =
+  const proposer: ProposalRouteDeps | undefined =
     modelBaseUrl === undefined
       ? undefined
-      : createProposer({
+      : {
           db: plane.db,
           gate: plane.gate,
           queue: getQueue,
           limiter: createProposalLimiter({
             maxProposalsPerHour: PROPOSALS_PER_HOUR,
           }),
-          budgetTokens: () =>
-            Math.max(
-              1,
-              Math.min(
-                ASK_CONTEXT_BUDGET_TOKENS,
-                Math.floor(plane.getModelContextTokens() / 2)
-              )
-            ),
+          budgetTokens: () => askBudget(plane.getModelContextTokens()),
           charsPerToken: DEFAULT_CHARS_PER_TOKEN,
           timezone: () => ownersTimezone(plane.profile),
           maxIntentsPerRequest: PROPOSAL_INTENTS_PER_REQUEST,
@@ -2521,7 +2973,9 @@ export async function serveDataPlane(
             ),
           ...(plane.apple === undefined ? {} : { apple: plane.apple }),
           things: plane.things,
-        })
+        }
+  const proposeFromText =
+    proposer === undefined ? undefined : createProposer(proposer)
   let sweeping = false
   const digestFailures: DigestFailures = new Map()
   const sweep = async (): Promise<void> => {
@@ -2533,8 +2987,12 @@ export async function serveDataPlane(
       return
     sweeping = true
     try {
+      const queue = await getQueue()
       const result = await runDigestSweep(plane.conversation, {
-        queue: await getQueue(),
+        queue,
+        ...(memories === undefined
+          ? {}
+          : { queueFor: (turns) => queueForTurns(queue, memories, turns) }),
         timezone: await ownersTimezone(plane.profile),
         now: () => new Date(),
         failures: digestFailures,
@@ -2581,18 +3039,41 @@ export async function serveDataPlane(
       : { ask: early.first(ask), onOpened: early.opened }),
     askReaders: plane.askReaders,
     ...(voiceTurn === undefined ? {} : { voiceTurn: early.first(voiceTurn) }),
+    cleanNames: early.first(cleanNames),
     ...(draftReply === undefined
       ? {}
       : { draftReply: early.first(draftReply) }),
     mail: { db: plane.db, gate: plane.gate, owner: plane.mailOwner },
+    texts: {
+      db: plane.db,
+      rules: async () => ({
+        ownerName: (await plane.profile.getProfile())?.displayName ?? "",
+        excludeSenders: plane.mailOwner().excludeSenders,
+        timezone: await ownersTimezone(plane.profile),
+      }),
+      prepares: config.modelBaseUrl !== undefined,
+      gate: plane.gate,
+      changed: plane.scheduleReplyObligations,
+    },
+    ...(plane.catchUp === undefined
+      ? {}
+      : { catchUp: { db: plane.db, area: plane.catchUp } }),
     ...(plane.tryAccess === undefined ? {} : { tryAccess: plane.tryAccess }),
+    ...(plane.routines === undefined
+      ? {}
+      : { routines: plane.routines.routes }),
     ...(proposeFromText === undefined
       ? {}
       : {
           // The request box; Ask's own propose route waits for its turn's freshening.
-          proposeFromText: early.first(async (text, picks) => {
+          proposeFromText: early.first(async (text, picks, caller) => {
             await plane.freshen()
-            return proposeFromText(text, picks)
+            return proposeFromText(text, picks, {
+              spoken: caller.spoken,
+              ...(caller.role !== "owner" || known === undefined
+                ? {}
+                : { memory: known }),
+            })
           }),
         }),
     confirmCard: plane.confirmCard,
@@ -2605,11 +3086,19 @@ export async function serveDataPlane(
     ...(plane.conversation === undefined
       ? {}
       : { conversations: plane.conversation }),
-    // The native app signs in to the gate, not to Auth0: with a role key set, its web session
-    // counts as the owner, checked against the gate's key (#1330).
-    webSessionKey: createWebSessionKey(
-      async () => (await plane.settings.webSessionKey()).publicKey
-    ),
+    ...(memories === undefined ? {} : { memories }),
+    // Whoever signed in to the gate with a passkey is the owner, for as long as the gate says that
+    // the session runs (#1330).
+    sessions: {
+      key: createWebSessionKey(
+        async () => (await plane.settings.webSessionKey()).publicKey
+      ),
+      check: createSessionCheck(
+        async (token) => (await plane.settings.webSessionLive(token)).live,
+        undefined,
+        () => plane.log("gate_outdated", { fix: "pnpm stack:update" }, "error")
+      ),
+    },
     ...config,
   })
   const closeApi = api.close.bind(api)
@@ -2661,6 +3150,7 @@ function askPipeline(
         | "freshened"
         | "routing"
         | "collectionId"
+        | "memory"
       >
     >
 ) {
@@ -2678,25 +3168,49 @@ const NO_LEANINGS: Leanings = { email: 0, calendar: 0, files: 0, things: 0 }
  * Turn routing for an Ask (#1286): a chat route is answered by one local `ask.chat` call. An
  * owner's propose route goes to the proposer behind POST /proposals (#1295), which only queues
  * intents for approval. `history` (recent raw turns and the stored digest) goes to the router only
- * (#1293); the plan step never receives a prior turn.
+ * (#1293); the plan step never receives a prior turn. It and the chat's turns are read as each
+ * prompt is built.
  */
 function askRouting(
   chat: {
     leanings: Leanings
-    conversation?: readonly Turn[]
+    conversation?: () => readonly Turn[]
     timezone: string
     budgetTokens: number
     onText?: (delta: string) => void
   },
-  propose: Proposer | undefined,
-  history?: RouteHistory
+  proposer: ProposalRouteDeps | undefined,
+  routine: AskRoutingDeps["routine"],
+  /** The question was said aloud, so what it proposes waits for the owner. */
+  spoken: boolean,
+  history?: () => RouteHistory
 ): AskRoutingDeps {
   return {
     ...(history === undefined ? {} : { history }),
-    chat: (question, _topic, client) => runChat(question, chat, client),
-    ...(propose === undefined
+    chat: (question, _topic, client, memory) =>
+      runChat(
+        question,
+        {
+          ...chat,
+          conversation: chat.conversation?.(),
+          ...(memory === undefined ? {} : { memory }),
+        },
+        client
+      ),
+    ...(proposer === undefined
       ? {}
-      : { propose: (text, signal) => propose(text, undefined, signal) }),
+      : {
+          propose: (text, signal, memory, queue) =>
+            createProposer({
+              ...proposer,
+              queue: () => Promise.resolve(queue),
+            })(text, undefined, {
+              spoken,
+              ...(signal === undefined ? {} : { signal }),
+              ...(memory === undefined ? {} : { memory }),
+            }),
+        }),
+    ...(routine === undefined ? {} : { routine }),
   }
 }
 
@@ -2803,6 +3317,12 @@ if (import.meta.main) {
       stdio: "inherit",
     })
     forwardTo(child, process)
+  } else if (trialRequested(process.env)) {
+    const trial = await runTrial(process.env)
+    for (const signal of SIGNALS)
+      process.once(signal, () => {
+        void trial.close().then(() => process.exit(0))
+      })
   } else {
     const config = dataPlaneConfig(process.env)
     const plane = runDataPlane(config, process.env)

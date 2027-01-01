@@ -12,7 +12,10 @@ import {
   type GateAccessView,
 } from "@eido/schemas"
 import AccessCard from "../components/access/access-card"
-import { OpenThingProvider } from "../components/things/context"
+import {
+  OpenThingProvider,
+  UnsavedWorkProvider,
+} from "../components/things/context"
 import { keepAccessDraft } from "../lib/access/kept-draft"
 import { clearUserCaches } from "../lib/clear-user-caches"
 import { ASK_AFTER_MS } from "../hooks/use-asked"
@@ -21,6 +24,7 @@ import {
   ACCESS_HASH,
   accessRules,
   accessView,
+  ROWAN,
   suggestion,
 } from "./fixtures/access"
 import { FakeCredential, stubPasskey } from "./admin-webauthn"
@@ -67,7 +71,7 @@ const settle = () =>
   })
 async function show(
   params: Record<string, string> = {},
-  size: "card" | "full" = "card"
+  size: "card" | "full" = "full"
 ) {
   act(() => root.render(<AccessCard params={params} size={size} />))
   await settle()
@@ -95,6 +99,22 @@ const turn = (key: string) =>
       .querySelector('input[type="range"]')
       ?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }))
   })
+/** Another stop of the main dial, picked from the list a card has for it. */
+const pickDial = (stop: string) =>
+  act(() => {
+    const select = container.querySelector<HTMLSelectElement>("select")
+    const option = [...(select?.options ?? [])].find(
+      (one) => one.textContent === stop
+    )
+    if (select == null || option === undefined) throw new Error(`no ${stop}`)
+    select.value = option.value
+    select.dispatchEvent(new Event("change", { bubbles: true }))
+  })
+const cell = (thing: string, party = "claude") =>
+  container.querySelector<HTMLElement>(`[data-cell="${thing} ${party}"]`)
+/** The name of the rule that is open. */
+const title = () =>
+  container.querySelector('[aria-label="Rule"] h2')?.textContent
 const sentence = () => container.querySelector("[data-sentence]")?.textContent
 
 /** Rules from earlier settings, which the owner never chose: Email opens a little, the rest not. */
@@ -195,6 +215,18 @@ test("the one list says only what each default would change, in under 90 words",
   expect(container.querySelector("[aria-label^=About]")).toBeNull()
 })
 
+test("people who are not as they were last signed are listed beside the defaults", async () => {
+  const signed = accessRules({ ...earlier, groups: [ROWAN] })
+  const groups = [{ ...ROWAN, match: ["rowan@example.net"] }]
+  openGate(accessView({ ...due, rules: { ...earlier, groups }, signed }))
+  await show()
+  expect(
+    container.querySelector("[aria-label='People and topics']")?.textContent
+  ).toBe(
+    "Rowan Hale: changedAdded: rowan@example.netTaken out: rowan@example.com"
+  )
+})
+
 test("invariant: one passkey opens what is ticked, and nothing that is not", async () => {
   const get = stubPasskey(() => Promise.resolve(new FakeCredential()))
   const calls = openGate(due)
@@ -233,7 +265,7 @@ test("invariant: keeping things as they are is a tap, and opens nothing", async 
   expect(document.activeElement?.textContent).toBe("Kept as it was.")
   // Then the rules, as they are now.
   expect(sentence()).toBe(
-    "Claude gets nothing from email, and may change nothing."
+    "Claude gets nothing from email about any topic from anyone, and may change nothing."
   )
 })
 
@@ -308,7 +340,15 @@ test("a link opens the list, or one rule, and an unknown one the usual place", a
   expect(sentence()).toMatch(/^Claude gets a short summary of email/)
 })
 
-test("a link that names only who opens on everything they get", async () => {
+test("the way in from the memories opens their rule for Claude, which gets none of them", async () => {
+  openGate(accessView())
+  await show({ thing: "area:memories" })
+  expect(title()).toBe("Memories for Claude")
+  expect(sentence()).toBe("Claude gets nothing from memories about any topic.")
+  expect(cell("area:memories")?.getAttribute("aria-expanded")).toBe("true")
+})
+
+test("a link that names only who opens on the first area that gives them something", async () => {
   openGate(
     accessView({
       rules: accessRules({
@@ -318,13 +358,14 @@ test("a link that names only who opens on everything they get", async () => {
       }),
     })
   )
-  const node = (id: string) =>
-    container.querySelector(`[data-node="${id}"]`)?.getAttribute("aria-label")
   await show({ party: "lumo" })
-  // The first area that gives it something, and the graph asks what it gets.
   expect(sentence()).toMatch(/^Proton Lumo gets a short summary of documents/)
-  expect(node("area:docs")).toBe("Documents, A short summary")
-  expect(node("area:email")).toBe("Email, Nothing")
+  expect(cell("area:docs", "lumo")?.getAttribute("aria-label")).toBe(
+    "Documents for Proton Lumo, Short summary, your rule"
+  )
+  expect(cell("area:email", "lumo")?.getAttribute("aria-label")).toBe(
+    "Email for Proton Lumo, Nothing"
+  )
   act(() => root.render(null))
   await show({ party: "gemini" })
   expect(sentence()).toMatch(/^Gemini gets nothing from email/)
@@ -333,12 +374,29 @@ test("a link that names only who opens on everything they get", async () => {
   expect(sentence()).toMatch(/^Claude gets/)
 })
 
+test("a link with only a party shows what it may do with each sender", async () => {
+  openGate(
+    accessView({
+      rules: accessRules({
+        lines: [{ party: "eido", thing: "group:rowan-hale", act: 0 }],
+      }),
+    })
+  )
+  await show({ party: "eido" })
+  expect(cell("group:rowan-hale", "eido")?.getAttribute("aria-label")).toBe(
+    "Rowan Hale in Email for eido, Every word, your rule"
+  )
+  expect(cell("area:email", "eido")?.getAttribute("aria-label")).toBe(
+    "Email for eido, Every word, Some unasked"
+  )
+})
+
 test.each(["card", "full"] as const)(
   "a link to a rule opens that rule at %s size, and the new defaults stay a press away",
   async (size) => {
     openGate(due)
     await show({ thing: "area:todos", party: "claude" }, size)
-    expect(sentence()).toMatch(/^Claude gets every word of to-dos/)
+    expect(title()).toBe("To-dos for Claude")
     expect(container.querySelector("li label")).toBeNull()
     const rule = container.querySelector('[aria-label="Rule"]')
     expect(
@@ -348,7 +406,7 @@ test.each(["card", "full"] as const)(
     await press("See the new defaults")
     expect(container.querySelectorAll("li label")).toHaveLength(6)
     await press("See rules")
-    expect(sentence()).toMatch(/^Claude gets every word of to-dos/)
+    expect(title()).toBe("To-dos for Claude")
   }
 )
 
@@ -398,16 +456,11 @@ test("it is a card like any other in the chat, and keeps a draft when it grows",
       await Promise.resolve()
     })
   await chat("card")
-  await waitUntil(() => sentence() !== undefined, "the card never showed")
-  expect(sentence()).toMatch(/^eido works on to-dos/)
+  await waitUntil(() => title() !== undefined, "the card never showed")
+  expect(title()).toBe("To-dos for eido")
   // The chat draws the title.
   expect(container.querySelector("h1")).toBeNull()
-  const dial = container.querySelector('input[type="range"]')
-  act(() => {
-    dial?.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })
-    )
-  })
+  pickDial("Guarded")
   await chat("full")
   const bar = container.querySelector("[aria-label=Changes]")
   expect(bar?.textContent).toContain("Balanced to Guarded")
@@ -557,7 +610,7 @@ describe("a draft lives in the tab until it is saved or discarded", () => {
   })
 })
 
-test("a card draws fewer groups than the full size", async () => {
+test("a card has fewer groups than the full size", async () => {
   const groups = Array.from({ length: 20 }, (_, n) => ({
     id: `person-${String(n)}`,
     kind: "person" as const,
@@ -568,30 +621,51 @@ test("a card draws fewer groups than the full size", async () => {
   }))
   openGate(accessView({ rules: accessRules({ groups, lines: [] }) }))
   await show({}, "card")
-  expect(button("19 more")).toBeDefined()
+  expect(button("People and topics, 19 more")).toBeDefined()
   act(() => root.render(null))
   await show({}, "full")
   expect(button("15 more")).toBeDefined()
 })
 
-test("a card that draws every group has only the header's way to full size", async () => {
+test("a card says where people and topics are, also before there are any", async () => {
   openGate(accessView({ rules: accessRules({ groups: [], lines: [] }) }))
   await show({}, "card")
-  expect(
-    [...container.querySelectorAll("button")].filter((one) =>
-      /more$|control/i.test(one.textContent)
-    )
-  ).toEqual([])
+  expect(button("People and topics")).toBeDefined()
 })
 
 describe("in a card", () => {
+  test("a dial turned up before the new defaults are answered says that email stays shut", async () => {
+    const shut: GateAccessLine = {
+      party: "claude",
+      thing: "area:email",
+      see: 0,
+      hide: [],
+      act: 0,
+    }
+    openGate(
+      accessView({
+        rules: { ...earlier, lines: [...earlier.lines, shut] },
+        chosen: false,
+        review: true,
+      })
+    )
+    await show({}, "card")
+    await press("See rules")
+    expect(container.textContent).not.toContain("allows less")
+    pickDial("Balanced")
+    expect(container.textContent).toContain("Your rules allow less:")
+    // The way to open it, in the same change.
+    act(() => button("Email").click())
+    expect(title()).toBe("Email for Claude")
+  })
+
   const relax = (id: string) => suggestion({ id: id.repeat(64) })
   const has = (name: string) =>
     [...container.querySelectorAll("button")].some(
       (one) => one.textContent === name
     )
 
-  test("the dial, the graph and the rule are there, and the rest is one press away over the same draft", async () => {
+  test("the dial and the table are there, a cell opens its rule, and the rest is one press away over the same draft", async () => {
     openGate(accessView({ suggestions: [relax("b"), relax("c")] }))
     const open = vi.fn()
     const draw = (size: "card" | "full") => {
@@ -605,11 +679,13 @@ describe("in a card", () => {
       return settle()
     }
     await draw("card")
-    expect(container.querySelector('input[type="range"]')).not.toBeNull()
+    expect(container.querySelector("label")?.textContent).toBe("Main dial")
     expect(
-      container.querySelector('[aria-label="Access graph"]')
+      container.querySelector('table[aria-label="Who gets what"]')
     ).not.toBeNull()
-    expect(sentence()).toMatch(/^Claude gets a short summary of email/)
+    expect(title()).toBeUndefined()
+    act(() => cell("area:email")?.click())
+    expect(title()).toBe("Email for Claude")
     expect(
       container.querySelectorAll('[aria-label="Suggestions"] li')
     ).toHaveLength(1)
@@ -626,7 +702,7 @@ describe("in a card", () => {
     // A change made in the card is still waiting at full size.
     await press("Change the rule")
     expect(container.querySelector("[aria-label=Changes]")).not.toBeNull()
-    await press("2 more")
+    await press("People and topics, 2 more")
     expect(open).toHaveBeenCalledWith("access", {}, { full: true })
     await draw("full")
     expect(button("Stop all email for Claude")).toBeDefined()
@@ -636,7 +712,7 @@ describe("in a card", () => {
 
   test("invariant: what a passkey would open is said beside the button", async () => {
     openGate(accessView({ suggestions: [relax("b")] }))
-    await show()
+    await show({}, "card")
     await press("Change the rule")
     const changes = container.querySelector("[aria-label=Changes]")
     expect(changes?.textContent).toContain(
@@ -652,8 +728,8 @@ describe("in a card", () => {
 
   test("invariant: with more to open than the bar has room for, a list of all of it holds the button", async () => {
     openGate(accessView())
-    await show()
-    turn("End")
+    await show({}, "card")
+    pickDial("Relay")
     const signs = () => container.querySelectorAll("[data-strength]")
     expect(signs()).toHaveLength(0)
     await press("See all 6")
@@ -676,7 +752,8 @@ describe("in a card", () => {
   test("what goes on past a closed area is said beside the rule, and can be closed too", async () => {
     const rules = accessRules({ dial: 0 })
     const calls = openGate(accessView({ rules }))
-    await show()
+    await show({}, "card")
+    act(() => cell("area:email")?.click())
     expect(container.textContent).toContain(
       "Claude still gets every word about Garden in email"
     )
@@ -714,10 +791,10 @@ describe("in a card", () => {
       return settle()
     }
     await draw("card")
-    await press("3 more")
+    await press("People and topics, 3 more")
     expect(open).toHaveBeenCalledWith("access", {}, { full: true })
     const people = () =>
-      container.querySelectorAll('[data-node^="group:person"]').length
+      container.querySelectorAll('[data-thing^="group:person"]').length
     expect(people()).toBe(1)
     await draw("full")
     expect(people()).toBe(4)
@@ -725,7 +802,7 @@ describe("in a card", () => {
 
   test("rules that could not be checked say so", async () => {
     openGate(accessView({ verified: false }))
-    await show()
+    await show({}, "card")
     expect(container.querySelector("[role=alert]")?.textContent).toContain(
       "Your rules could not be checked"
     )
@@ -951,4 +1028,60 @@ test("an older eido says to update it, and offers nothing that cannot work", asy
     "eido on your Mac is out of date. Update it to set who gets what."
   )
   expect(container.querySelector("button")).toBeNull()
+})
+
+/**
+ * Rules of the first edition with the dial at its end, where the second gives Apple's model every
+ * area. The owner closed some of those to it with lines of their own.
+ */
+const closedToApple = (...areas: string[]) =>
+  accessRules({
+    dial: 5,
+    groups: [],
+    lines: areas.map((area) => ({
+      party: "apple",
+      thing: `area:${area}`,
+      see: 0,
+      hide: [],
+      act: 0,
+    })),
+  })
+const EVERY_AREA = ["email", "texts", "money", "docs", "calendar", "todos"]
+const ticked = () => ticks().map((tick) => tick.checked)
+
+test("invariant: an offer that reopens a line of the owner's starts unticked", async () => {
+  const tell = vi.fn()
+  stubOwnerGate({
+    "/access": json(
+      200,
+      accessView({ rules: closedToApple("email"), review: true })
+    ),
+  })
+  act(() =>
+    root.render(
+      <UnsavedWorkProvider value={tell}>
+        <AccessCard params={{}} size="full" />
+      </UnsavedWorkProvider>
+    )
+  )
+  await settle()
+  // Email is the first row.
+  expect(ticks()[0]?.closest("label")?.textContent).toContain("Email for")
+  expect(ticked()).toEqual([false, true, true, true, true, true])
+  // A list nobody touched is not unsaved work.
+  expect(tell).not.toHaveBeenCalled()
+  act(() => ticks()[0]?.click())
+  expect(tell).toHaveBeenLastCalledWith(expect.anything(), true)
+  act(() => ticks()[0]?.click())
+  expect(tell).toHaveBeenLastCalledWith(expect.anything(), false)
+})
+
+test("a list that only reopens lines of the owner's has nothing to allow until one is ticked", async () => {
+  openGate(accessView({ rules: closedToApple(...EVERY_AREA), review: true }))
+  await show()
+  expect(ticked()).toEqual([false, false, false, false, false, false])
+  expect(button("Allow").disabled).toBe(true)
+  expect(button("Keep as is").disabled).toBe(false)
+  act(() => ticks()[1]?.click())
+  expect(button("Allow with passkey").disabled).toBe(false)
 })

@@ -5,6 +5,7 @@ export const SCHEMA_VERSION = 0
 export * from "./generated/types"
 export {
   INTENT_KINDS,
+  MODEL_INTENT_KINDS,
   INTENT_PROMPT_TEXT,
   INTENT_RESULT_JSON_SCHEMA,
   extractionCandidatesJsonSchema,
@@ -34,6 +35,18 @@ export {
   validateGateConnectorConnectRequest,
   validateGateConnectorHealth,
   validateGateConnectorRemoved,
+  validateGateCleanFindRequest,
+  validateGateCleanFound,
+  validateGateCleanSaveRequest,
+  validateGateCleanShares,
+  validateGateCleanDeleteRequest,
+  validateGateCleanRestoreRequest,
+  validateGateCleanRestored,
+  validateCoreApiCleanNamesRequest,
+  validateCoreApiCleanNames,
+  validateGateCleanItem,
+  validateGateStandIns,
+  validateGateStandInsRequest,
   validateGateConnectorSettings,
   validateGateControlDenyReason,
   validateGateControlNarrow,
@@ -96,13 +109,22 @@ export {
   validateGateAccessValue,
   validateGateAccessInForce,
   validateGateAccessView,
+  validateGateAssistantChanges,
+  validateGateAssistantListening,
+  validateGateAssistantListeningStop,
+  validateGateOutsideReaders,
   validateGateAssistantLookFacts,
+  validateGateAssistantLookReplies,
   validateGateAssistantLookTexts,
   validatePasswordNotice,
   validatePasswordNoticeAnswer,
+  validatePasswordTidyRequest,
+  validatePasswordTidyResponse,
   validateGateAssistantAskAnswer,
   validateGateAssistantLink,
   validateGateAssistantReplyTracking,
+  validateGateAssistantSources,
+  validateGateAssistantTextTarget,
   validateGateAssistantWorkFailure,
   validateGateAssistantWorkPoll,
   validateGateEnrolmentCode,
@@ -115,6 +137,14 @@ export {
   validateGateLoginOptions,
   validateGateLoginRequest,
   validateGateMailFlagList,
+  validateGateMailEntries,
+  validateGateMailSortList,
+  validateMailSortChange,
+  validateGateMailSortListSaved,
+  validateGateMailSortIds,
+  validateGateMailSortSenders,
+  validateGateMailSortStatus,
+  validateGateMailSortUndoRequest,
   validateGateMailFolderList,
   validateGateMailFolderState,
   validateGateMailMessagePage,
@@ -176,7 +206,9 @@ export {
   validateGateSettingsToolsPrepared,
   validateGateSettingsToolsRequest,
   validateGateSettingsToolsSaved,
+  validateGateWebSessionCheck,
   validateGateWebSessionKey,
+  validateGateWebSessionLive,
   validateGatePassCheck,
   validateGatePassCompletion,
   validateGatePassItems,
@@ -201,12 +233,16 @@ export {
   validateGateSettingsView,
   validateGateToolCallAuditRequest,
   validateGateMessagesConversations,
+  validateGateMessagesPeople,
   validateGateMessagesPresent,
   validateGateMessagesPresentRequest,
+  validateGateMessagesSetup,
   validateGateMessagesSyncPage,
   validateGateMessagesSyncRequest,
+  validateMessagesReaderContacts,
   validateMessagesReaderConversations,
   validateMessagesReaderDoctor,
+  validateMessagesReaderNames,
   validateMessagesReaderPresent,
   validateMessagesReaderTail,
   validateMessagesReaderRequest,
@@ -252,8 +288,16 @@ export {
   validateCoreApiMailThread,
   validateCoreApiMailSenderRequest,
   validateCoreApiMailSenderResponse,
+  validateCoreApiCatchUp,
+  validateCoreApiCatchUpClearRequest,
+  validateCoreApiCatchUpClearResponse,
+  validateCoreApiCatchUpMessages,
+  validateCoreApiCatchUpUpdate,
   validateCoreApiMailArchiveRequest,
   validateCoreApiMailArchiveResponse,
+  validateCoreApiTextsWaiting,
+  validateCoreApiTextsClearRequest,
+  validateCoreApiTextsClearResponse,
   validateCoreApiAskLeanings,
   validateCoreApiConversationSearch,
   validateCoreApiConversationGet,
@@ -264,6 +308,12 @@ export {
   validateCoreApiCollection,
   validateCoreApiCollectionList,
   validateCoreApiCollectionRequest,
+  validateCoreApiMemory,
+  validateCoreApiMemoryList,
+  validateCoreApiMemoryChange,
+  validateCoreApiMemoryDelete,
+  validateCoreApiMemoryRequest,
+  validateCoreApiMemoryUndo,
   validateCoreApiCollectionUpdate,
   validateCoreApiCollectionMembersRequest,
   validateCoreApiAppleTargets,
@@ -289,16 +339,51 @@ export {
   validateAskFound,
   validateAskReader,
   validateCoreApiAskReaders,
-  validateStackDoctorReport,
   validateStackError,
   validateStackJobRequest,
   validateStackJobStatus,
   validateStackLoginItem,
   validateStackLoginItemRequest,
   validateStackModelList,
+  validateGateSetup,
+  validateGateUpdateCompletion,
+  validateGateUpdatePrepare,
+  validateSetupFacts,
+  validateSetupRecordRequest,
+  validateSetupRepairRequest,
+  validateSetupSettingsRequest,
+  validateStackSetup,
+  validateStackTrial,
+  validateStackUpdate,
+  validateStackUpdateStart,
+  validateWhatsNew,
   validateStackModelRequest,
   validateStackSettings,
   validateStackSettingsWrite,
+  validateCoreApiRoutineDraft,
+  validateCoreApiRoutineDraftRequest,
+  validateCoreApiRoutineRun,
+  validateCoreApiRoutineTry,
+  validateCoreApiRoutineTryRequest,
+  validateCoreApiRoutines,
+  validateGateIntentRoutine,
+  validateGateRoutine,
+  validateGateRoutineAlertRequest,
+  validateGateRoutineCheck,
+  validateGateRoutineCheckRequest,
+  validateGateRoutineInForce,
+  validateGateRoutineList,
+  validateGateRoutinePeople,
+  validateGateRoutineProposal,
+  validateGateRoutineProposeRequest,
+  validateGateRoutineSlot,
+  validateGateRoutineStep,
+  validateGateRoutineSuggestion,
+  validateGateRoutineSuggestionAnswer,
+  validateGateRoutineWhen,
+  validateGateRoutinesValue,
+  validateGateRoutinesView,
+  validateRoutineWhy,
 } from "./generated/validators"
 export { validateConnectorManifest } from "./manifest"
 export { manifestFacts } from "./manifest-facts"
@@ -312,6 +397,13 @@ export {
   isForbiddenSettingsTool,
   isSettingsProposalRoute,
 } from "./settings-tools"
+export {
+  MAX_OPEN_CONVERSATIONS,
+  messagesScope,
+  opensNoMore,
+  personHandle,
+} from "./messages-scope"
+export type { MessagesOpen } from "./messages-scope"
 export {
   HEADROOM_DEFAULT_PORT,
   HEADROOM_SOCKET_ENV,
@@ -401,6 +493,52 @@ export type {
   LoggerOptions,
   RecordOptions,
 } from "./log/record"
+export { CLEAN_DIAL_MAX, CLEAN_KINDS, cleanDetails } from "./access/details"
+export type { CleanDetailOptions } from "./access/details"
+export {
+  PASSWORD_REMOVED,
+  cleanItems,
+  cleanText,
+  lettersApart,
+  COMMON_LETTERS,
+  newLetters,
+  restoreText,
+  standIn,
+} from "./access/stand-ins"
+export type { CleanTable, RestoredText } from "./access/stand-ins"
+export { hasHidden, plainName, withoutHidden } from "./hidden-text"
+export {
+  TRIAL_ENV,
+  trialCommit,
+  trialReply,
+  trialRequested,
+} from "./stack-trial"
+export {
+  isListed,
+  listedName,
+  namesShown,
+  personIn,
+  personNumber,
+  personStandIn,
+  readPersonStandIn,
+} from "./access/people"
+export type { KnownPerson } from "./access/people"
+export {
+  REPLY_PREFIX,
+  UNSPACED,
+  hasWords,
+  isAfter,
+  isApart,
+  textKey,
+  isBefore,
+  isSubject,
+  isWritten,
+  readTitle,
+  wordsWritten,
+} from "./access/written"
+export { beforeQuote } from "./access/quoted"
+export { once } from "./access/once"
+export type { Between } from "./access/written"
 export {
   ACCESS_AREAS,
   ACCESS_DIAL,
@@ -435,8 +573,10 @@ export {
   accessChanges,
   accessRulesProblem,
   areaThing,
+  conversationThing,
   decide,
   groupAreas,
+  groupChanges,
   groupThing,
   itemThing,
   heldTo,
@@ -444,23 +584,40 @@ export {
   joinReading,
   noWider,
   parseThing,
-  seriesOf,
+  sameItem,
+  wholeId,
   opensAccess,
   widest,
 } from "./access/decide"
-export type { AccessChange, AccessDecision, AccessPlace } from "./access/decide"
+export type {
+  AccessChange,
+  AccessDecision,
+  AccessPlace,
+  GroupChange,
+} from "./access/decide"
 export { PERSONAL_DOMAINS, isPersonalDomain } from "./access/domains"
-export { groupsOf, lacksCountryCode, matchEntry } from "./access/groups"
+export {
+  foldPlace,
+  groupsOf,
+  isProviderEntry,
+  lacksCountryCode,
+  matchEntry,
+} from "./access/groups"
 export type { AccessFacts, AccessMatch } from "./access/groups"
 export {
+  HIDDEN,
+  PERSON_STAND_IN,
   findPrivate,
   foldText,
   askedFor,
   filedAs,
+  maskParts,
   holdsPassword,
+  likeStandIn,
   mentionsSecret,
   maskText,
   maskedText,
+  onlyNames,
   secretsOf,
   sensitiveText,
   sentences,
@@ -469,8 +626,10 @@ export type {
   AccessSegment,
   MaskOptions,
   MaskedItem,
+  PeopleOptions,
   SensitiveWords,
 } from "./access/mask"
+export { secretAsked } from "./access/answers"
 export {
   MOST_GIVEN,
   givenAway,
@@ -499,6 +658,7 @@ export {
   viewItem,
   withoutPlace,
   MOST_PLACE,
+  whoShown,
 } from "./access/view"
 export type { AccessItem, AccessItemView, SeeZone } from "./access/view"
 export {
@@ -512,8 +672,9 @@ export {
   areasInWords,
   hideInWords,
   levelWords,
-  shortLevelWords,
+  seeShort,
   possibleAreas,
+  repliesSentence,
   ruleSentence,
   seeInWords,
   seeWords,
@@ -535,5 +696,61 @@ export {
 } from "./access/outside"
 export type { OutsideItem, StandIns } from "./access/outside"
 export { unreadApps } from "./unread-apps"
+export {
+  APPROVAL_LASTS_MS,
+  KIND_LIFETIME,
+  LAPSE_REASONS,
+  isFinalLapse,
+  isLapseReason,
+  lapseOf,
+} from "./lifetimes"
+export type { Lifetime } from "./lifetimes"
 export { accessOffers, takeOffers } from "./access/review"
 export type { AccessOffer } from "./access/review"
+export * from "./setup/index"
+export {
+  addDays,
+  datesOnEarth,
+  daysBetween,
+  FIRST_ZONE,
+  isCalendarDate,
+  LAST_ZONE,
+  localDateTime,
+  localInstant,
+  localParts,
+  momentAt,
+  parseTime,
+} from "./local-time"
+export type { LocalParts } from "./local-time"
+export {
+  BRIEF_ROUTINE,
+  EVENT_RUNS_A_DAY,
+  FIRST_ROUTINES,
+  MOST_DAYS_BEFORE,
+  fromPeople,
+  mailEntryProblem,
+  routineProblem,
+  routinesProblem,
+} from "./routines/model"
+export { blanksProblem, dateInWords, fillBlanks } from "./routines/blanks"
+export type { BlankFacts } from "./routines/blanks"
+export {
+  dueEverywhere,
+  endedBy,
+  lastRun,
+  nextRun,
+  parseSlot,
+  routineSlot,
+  runsOn,
+} from "./routines/schedule"
+export type { RoutineRun } from "./routines/schedule"
+export {
+  ROUTINE_WHY_WORDS,
+  endsInWords,
+  ordinal,
+  routineSentence,
+  stepInWords,
+  timeInWords,
+  whenInWords,
+} from "./routines/words"
+export type { RoutineBlank, RoutinePart } from "./routines/words"

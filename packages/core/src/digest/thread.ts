@@ -60,17 +60,16 @@ export function loadThread(
   const messages: ThreadMessage[] = []
   const shaByMessageId = new Map<string, string>()
   for (const row of rows) {
-    const id =
-      typeof row["message_id"] === "string" && row["message_id"] !== ""
-        ? row["message_id"]
-        : typeof row["source_ref"] === "string"
-          ? row["source_ref"]
-          : row["sha256"]
+    // Two mails can have one Message-ID, and each cite names one mail.
+    const id = [row["message_id"], row["source_ref"], row["sha256"]].find(
+      (name): name is string =>
+        typeof name === "string" && name !== "" && !shaByMessageId.has(name)
+    )
     const body = row["body"]
     const inReplyTo = row["in_reply_to"]
     const sha256 = row["sha256"]
     if (
-      typeof id !== "string" ||
+      id === undefined ||
       typeof body !== "string" ||
       typeof sha256 !== "string"
     )

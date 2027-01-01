@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CoreApiCleanNamesRequest",
+  "description": "POST /clean/names: the text whose people, companies and places to look for on the Mac.",
+  "type": "object",
+  "properties": {
+    "text": {
+      "type": "string",
+      "maxLength": 40000,
+      "minLength": 1
+    }
+  },
+  "required": ["text"],
+  "additionalProperties": false
+}

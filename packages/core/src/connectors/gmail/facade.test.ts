@@ -182,13 +182,13 @@ describe("write verbs", () => {
     }
   )
 
-  test("covers every write verb in the manifest", () => {
+  test("covers every write verb in the manifest but sort", () => {
     const writes = gmailManifest(resolveGmailConfig())
       .operations.filter((op) => op.effect === "write")
       .map((op) => op.name)
-    expect([...WRITES.map(([verb]) => verb), "restore_trash"].sort()).toEqual(
-      writes.sort()
-    )
+    expect(
+      [...WRITES.map(([verb]) => verb), "restore_trash", "sort"].sort()
+    ).toEqual(writes.sort())
   })
 
   test("restore_trash requests a fresh gate proposal from the prior trash receipt", async () => {
@@ -235,12 +235,14 @@ describe("rationale", () => {
     }
   )
 
-  test("covers every write verb in the manifest", () => {
+  test("covers every write verb in the manifest that takes one", () => {
     const writes = gmailManifest(resolveGmailConfig())
       .operations.filter((op) => op.effect === "write")
       .map((op) => op.name)
     expect(WITH_NOTE.map(([verb]) => verb).sort()).toEqual(
-      writes.filter((name) => name !== "restore_trash").sort()
+      writes
+        .filter((name) => name !== "restore_trash" && name !== "sort")
+        .sort()
     )
   })
 
