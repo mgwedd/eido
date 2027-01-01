@@ -133,6 +133,13 @@ export async function parseMessage(
   }
 }
 
+/**
+ * What reads mail here: the version of postal-mime, and a number of our own. Raise the number with a
+ * change after which a message that could not be read might be. Each such message is then read once
+ * more (`unread.ts`).
+ */
+export const MAIL_PARSER = "postal-mime 4.0.8, eido 1"
+
 /** The kind of a message whose text could not be read. No part of Eido takes it for mail to act on. */
 export const UNREAD_MIME = "application/x-eido-mail-not-read"
 const UNREAD_TEXT =

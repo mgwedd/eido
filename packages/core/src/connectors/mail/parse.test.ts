@@ -1,7 +1,10 @@
+import { readFileSync } from "node:fs"
+import { createRequire } from "node:module"
 import { describe, expect, test } from "vitest"
 import { htmlToText, stripInvisible } from "./html-text"
 import { raw } from "../proton/memory-source.test-support"
 import {
+  MAIL_PARSER,
   UNREAD_MIME,
   attachmentText,
   isTextMime,
@@ -616,6 +619,16 @@ describe("readMessage", () => {
     )
     expect(parsed).toMatchObject(known)
   })
+})
+
+test("the parser is named by the version of postal-mime that is installed", () => {
+  const version = /^postal-mime (\S+),/.exec(MAIL_PARSER)?.[1]
+  expect(
+    readFileSync(
+      createRequire(import.meta.url).resolve("postal-mime/package.json"),
+      "utf8"
+    )
+  ).toContain(`"version": "${String(version)}"`)
 })
 
 describe("stripInvisible", () => {

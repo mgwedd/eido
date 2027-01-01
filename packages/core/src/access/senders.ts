@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util"
 import { isPersonalDomain, matchEntry } from "@eido/schemas"
 import type { AssistantWorkAccess } from "@eido/gate"
 import { asciiAddress } from "../connectors/mail/address"
+import { UNREAD_MIME } from "../connectors/mail/parse"
 import { sentMailUnknown } from "../connectors/mail/sent"
 import { senderKey } from "../mail/marks"
 import { automated } from "../obligations/replies"
@@ -307,6 +308,10 @@ export function createSenderReader(
     `SELECT count(*) AS n FROM documents d WHERE d.mime = 'message/rfc822'
        AND NOT EXISTS (SELECT 1 FROM mail_checks c WHERE c.sha256 = d.sha256)`
   )
+  // One of these that is read after all says more about its sender than its headers alone did.
+  const unread = db.prepare(
+    "SELECT count(*) AS n FROM documents WHERE mime = ?"
+  )
   const listed = db.prepare(
     `SELECT count(*) AS n FROM mail_sent s JOIN documents d ON d.sha256 = s.sha256
      WHERE d.ingested_at < ?`
@@ -367,6 +372,7 @@ export function createSenderReader(
         unasked()?.mails,
         listed.get(unasked()?.asOf ?? "")?.["n"],
         unchecked.get()?.["n"],
+        unread.get(UNREAD_MIME)?.["n"],
         ...["mail_sent", "mail_sender_marks"].map((table) => {
           const row = db
             .prepare(`SELECT count(*) AS n, max(rowid) AS last FROM ${table}`)

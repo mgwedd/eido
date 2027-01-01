@@ -12,7 +12,10 @@ import {
   type GateAccessView,
 } from "@eido/schemas"
 import AccessCard from "../components/access/access-card"
-import { OpenThingProvider } from "../components/things/context"
+import {
+  OpenThingProvider,
+  UnsavedWorkProvider,
+} from "../components/things/context"
 import { keepAccessDraft } from "../lib/access/kept-draft"
 import { clearUserCaches } from "../lib/clear-user-caches"
 import { ASK_AFTER_MS } from "../hooks/use-asked"
@@ -618,6 +621,31 @@ test("a card says where people and topics are, also before there are any", async
 })
 
 describe("in a card", () => {
+  test("a dial turned up before the new defaults are answered says that email stays shut", async () => {
+    const shut: GateAccessLine = {
+      party: "claude",
+      thing: "area:email",
+      see: 0,
+      hide: [],
+      act: 0,
+    }
+    openGate(
+      accessView({
+        rules: { ...earlier, lines: [...earlier.lines, shut] },
+        chosen: false,
+        review: true,
+      })
+    )
+    await show({}, "card")
+    await press("See rules")
+    expect(container.textContent).not.toContain("allows less")
+    pickDial("Balanced")
+    expect(container.textContent).toContain("Your rules allow less:")
+    // The way to open it, in the same change.
+    act(() => button("Email").click())
+    expect(title()).toBe("Email for Claude")
+  })
+
   const relax = (id: string) => suggestion({ id: id.repeat(64) })
   const has = (name: string) =>
     [...container.querySelectorAll("button")].some(
@@ -987,4 +1015,60 @@ test("an older eido says to update it, and offers nothing that cannot work", asy
     "eido on your Mac is out of date. Update it to set who gets what."
   )
   expect(container.querySelector("button")).toBeNull()
+})
+
+/**
+ * Rules of the first edition with the dial at its end, where the second gives Apple's model every
+ * area. The owner closed some of those to it with lines of their own.
+ */
+const closedToApple = (...areas: string[]) =>
+  accessRules({
+    dial: 5,
+    groups: [],
+    lines: areas.map((area) => ({
+      party: "apple",
+      thing: `area:${area}`,
+      see: 0,
+      hide: [],
+      act: 0,
+    })),
+  })
+const EVERY_AREA = ["email", "texts", "money", "docs", "calendar", "todos"]
+const ticked = () => ticks().map((tick) => tick.checked)
+
+test("invariant: an offer that reopens a line of the owner's starts unticked", async () => {
+  const tell = vi.fn()
+  stubOwnerGate({
+    "/access": json(
+      200,
+      accessView({ rules: closedToApple("email"), review: true })
+    ),
+  })
+  act(() =>
+    root.render(
+      <UnsavedWorkProvider value={tell}>
+        <AccessCard params={{}} size="full" />
+      </UnsavedWorkProvider>
+    )
+  )
+  await settle()
+  // Email is the first row.
+  expect(ticks()[0]?.closest("label")?.textContent).toContain("Email for")
+  expect(ticked()).toEqual([false, true, true, true, true, true])
+  // A list nobody touched is not unsaved work.
+  expect(tell).not.toHaveBeenCalled()
+  act(() => ticks()[0]?.click())
+  expect(tell).toHaveBeenLastCalledWith(expect.anything(), true)
+  act(() => ticks()[0]?.click())
+  expect(tell).toHaveBeenLastCalledWith(expect.anything(), false)
+})
+
+test("a list that only reopens lines of the owner's has nothing to allow until one is ticked", async () => {
+  openGate(accessView({ rules: closedToApple(...EVERY_AREA), review: true }))
+  await show()
+  expect(ticked()).toEqual([false, false, false, false, false, false])
+  expect(button("Allow").disabled).toBe(true)
+  expect(button("Keep as is").disabled).toBe(false)
+  act(() => ticks()[1]?.click())
+  expect(button("Allow with passkey").disabled).toBe(false)
 })

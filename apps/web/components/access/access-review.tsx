@@ -7,6 +7,7 @@ import {
   hideInWords,
   takeOffers,
   type AccessConfirm,
+  type AccessOffer,
   type GateAccessValue,
   type GateAccessView,
 } from "@eido/schemas"
@@ -31,6 +32,9 @@ import {
   offeredTo,
   offerRow,
 } from "@/lib/access/changes"
+
+/** Nothing of the owner's is opened again unless they tick it themselves. */
+const startsTicked = (offer: AccessOffer) => !offer.setsAside
 
 /**
  * The one list of what eido's newest defaults would open (ADR 0023). Every line says only what
@@ -69,7 +73,10 @@ export function AccessReview({
     () => accessOffers(rules, chosen, parties),
     [rules, chosen, parties]
   )
-  const [left, setLeft] = React.useState<ReadonlySet<string>>(new Set())
+  // What the owner ticked or unticked themselves. The rest starts as `startsTicked` says.
+  const [answers, setAnswers] = React.useState<ReadonlyMap<string, boolean>>(
+    new Map()
+  )
   const [busy, setBusy] = React.useState<"open" | "keep" | null>(null)
   const [notice, setNotice] = React.useState<BarNotice | null>(null)
   /**
@@ -78,8 +85,13 @@ export function AccessReview({
    */
   const [signed, setSigned] = React.useState(false)
   const picked = React.useMemo(
-    () => offers.filter((offer) => !left.has(offer.id)),
-    [offers, left]
+    () =>
+      offers.filter((offer) => answers.get(offer.id) ?? startsTicked(offer)),
+    [offers, answers]
+  )
+  const ticked = new Set(picked.map((offer) => offer.id))
+  const touched = offers.some(
+    (offer) => ticked.has(offer.id) !== startsTicked(offer)
   )
   const opened = React.useMemo(
     () =>
@@ -93,7 +105,7 @@ export function AccessReview({
   )
   const none = picked.length === 0
   // Once the gate wants the passkey, the list starts with nothing ticked.
-  useUnsavedWork(signed ? !none : left.size > 0)
+  useUnsavedWork(signed ? !none : touched)
   const strength =
     signed ||
     (!none && saveStrength(view, changesOf(rules, opened)) === "passkey")
@@ -111,7 +123,7 @@ export function AccessReview({
     if (outcome.status === "stale") onStale(outcome.view)
     if (outcome.status === "opens") {
       setSigned(true)
-      setLeft(new Set(offers.map((offer) => offer.id)))
+      setAnswers(new Map(offers.map((offer) => [offer.id, false])))
     }
     setNotice(noticeOf(outcome, (next) => settle(next, what)))
   }
@@ -165,14 +177,11 @@ export function AccessReview({
                   <label className="flex min-h-11 cursor-pointer items-start gap-3 py-2.5 text-sm">
                     <Checkbox
                       className="mt-0.5"
-                      checked={!left.has(row.id)}
+                      checked={ticked.has(row.id)}
                       disabled={busy !== null}
-                      onCheckedChange={(on) => {
-                        const next = new Set(left)
-                        if (on) next.delete(row.id)
-                        else next.add(row.id)
-                        setLeft(next)
-                      }}
+                      onCheckedChange={(on) =>
+                        setAnswers(new Map(answers).set(row.id, on === true))
+                      }
                     />
                     <span className="min-w-0">
                       <span className="font-medium">{row.name}:</span>{" "}

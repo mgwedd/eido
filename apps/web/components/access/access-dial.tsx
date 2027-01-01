@@ -77,7 +77,7 @@ export function AccessDial({
 }: {
   saved: GateAccessRules
   draft: GateAccessRules
-  /** In a card: where it stands as a list to pick from, and how many rules differ. */
+  /** In a card: where it stands as a list to pick from, how many rules differ and which hold back. */
   compact?: boolean
   onEdit: EditRules
   onRelease: () => void
@@ -118,6 +118,8 @@ export function AccessDial({
             and {own === 1 ? "1 rule" : `${String(own)} rules`} of yours
           </span>
         )}
+        {/* Without this a dial turned up reads as if everything opened with it. */}
+        <Beside label="less" pairs={held} {...beside} />
       </div>
     )
   }
