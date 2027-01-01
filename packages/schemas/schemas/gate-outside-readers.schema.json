@@ -28,7 +28,7 @@
           },
           "reads": {
             "type": "array",
-            "maxItems": 6,
+            "maxItems": 7,
             "description": "The areas it gets something of, each with the most any item of it gives. What is hidden from it is in the rules.",
             "items": {
               "title": "GateOutsideShare",

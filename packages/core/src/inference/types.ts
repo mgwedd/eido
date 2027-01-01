@@ -95,8 +95,6 @@ export interface InferenceResult {
 
 export interface CompleteOptions {
   signal?: AbortSignal
-  /** The vendors this call may go to, of those the signed list names. Unset, the list alone decides. */
-  outside?: readonly string[]
   /**
    * Hears each piece of reply text as llama-server generates it. Apple's model returns whole
    * replies and never calls it. A request that the small model could not answer streams from the

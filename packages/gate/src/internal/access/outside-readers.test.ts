@@ -135,6 +135,31 @@ describe("GET /access/outside", () => {
     ])
   })
 
+  it("names a reader that every area is open to, memories too", async () => {
+    const areas = [
+      "email",
+      "texts",
+      "money",
+      "docs",
+      "calendar",
+      "todos",
+      "memories",
+    ]
+    signRules(
+      open(...areas.map((area) => ({ party: "openai", area, see: 100 })))
+    )
+    await vault.set(vendorKeyEntry("openai"), "key")
+    chooseModel("openai", "model-a")
+    expect(await readers()).toEqual([
+      {
+        party: "openai",
+        name: "OpenAI",
+        asked: true,
+        reads: areas.map((area) => ({ area, see: 100 })),
+      },
+    ])
+  })
+
   it("names no model that only a count is open to, since none is asked with one", async () => {
     signRules(open({ party: "openai", area: "email", see: 10 }))
     await vault.set(vendorKeyEntry("openai"), "key")
