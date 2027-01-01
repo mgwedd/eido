@@ -451,6 +451,7 @@ describe("the offers of the newest defaults", () => {
           party,
           area: "email" as const,
           ...level,
+          setsAside: false,
         }))
       )
     expect(to("claude", "claude")).toBe("Claude")
@@ -466,6 +467,7 @@ describe("the offers of the newest defaults", () => {
         area: "email",
         before: LEVEL(0),
         after: LEVEL(see),
+        setsAside: false,
       })
     expect(offer("eido", 0)).toEqual({
       name: "Email for eido",

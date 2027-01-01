@@ -23,7 +23,9 @@ import {
   recordSentSenders,
 } from "../mail/sent"
 import { refreshInboxState } from "../mail/inbox-state"
-import { readProtonInboxState } from "./inbox-state"
+import { answerOf, noteParser, unreadTurn } from "../mail/unread"
+import type { Place } from "../mail/unread"
+import { readProtonInboxState, sourceRef } from "./inbox-state"
 import { callSource } from "./source"
 import type { ProtonMailSource } from "./source"
 import { healthAwareSyncRunner } from "../health-aware-sync"
@@ -494,13 +496,98 @@ export async function syncFolder(
   return { folder, inserted, skipped, resynced }
 }
 
+/** Entries are who and where, with no content, so a page of them is large. */
+const ENTRIES = 500
+/** Most pages of entries one sync goes through to find mail that is to be read again. */
+const PAGES_PER_SYNC = 10
+/** Most messages it fetches for that: anyone can put the Message-ID of another mail on theirs. */
+const FETCHES_PER_SYNC = 50
+
+/**
+ * Reads mail again that an earlier parser could not read (`mail/unread.ts`). The index does not
+ * keep where a mail lies, so the synced folders are gone through, some pages in each sync. A mail is
+ * the stored one when it has the same bytes.
+ */
+async function readUnread(
+  db: DatabaseSync,
+  source: ProtonMailSource,
+  folders: readonly string[],
+  accountRef: string,
+  { parser, onIngested }: SyncOptions
+): Promise<void> {
+  const turn = await unreadTurn(db, { source: CONNECTOR, accountRef })
+  if (turn === undefined) return
+  const knownDomains = correspondentDomains(db, CONNECTOR)
+  let wanted = turn.wanted()
+  const left = turn.at()
+  let at =
+    left !== undefined && folders.includes(left.folder) ? left : undefined
+  let fetches = 0
+  for (let pages = 0; pages < PAGES_PER_SYNC; pages++) {
+    const place: Place = at ?? { folder: folders[0] ?? "", from: 1 }
+    const { folder, from } = place
+    const listed = await answerOf(() =>
+      source.listEntries(folder, from, ENTRIES)
+    )
+    if (listed === undefined) return
+    const { uidValidity, entries, next } = listed.value
+    if (place.uidValidity !== undefined && place.uidValidity !== uidValidity) {
+      // The server renumbered the folder: the UID to go on from means nothing.
+      at = { folder, from: 1 }
+      await turn.goOnAt(at)
+      continue
+    }
+    for (const { uid, messageId } of entries) {
+      const id = messageId === null ? null : await sourceRef(messageId)
+      const unnamed = `proton:${folder}:${uidValidity}:${String(uid)}`
+      const named = wanted.filter((mail) =>
+        mail.messageId === null
+          ? mail.sourceRef === unnamed
+          : mail.messageId === id
+      )
+      if (named.length === 0) continue
+      if (fetches === FETCHES_PER_SYNC) {
+        await turn.goOnAt({ folder, uidValidity, from: uid })
+        return
+      }
+      fetches++
+      const page = await answerOf(() => source.fetchRaw(folder, uid, 1))
+      if (page === undefined) return
+      const raw = page.value.messages.find((one) => one.uid === uid)?.raw
+      if (raw === undefined) continue
+      const digest = sha256(raw)
+      const mail = named.find((one) => one.sha256 === digest)
+      if (mail === undefined) continue
+      // Put together as a sync does it. It keeps the reference it is stored under, and they get the
+      // entity that the mail is stored with.
+      const again = await readMail(raw, folder, unnamed)
+      const documents = [
+        mailDocument(again, again.ref, "", accountRef, knownDomains),
+        ...(await attachmentDocuments(again, again.ref, "", parser)),
+      ]
+      if (await turn.settle(mail, documents)) onIngested?.(documents)
+      wanted = turn.wanted()
+    }
+    const following = folders[folders.indexOf(folder) + 1]
+    if (wanted.length === 0 || (next === null && following === undefined)) {
+      await turn.finish()
+      return
+    }
+    at =
+      next === null
+        ? { folder: following ?? "", from: 1 }
+        : { folder, uidValidity, from: next }
+    await turn.goOnAt(at)
+  }
+}
+
 /**
  * Syncs every configured folder in order. The first typed failure (`auth_failed`,
  * `handshake_failed`, `busy`, gate unavailable) stops the run: the same bad credentials are not retried per
  * folder or in a loop. Health (#24) decides when to try again.
  *
- * Afterwards it reads which mail is unread and still in the inbox (#1424); that read failing does
- * not fail the sync.
+ * Afterwards it reads mail again that an earlier parser could not read, and then which mail is unread
+ * and still in the inbox (#1424); that read failing does not fail the sync.
  */
 export async function syncProton(
   db: DatabaseSync,
@@ -510,6 +597,7 @@ export async function syncProton(
   options: SyncOptions = {}
 ): Promise<FolderSyncResult[]> {
   const account: IngestAccount = { accountRef: config.username, entities }
+  await noteParser(db, { source: CONNECTOR, accountRef: account.accountRef })
   const results: FolderSyncResult[] = []
   for (const folder of config.folders) {
     results.push(
@@ -519,6 +607,7 @@ export async function syncProton(
     if (folder === PROTON_SENT_FOLDER)
       await writeQueueFor(db).run(() => markSentComplete(db, CONNECTOR))
   }
+  await readUnread(db, source, config.folders, account.accountRef, options)
   await refreshInboxState(db, CONNECTOR, account.accountRef, (now) =>
     readProtonInboxState(db, source, account.accountRef, now)
   )

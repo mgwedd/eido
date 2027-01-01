@@ -117,7 +117,7 @@ import { firstCard, setupWasShown } from "@/lib/setup/first-card"
 import { serviceWorkers } from "@/lib/service-worker"
 import { ASK_INPUT_ID, isDialogOpen } from "@/lib/shortcuts"
 import { saveTextDraft, useTextDraft } from "@/lib/text-draft"
-import { NO_WORDS, type Words } from "@/lib/typed-words"
+import { NO_WORDS, wordsUnder, type Words } from "@/lib/typed-words"
 import {
   canOpen,
   openedThing,
@@ -653,6 +653,8 @@ export function AskView() {
     controller: AbortController
     askId: string
     stopped: boolean
+    /** What was in the box when it was stopped, and is under its words there. */
+    under?: Words
     /** Ends the wait for a stopped question's answer. */
     giveUp?: ReturnType<typeof setTimeout>
   }>(undefined)
@@ -666,6 +668,8 @@ export function AskView() {
   const threadId = log.thread
   // The thread list: undefined until core answers. A failed list leaves the main chat alone.
   const [threadList, setThreadList] = React.useState<readonly Thread[]>()
+  const [threadsRead, setThreadsRead] =
+    React.useState<Chat["threadsRead"]>("loading")
   const [listAttempt, setListAttempt] = React.useState(0)
   // A conversation asked for by address, opened once the list has it, and the card to open there.
   const wantedThread = React.useRef<{ id: string; thing: OpenThing | null }>(
@@ -909,14 +913,15 @@ export function AskView() {
       setThreadList((known) =>
         loaded.status === "ready" ? list : (known ?? list)
       )
+      setThreadsRead((was) => (was === "ready" ? was : loaded.status))
       openWanted(list)
     })
     return () => controller.abort()
   }, [listAttempt])
-  const reloadThreads = React.useCallback(
-    () => setListAttempt((n) => n + 1),
-    []
-  )
+  const reloadThreads = React.useCallback(() => {
+    setThreadsRead((was) => (was === "ready" ? was : "loading"))
+    setListAttempt((n) => n + 1)
+  }, [])
   const retryTranscript = () => {
     // A list that could not be read is asked for again with the conversation.
     reloadThreads()
@@ -1037,7 +1042,9 @@ export function AskView() {
     clearTimeout(asking.giveUp)
     if (asking.stopped) {
       if (controller.signal.aborted || loaded.status !== "ready") return
-      if (inBox.current.text === asked) putWords(NO_WORDS)
+      const under = asking.under ?? NO_WORDS
+      if (inBox.current.text === wordsUnder({ text: asked, typed }, under).text)
+        putWords(under)
     } else if (lock.current === asking) {
       running.current = undefined
       lock.current = undefined
@@ -1049,15 +1056,11 @@ export function AskView() {
       if (proposalResult !== undefined) settle.current(asked, proposalResult)
     } else if (loaded.reason === "unauthenticated") {
       // Back in the box after signing in, before anything typed since.
-      const since = inBox.current
-      saveTextDraft("ask", {
-        text: [asked, since.text].filter(Boolean).join("\n"),
-        typed: typed && since.typed,
-      })
+      saveTextDraft("ask", wordsUnder({ text: asked, typed }, inBox.current))
       goToUnlock()
     } else if (loaded.reason === "network") {
-      // Kept for a reload until core is known to have it; the box itself stays empty.
-      saveTextDraft("ask", { text: asked, typed })
+      // Kept for a reload until core is known to have it; the box itself stays as it is.
+      saveTextDraft("ask", wordsUnder({ text: asked, typed }, inBox.current))
       show({
         status: "dropped",
         question: asked,
@@ -1116,6 +1119,7 @@ export function AskView() {
     if (running.current !== undefined) {
       const { controller, askId } = running.current
       running.current.stopped = true
+      running.current.under = input
       running.current.giveUp = setTimeout(
         () => controller.abort(),
         STOPPED_ANSWER_MS
@@ -1126,7 +1130,7 @@ export function AskView() {
     lock.current = undefined
     const { question, text, found } = latest.turn
     const words = askedWords(latest.turn)
-    putWords(words)
+    putWords(wordsUnder(words, input))
     dispatch(
       text === undefined || text === ""
         ? { type: "drop-turn", id: latest.id }
@@ -1228,6 +1232,7 @@ export function AskView() {
 
   const chat: Chat = {
     threads,
+    threadsRead,
     threadId,
     selectThread,
     reloadThreads,
@@ -1326,8 +1331,9 @@ export function AskView() {
               const words = { text: question, typed: false }
               leaveFull()
               inCard.current = false
-              // A question already in flight keeps its turn: the words wait in the box.
-              if (busy || offline || thread.archived) putWords(words)
+              // What cannot be asked now waits in the box, under what the owner has there.
+              if (busy || offline || thread.archived)
+                putWords(wordsUnder(input, words))
               else void submit(words)
             }}
           />

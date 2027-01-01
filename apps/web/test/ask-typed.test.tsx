@@ -199,10 +199,10 @@ test.each([
   ]
   await edit(type, "I like tea")
   await send()
-  // What is in the box meanwhile is another matter.
-  await edit(type === "insertText" ? "insertFromPaste" : "insertText", "Hi")
   await press("Retry")
   expect(readTextDraft("ask").typed).toBe(type === "insertText")
+  // What is in the box meanwhile is another matter.
+  await edit(type === "insertText" ? "insertFromPaste" : "insertText", "Hi")
   await press("Ask again")
   expect(asked).toEqual([sent, sent, sent])
   expect(box().value).toBe("Hi")

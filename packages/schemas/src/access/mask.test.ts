@@ -949,6 +949,71 @@ describe("amounts and dates with their ends", () => {
   })
 })
 
+describe("a date written as 2026-12-30", () => {
+  it.each([
+    "Lease ends 2026-12-30",
+    "2026-12-30",
+    "Leap day 2028-02-29.",
+    "Call 2026-12-30 09:15",
+    "Away 2026-12-30 2027-01-02",
+    "notes (2026-12-30), then lunch",
+    "2026-12-30 minutes.pdf",
+  ])("stays with numbers hidden and dates shown: %s", (text) => {
+    expect(mask(text, ["numbers"])).toBe(text)
+  })
+
+  it.each([
+    ["Lease ends 2026-12-30", "Lease ends [hidden]"],
+    ["Start 2026-12-30T09:15:00Z", "Start [hidden]"],
+  ])("is hidden with dates, numbers hidden or not: %s", (text, masked) => {
+    expect(mask(text, ["when"])).toBe(masked)
+    expect(mask(text, ["numbers", "when"])).toBe(masked)
+  })
+
+  it.each([
+    // No such day.
+    ["Lease 2026-13-45", "2026-13-45"],
+    ["Lease 2026-02-30", "2026-02-30"],
+    ["Lease 2027-02-29", "2027-02-29"],
+    ["Lease 1234-12-30", "1234-12-30"],
+    // Said to be a number.
+    ["Account 2026-12-30", "2026-12-30"],
+    ["a/c 2026-12-30", "2026-12-30"],
+    // Part of something longer.
+    ["Paid from 48 2026-12-30 21", "2026-12-30"],
+    ["Paid from 4111 2026-12-30", "4111"],
+    ["Paid from 2026-12-30 4821", "4821"],
+    ["Paid from 2026-12-30-4821", "4821"],
+    ["Paid from 4821-2026-12-30", "4821"],
+    ["Paid from 992026-12-30", "992026"],
+    ["Paid from 2026-12-3077", "3077"],
+    ["Paid from 2026-12-30\u200B4821", "4821"],
+    ["Parcel AB-2026-12-30", "2026-12-30"],
+    ["Parcel 2026-12-30-AB7", "AB7"],
+    ["Parcel 2026-12-30T48213", "48213"],
+    // Another number.
+    ["Paid from 12345678 on 2026-12-30", "12345678"],
+    ["Paid from 1234-5678-9012", "1234-5678-9012"],
+  ])("does not let a number through: %s", (text, number) => {
+    expect(mask(text, ["numbers"])).not.toContain(number)
+  })
+
+  it("does not let a phone number through", () => {
+    const text = "Ring 202-555-0142 or 020 2612 3045 by 2026-12-30"
+    expect(mask(text, ["numbers", "contact"])).toBe(
+      "Ring [hidden] or [hidden] by 2026-12-30"
+    )
+  })
+
+  it.each(["Your sign-in code is 2026-12-30", "Password: 2026-12-30"])(
+    "invariant: is hidden as a password or a code, whatever the rules say: %s",
+    (text) => {
+      expect(mask(text)).not.toContain("2026")
+      expect(mask(text, ["numbers"])).not.toContain("2026")
+    }
+  )
+})
+
 describe("sensitiveText", () => {
   const words = { terms, flags: ["\\d{12,}", "(", "[a-z]+@[a-z]+"] }
 

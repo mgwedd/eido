@@ -7,6 +7,8 @@ import { performSignOut } from "@/lib/auth/sign-out"
 /** What the Past chats card asks of the chat it is in. */
 export type Chat = {
   threads: readonly Thread[]
+  /** Whether that is the whole list. Until core gave one, `threads` holds the main chat alone. */
+  threadsRead: "loading" | "error" | "ready"
   threadId: string
   /** Moves the chat to another conversation. */
   selectThread: (id: string) => void

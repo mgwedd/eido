@@ -8,7 +8,10 @@ import { useChat } from "@/components/ask-chat"
 import { LeaningsView } from "@/components/ask-leanings"
 import { AskSearchView } from "@/components/ask-search"
 import { ThreadList } from "@/components/ask-threads"
+import { ReadProblem } from "@/components/day-section"
+import { LoadingRows } from "@/components/list-parts"
 import { useOpenThing, type ThingProps } from "@/components/things/context"
+import { useRetryOnReturn } from "@/hooks/use-refresh-on-return"
 
 /** How many conversations the card lists before the rest move to full size. */
 const SHORT = 5
@@ -18,8 +21,10 @@ export default function ChatsCard({ params, size }: ThingProps) {
   const chat = useChat()
   const open = useOpenThing()
   const [leanings, setLeanings] = React.useState(false)
-  const { threads, threadId, selectThread, reloadThreads, focusBox } = chat
+  const { threads, threadsRead, threadId, selectThread } = chat
+  const { reloadThreads, focusBox } = chat
   React.useEffect(() => reloadThreads(), [reloadThreads])
+  useRetryOnReturn(threadsRead === "error", reloadThreads)
   const names = React.useMemo(
     () =>
       new Map(
@@ -46,6 +51,12 @@ export default function ChatsCard({ params, size }: ThingProps) {
         : {})}
     >
       <ThreadList list={listed} openId={threadId} onSelect={selectThread} />
+      {threadsRead === "loading" && (
+        <LoadingRows label="Loading chats…" rows={2} />
+      )}
+      {threadsRead === "error" && (
+        <ReadProblem text="Couldn't load your chats." onRetry={reloadThreads} />
+      )}
       <div className="flex flex-wrap gap-2">
         {more > 0 && (
           <Button

@@ -6,7 +6,7 @@ import {
 } from "../profile/migration"
 
 export const DEFAULT_DB_PATH = "eido-data.db"
-export const SCHEMA_VERSION = 35
+export const SCHEMA_VERSION = 36
 
 export const MIGRATIONS: readonly string[] = [
   // v1: documents, FTS5 index, name keys, sync cursors
@@ -944,6 +944,50 @@ CREATE TABLE catch_up_batches (
   // and date.
   `
 ALTER TABLE mail_message_facts ADD COLUMN content_hash TEXT CHECK (length(content_hash) = 64);
+`,
+  // v36: a mail that could not be read is read again after an update of the parser (#1543), and
+  // what was kept of it, its headers alone, gives way to the whole mail under the same id. So for
+  // such a mail only, the rows can be deleted; the foreign keys see to it that its document comes
+  // back in the same transaction. Once it was read it is as immutable as any other.
+  `
+DROP TRIGGER documents_no_delete;
+CREATE TRIGGER documents_no_delete BEFORE DELETE ON documents
+WHEN OLD.mime <> 'application/x-eido-mail-not-read'
+BEGIN SELECT RAISE(ABORT, 'documents are immutable'); END;
+DROP TRIGGER document_text_no_delete;
+CREATE TRIGGER document_text_no_delete BEFORE DELETE ON document_text
+WHEN NOT EXISTS (
+  SELECT 1 FROM documents d WHERE d.sha256 = OLD.sha256 AND d.mime = 'application/x-eido-mail-not-read'
+)
+BEGIN SELECT RAISE(ABORT, 'document text is immutable'); END;
+CREATE TRIGGER document_text_ad AFTER DELETE ON document_text
+BEGIN
+  INSERT INTO document_fts(document_fts, rowid, title, body) VALUES ('delete', old.rowid, old.title, old.body);
+END;
+DROP TRIGGER mail_addresses_no_delete;
+CREATE TRIGGER mail_addresses_no_delete BEFORE DELETE ON mail_addresses
+WHEN NOT EXISTS (
+  SELECT 1 FROM documents d WHERE d.sha256 = OLD.sha256 AND d.mime = 'application/x-eido-mail-not-read'
+)
+BEGIN SELECT RAISE(ABORT, 'mail addresses are immutable'); END;
+DROP TRIGGER mail_message_facts_no_delete;
+CREATE TRIGGER mail_message_facts_no_delete BEFORE DELETE ON mail_message_facts
+WHEN NOT EXISTS (
+  SELECT 1 FROM documents d WHERE d.sha256 = OLD.sha256 AND d.mime = 'application/x-eido-mail-not-read'
+)
+BEGIN SELECT RAISE(ABORT, 'mail message facts are immutable'); END;
+DROP TRIGGER mail_message_signals_no_delete;
+CREATE TRIGGER mail_message_signals_no_delete BEFORE DELETE ON mail_message_signals
+WHEN NOT EXISTS (
+  SELECT 1 FROM documents d WHERE d.sha256 = OLD.sha256 AND d.mime = 'application/x-eido-mail-not-read'
+)
+BEGIN SELECT RAISE(ABORT, 'mail message signals are immutable'); END;
+DROP TRIGGER mail_checks_no_delete;
+CREATE TRIGGER mail_checks_no_delete BEFORE DELETE ON mail_checks
+WHEN NOT EXISTS (
+  SELECT 1 FROM documents d WHERE d.sha256 = OLD.sha256 AND d.mime = 'application/x-eido-mail-not-read'
+)
+BEGIN SELECT RAISE(ABORT, 'mail checks are immutable'); END;
 `,
 ]
 

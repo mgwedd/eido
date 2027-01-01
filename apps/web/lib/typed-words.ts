@@ -3,6 +3,18 @@ export type Words = { text: string; typed: boolean }
 
 export const NO_WORDS: Words = { text: "", typed: true }
 
+/** What is in a box with more words under it, so that neither replaces the other. */
+export function wordsUnder(above: Words, below: Words): Words {
+  if (above.text.trim() === "") return below
+  // The same words again, for example a second press, are there already.
+  if (below.text === "" || `\n${above.text}`.endsWith(`\n${below.text}`))
+    return above
+  return {
+    text: `${above.text}\n${below.text}`,
+    typed: above.typed && below.typed,
+  }
+}
+
 /** The words in a text box, with what its undo can bring back. */
 export type BoxWords = Words & {
   /** Since it opened it held typed words only, so an undo brings back no others. */

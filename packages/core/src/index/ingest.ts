@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
+import { UNREAD_MIME } from "../connectors/mail/parse"
 import type { MailSignal } from "./mail-signals"
 import { pageOffsetsInBody } from "./page-offsets"
 import type { PageText } from "./page-offsets"
@@ -269,11 +270,26 @@ function insertDocument(
       return { inserted: false, pagesStored: 0, bodyFilled: false }
     return reparsePages(db, doc, doc.pages)
   }
+  insertContent(db, doc)
+  return {
+    inserted: true,
+    pagesStored: doc.pages?.length ?? 0,
+    bodyFilled: false,
+  }
+}
+
+/** Stores what a document says, at `place` in the text table when that matters. */
+function insertContent(
+  db: DatabaseSync,
+  doc: IndexedDocument,
+  place: number | null = null
+): void {
   const h = doc.headers
   db.prepare(
-    `INSERT INTO document_text (sha256, title, body, occurred_at, message_id, in_reply_to, references_json, thread_id, attachment_of)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO document_text (rowid, sha256, title, body, occurred_at, message_id, in_reply_to, references_json, thread_id, attachment_of)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
+    place,
     doc.sha256,
     doc.title ?? null,
     doc.body,
@@ -298,11 +314,91 @@ function insertDocument(
   // Mail that is known only by its headers has another type, and people on it all the same.
   if (doc.mime === "message/rfc822" || doc.addresses !== undefined)
     storeMailMetadata(db, doc)
-  return {
-    inserted: true,
-    pagesStored: doc.pages?.length ?? 0,
-    bodyFilled: false,
-  }
+}
+
+/**
+ * Puts the whole mail in place of one that was known by its headers alone, now that it could be
+ * read, and stores its attachments. It stays the same document, with its id, its reference and its
+ * place, so whatever names it still does. False when no such mail is stored. Run it inside the
+ * caller's transaction.
+ */
+export function fillUnreadMail(
+  db: DatabaseSync,
+  sha256: string,
+  mail: IndexedDocument,
+  attachments: readonly IndexedDocument[]
+): boolean {
+  const stored = db
+    .prepare(
+      `SELECT rowid AS place, source, source_ref, entity_id, ingested_at, blob_path
+       FROM documents WHERE sha256 = ? AND mime = ?`
+    )
+    .get(sha256, UNREAD_MIME)
+  if (stored === undefined) return false
+  const sourceRef = String(stored["source_ref"])
+  const entityId = stored["entity_id"]
+  // It is the text that comes last now, so whoever goes through the new ones comes past it.
+  const place = Number(
+    db.prepare("SELECT max(rowid) + 1 AS place FROM document_text").get()?.[
+      "place"
+    ]
+  )
+  const listed = db
+    .prepare(
+      `SELECT key, COALESCE(changed_at, seq) AS changed FROM item_changes
+       WHERE area = 'email' AND key = (SELECT sha256 FROM documents
+         WHERE source_ref = ? AND source = ? ORDER BY rowid LIMIT 1)`
+    )
+    .get(sourceRef, stored["source"] ?? null)
+  for (const table of [
+    "document_text",
+    "name_keys",
+    "mail_addresses",
+    "mail_message_facts",
+    "mail_message_signals",
+    "mail_checks",
+  ])
+    db.prepare(`DELETE FROM ${table} WHERE sha256 = ?`).run(sha256)
+  // What a model made of the headers says nothing about the mail.
+  db.prepare(
+    "DELETE FROM access_items WHERE item IN (SELECT item FROM access_sources WHERE sha256 = ?)"
+  ).run(sha256)
+  // Everything else that names the document is checked when the transaction commits.
+  db.exec("PRAGMA defer_foreign_keys = ON")
+  db.prepare("DELETE FROM documents WHERE sha256 = ?").run(sha256)
+  db.prepare(
+    `INSERT INTO documents (rowid, sha256, source, source_ref, mime, entity_id, ingested_at, blob_path)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    stored["place"] ?? null,
+    sha256,
+    stored["source"] ?? null,
+    sourceRef,
+    mail.mime,
+    entityId ?? null,
+    stored["ingested_at"] ?? null,
+    stored["blob_path"] ?? null
+  )
+  insertContent(db, { ...mail, sha256 }, place)
+  // The mail is listed once more, for whoever was given it without its text. It is no newer for it.
+  if (listed !== undefined)
+    db.prepare(
+      "UPDATE item_changes SET changed_at = ? WHERE area = 'email' AND key = ?"
+    ).run(listed["changed"] ?? null, listed["key"] ?? null)
+  const now = new Date().toISOString()
+  for (const attachment of attachments)
+    insertDocument(
+      db,
+      {
+        ...attachment,
+        // Under what the mail is stored as, also when its headers alone did not give its own name.
+        sourceRef: `${sourceRef}${attachment.sourceRef.slice(mail.sourceRef.length)}`,
+        headers: { ...attachment.headers, attachmentOf: sourceRef },
+        ...(typeof entityId === "string" ? { entityId } : {}),
+      },
+      now
+    )
+  return true
 }
 
 /**

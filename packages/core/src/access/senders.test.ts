@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { beforeEach, describe, expect, it } from "vitest"
+import { UNREAD_MIME } from "../connectors/mail/parse"
 import { markSentComplete, recordSentMail } from "../connectors/mail/sent"
 import {
   GROUP_CHAT,
@@ -11,7 +12,7 @@ import {
   text,
 } from "../connectors/messages/messages.test-support"
 import { attachment, sha } from "../context/context.test-support"
-import { checkStoredMail } from "../index/ingest"
+import { checkStoredMail, fillUnreadMail } from "../index/ingest"
 import type { IndexedDocument } from "../index/ingest"
 import type { MailSignalKind } from "../index/mail-signals"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
@@ -354,6 +355,18 @@ describe("a mail whose sender is not certain", () => {
     received({ id: "r2" })
     expect(senders.stamp()).toBe(before)
     checkStoredMail(db, [letter({ id: "r1" })])
+    expect(senders.ofMail(sha("r1"))).toContain("written")
+    expect(senders.stamp()).not.toBe(before)
+  })
+
+  it("is in its kind once a mail that could not be read is, which moves the stamp", () => {
+    const mail = letter({ id: "r1", shown: true })
+    addDocs(db, [{ ...mail, mime: UNREAD_MIME, senderVouched: false }])
+    expect(senders.ofMail(sha("r1"))).toBeUndefined()
+    const before = senders.stamp()
+    db.exec("BEGIN")
+    fillUnreadMail(db, sha("r1"), mail, [])
+    db.exec("COMMIT")
     expect(senders.ofMail(sha("r1"))).toContain("written")
     expect(senders.stamp()).not.toBe(before)
   })
