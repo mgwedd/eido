@@ -194,7 +194,9 @@ struct AwayModelTests {
         #expect(shown.alpha == 1)
         #expect(shown.backgroundColor?.cgColor.alpha == 1)
         #expect(shown.accessibilityViewIsModal)
+        #expect(window.accessibilityElementsHidden)
         anchor.isUp = false
         #expect(!anchor.isShowing)
+        #expect(!window.accessibilityElementsHidden)
     }
 }

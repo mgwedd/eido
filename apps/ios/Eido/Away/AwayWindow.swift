@@ -55,6 +55,7 @@ final class AwayAnchor: UIView {
         guard isUp, let scene, let make else {
             shown?.isHidden = true
             shown = nil
+            below?.accessibilityElementsHidden = false
             // The keyboard belongs to the app's own window again.
             below?.makeKey()
             return
@@ -67,8 +68,10 @@ final class AwayAnchor: UIView {
         window.rootViewController = content
         // Solid from the start: what it stands over may be a session that waits for the gate's word.
         window.backgroundColor = UIColor(Palette.background)
-        // What is under it is not read out.
+        // What is under it is not read out. The first says so for this window's own views only, so the app's
+        // window under it is also taken out of what VoiceOver reads.
         window.accessibilityViewIsModal = true
+        below?.accessibilityElementsHidden = true
         shown = window
         window.makeKeyAndVisible()
         guard !UIAccessibility.isReduceMotionEnabled else { return }
