@@ -183,7 +183,7 @@ struct NamesCard: View {
             ForEach(book.shownNames, id: \.id) { group in
                 RowOrStack(spacing: 12, stackSpacing: 6, spreads: true) {
                     VStack(alignment: .leading, spacing: 2) {
-                        AddressText(ApprovalText.line(group.name)).foregroundStyle(Palette.ink)
+                        AddressText(ApprovalText.line(group.name), keepsParts: true).foregroundStyle(Palette.ink)
                         AccessEntries(entries: AccessHolding.entries(group))
                     }
                     if size == .full {
@@ -205,13 +205,11 @@ struct NamesCard: View {
                     text: "Where a rule hides people, Claude gets a stand-in, always the same one for one address. In what you approve, eido puts the real person back.")
             }
             if size == .full {
-                TextField("Stand-in, name or address", text: $typed)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.search)
+                LibrarySearchField(
+                    prompt: "Stand-in, name or address", text: $typed, label: "Find a stand-in, a name or an address")
                     .onSubmit { Task { await model.find(typed) } }
-                    .frame(minHeight: 44)
-                    .accessibilityLabel("Find a stand-in, a name or an address")
+                    // Emptied by its button, everyone comes back.
+                    .onChange(of: typed) { if typed.isEmpty { Task { await model.find("") } } }
             }
             Loaded(loader: model.standIns) { found in
                 if !found.readable {
@@ -242,7 +240,7 @@ struct NamesCard: View {
     private func row(_ person: StandIn) -> some View {
         RowOrStack(spacing: 12, stackSpacing: 6, spreads: true) {
             VStack(alignment: .leading, spacing: 2) {
-                AddressText(person.title).foregroundStyle(Palette.ink)
+                AddressText(person.title, keepsParts: true).foregroundStyle(Palette.ink)
                 Text(verbatim: "\(person.standIn) for \(AccessParty.name(person.party))")
                     .font(.subheadline)
                     .foregroundStyle(Palette.muted)

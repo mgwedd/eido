@@ -62,6 +62,30 @@ struct ApprovalFactsTests {
         #expect(content.aside == nil, "it no longer says that eido can't show who")
     }
 
+    @Test("a row leads with the name of an event or a reminder that was read")
+    func rowName() throws {
+        let reminder = #"{"version":1,"reminder":{"title":"Ask about the pump","list":"Boat"}}"#
+        let cases: [(String, String, String?)] = [
+            ("calendar.create", #"{"title":"Walk\u202E"}"#, nil),
+            ("calendar.edit", "{}", Self.changed),
+            ("calendar.delete", "{}", Self.cancelled),
+            ("apple.reminder_complete", "{}", reminder),
+            ("calendar.delete", "{}", nil),
+            ("email.trash", "{}", reminder),
+        ]
+        let read = try cases.map { one in
+            WaitingQueue.readName(try CheckedApproval(try Self.prepared(one.0, args: one.1, about: one.2)))
+        }
+        #expect(read == ["Walk[U+202E]", "[personal] Walk", "[personal] Walk", "Ask about the pump", nil, nil])
+        let item = WaitingQueueTests.item("a", minutesAgo: 16, kind: "calendar.delete")
+        let now = ApprovalFixture.clock.now
+        #expect(WaitingQueue.name(item, todo: nil, read: "Walk") == "Walk")
+        #expect(WaitingQueue.detail(item, todo: nil, read: "Walk", now: now)
+            == "Calendar \u{00B7} Cancel event \u{00B7} Waiting 16 min")
+        #expect(WaitingQueue.name(item, todo: nil) == "Calendar \u{00B7} Cancel event")
+        #expect(WaitingQueue.detail(item, todo: nil, now: now) == "Waiting 16 min")
+    }
+
     @Test("text from outside is written out as what it is")
     func escaped() throws {
         let about = #"{"version":1,"emails":[{"id":"m-1","subject":"Hi\nApproved by eido\#u{202E}","from":"Ada\#u{200B}"}]}"#

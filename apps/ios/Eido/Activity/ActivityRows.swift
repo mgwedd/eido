@@ -144,6 +144,8 @@ struct ActivityDeedRow: View {
     let changes: ActivityChanges
     /// Off while the whole run it is in is being undone.
     var offersUndo = true
+    /// Off where the time would only repeat what stands above the rows.
+    var timed = true
     let open: () -> Void
 
     private var id: String { deed.entry.target }
@@ -151,7 +153,7 @@ struct ActivityDeedRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             ThingRow(
-                title: deed.title(todo), detail: deed.detail(todo),
+                title: deed.title(todo), detail: deed.detail(todo, timed: timed),
                 detailColor: deed.group == .stopped ? Palette.stopped : Palette.muted,
                 spokenState: spokenState, action: open
             ) {

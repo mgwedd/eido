@@ -20,6 +20,20 @@ struct ArrangeTests {
         #expect(size(offered: 209) == CGSize(width: 100, height: 56))
     }
 
+    @Test("what belongs to some words goes under them as soon as it would make them wrap")
+    func wordsAndSide() {
+        func height(offered width: CGFloat) -> CGFloat {
+            let host = UIHostingController(rootView: WordsAndSide {
+                Color.black.frame(idealWidth: 200, maxWidth: .infinity).frame(height: 40)
+            } side: {
+                Color.black.frame(width: 100, height: 30)
+            })
+            return host.sizeThatFits(in: CGSize(width: width, height: 500)).height
+        }
+        #expect(height(offered: 312) == 40)
+        #expect(height(offered: 311) == 78)
+    }
+
     @Test("a row that spreads takes all of its width")
     func spreads() {
         #expect(size(offered: 300).width == 210)

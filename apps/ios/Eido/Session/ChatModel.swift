@@ -76,6 +76,13 @@ final class ChatModel {
         full = ref
     }
 
+    /// `send`, saying whether the owner is done typing: what could not go yet is still being written.
+    func sendTyped() -> Bool {
+        let couldSend = ask.canSend
+        send()
+        return couldSend || ask.draft.isEmpty
+    }
+
     /// Sends what is typed. A plain phrase such as "what's waiting" opens its card; anything else
     /// is a question. It stays in the box while the owner is asked about an outside AI it could reach.
     func send() {

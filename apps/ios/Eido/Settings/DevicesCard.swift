@@ -82,12 +82,14 @@ struct DevicesCard: View {
     private func removed(_ keys: [DeviceKey]) -> some View {
         let old = keys.filter(\.isRemoved)
         if !old.isEmpty {
-            DisclosureGroup("Removed earlier, \(old.count)") {
+            DisclosureGroup {
                 ThingRows {
                     ForEach(old) { key in
                         ThingRow(title: key.isApp ? "eido app" : "Passkey", detail: key.detail) { EmptyView() }
                     }
                 }
+            } label: {
+                Text("Removed earlier, \(old.count)").leadingLines()
             }
             .foregroundStyle(Palette.muted)
             .frame(minHeight: 44)

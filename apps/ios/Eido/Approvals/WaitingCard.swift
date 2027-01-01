@@ -98,9 +98,10 @@ struct WaitingRows: View {
     private func row(_ item: WaitingItem) -> some View {
         let todo = item.thingsTodoId.flatMap { todos[$0] }
         let isFlagged = item.injection != nil
-        let detail = WaitingQueue.detail(item, todo: todo, now: Date())
+        let read = waiting.readNames[item.id]
+        let detail = WaitingQueue.detail(item, todo: todo, read: read, now: Date())
         return ThingRow(
-            title: WaitingQueue.name(item, todo: todo),
+            title: WaitingQueue.name(item, todo: todo, read: read),
             detail: isFlagged ? "Contains flagged text \u{00B7} \(detail)" : detail,
             detailColor: isFlagged ? Palette.stopped : Palette.muted, opens: true,
             spokenState: FlowState.waiting.spoken, badge: WaitingQueue.badge(item), action: { review(item.id) },

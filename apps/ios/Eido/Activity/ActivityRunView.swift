@@ -178,7 +178,8 @@ struct ActivityRunView: View {
                 ForEach(shown) { deed in
                     ActivityDeedRow(
                         deed: deed, todo: deed.entry.thingsTodoId.flatMap { todos[$0] }, changes: changes,
-                        offersUndo: !isUndoing, open: { open(deed) })
+                        offersUndo: !isUndoing, timed: read.run.map(ActivityRunWords.timesRows) ?? true,
+                        open: { open(deed) })
                 }
             }
             if shown.count < deeds.count {

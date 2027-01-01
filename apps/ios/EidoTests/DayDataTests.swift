@@ -179,6 +179,18 @@ struct DayWordsTests {
         #expect(t.range(t.event(22, 24)) == "10:00\u{202F}PM to 12:00\u{202F}AM")
     }
 
+    @Test("a row says one time: the whole of it at full size, else what is next")
+    func oneTime() throws {
+        let t = try Self()
+        func shown(whole: Bool) -> String {
+            DayWords.shown(
+                t.event(11, 12), whole: whole, in: t.day, now: t.day.start.addingTimeInterval(9 * 3600), zone: t.zone,
+                locale: dayLocale)
+        }
+        #expect(shown(whole: true) == "11:00\u{202F}AM to 12:00\u{202F}PM")
+        #expect(shown(whole: false) == "11:00\u{202F}AM")
+    }
+
     @Test("an event reads as one sentence, with what it overlaps in words")
     func spoken() throws {
         let t = try Self()

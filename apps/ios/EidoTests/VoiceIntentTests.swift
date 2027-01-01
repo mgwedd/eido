@@ -86,7 +86,7 @@ struct VoiceIntentTests {
         let transport = mac { _ in (200, Data()) }
         let store = MemorySettings(origin: try origin(), isEnrolled: false)
         let spoken = await reply(for: "Anything due?", store: store, transport: transport)
-        #expect(spoken == "Open Eido on this iPhone to set it up first.")
+        #expect(spoken == "Open eido on this iPhone to set it up first.")
         #expect(transport.requests.isEmpty)
     }
 
@@ -96,7 +96,7 @@ struct VoiceIntentTests {
         let store = try enrolled()
         store.isLockedByOwner = true
         let spoken = await reply(for: "Anything due?", store: store, transport: transport)
-        #expect(spoken == "Open Eido to sign in, then ask again.")
+        #expect(spoken == "Open eido to sign in, then ask again.")
         #expect(transport.requests.isEmpty)
     }
 
@@ -115,7 +115,7 @@ struct VoiceIntentTests {
     func noSession(gate: String) async throws {
         let transport = mac(gate: gate) { _ in (200, Data(#"{"status":"answered","spoken":"Yes."}"#.utf8)) }
         let spoken = await reply(for: "What did Ada write today?", store: try enrolled(), transport: transport)
-        #expect(spoken == "Open Eido to sign in, then ask again.")
+        #expect(spoken == "Open eido to sign in, then ask again.")
         #expect(paths(transport) == [Self.status])
     }
 
@@ -129,7 +129,7 @@ struct VoiceIntentTests {
             return (status, Data())
         }
         let spoken = await reply(for: "Anything due?", store: try enrolled(), transport: transport)
-        #expect(spoken == "Open Eido to sign in, then ask again.")
+        #expect(spoken == "Open eido to sign in, then ask again.")
         #expect(paths(transport) == [Self.status])
     }
 
@@ -137,7 +137,7 @@ struct VoiceIntentTests {
     func noKey() async throws {
         let transport = mac { _ in (200, Data(#"{"status":"answered","spoken":"Yes."}"#.utf8)) }
         let spoken = await reply(for: "Anything due?", store: try enrolled(), hasKey: false, transport: transport)
-        #expect(spoken == "Open Eido to sign in, then ask again.")
+        #expect(spoken == "Open eido to sign in, then ask again.")
         #expect(transport.requests.isEmpty)
     }
 
@@ -151,7 +151,7 @@ struct VoiceIntentTests {
                 return (200, Data((request.url?.path == Self.status ? Self.running : answer).utf8))
             }
             let spoken = await reply(for: "Anything due?", store: store, transport: transport)
-            #expect(spoken == "Open Eido to sign in, then ask again.")
+            #expect(spoken == "Open eido to sign in, then ask again.")
             #expect(transport.requests.last?.url?.path == path)
         }
     }
@@ -175,8 +175,8 @@ struct VoiceIntentTests {
     @Test(
         "a refusal or failure is spoken as such",
         arguments: [
-            (401, "Open Eido to sign in, then ask again."),
-            (403, "Open Eido to sign in, then ask again."),
+            (401, "Open eido to sign in, then ask again."),
+            (403, "Open eido to sign in, then ask again."),
             (503, "eido couldn't answer that right now."),
         ])
     func refusals(status: Int, expected: String) async throws {

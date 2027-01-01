@@ -40,6 +40,18 @@ struct ChatModelTests {
         #expect(t.transport.requests.isEmpty)
     }
 
+    @Test("the owner is done typing once the words went, and not while they still wait in the box")
+    func doneTyping() async throws {
+        let t = try Self()
+        t.ask.draft = String(repeating: "a", count: AskModel.maxQuestionLength + 1)
+        #expect(!t.chat.sendTyped())
+        t.ask.draft = "my day"
+        #expect(t.chat.sendTyped())
+        t.ask.draft = "When is the workshop?"
+        #expect(t.chat.sendTyped())
+        #expect(await waitUntil { !t.ask.isPending })
+    }
+
     @Test("words that only contain a thing's name are a question")
     func question() async throws {
         let t = try Self()

@@ -147,7 +147,7 @@ private struct ProblemRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 12)
             } label: {
-                words.padding(.vertical, 10)
+                words.leadingLines().padding(.vertical, 10)
             }
             .tint(Palette.muted)
             .multilineTextAlignment(.leading)
@@ -204,6 +204,7 @@ private struct PartsList: View {
                 MarkDot(mark: EidoParts.mark(parts))
                 Text(verbatim: EidoParts.summary(parts)).foregroundStyle(Palette.ink)
             }
+            .leadingLines()
             .frame(minHeight: 44)
         }
         .tint(Palette.muted)
