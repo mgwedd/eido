@@ -38,8 +38,8 @@ struct ActivityDeed: Identifiable, Equatable, Sendable {
     }
 
     /// The line under the title: what happened when the title is a name, the time, and the note.
-    func detail(_ todo: ActivityTodo?) -> String {
-        [title(todo) == what ? nil : what, date.formatted(date: .omitted, time: .shortened), note]
+    func detail(_ todo: ActivityTodo?, timed: Bool = true) -> String {
+        [title(todo) == what ? nil : what, timed ? date.formatted(date: .omitted, time: .shortened) : nil, note]
             .compactMap { $0 }.joined(separator: ", ")
     }
 }

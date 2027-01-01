@@ -71,6 +71,13 @@ struct ActivityRunWordsTests {
         #expect(!run.mayGoOn(now: after))
     }
 
+    @Test("the rows of a run that took less than an hour leave the time to the line above them")
+    func rowTimes() throws {
+        #expect(!ActivityRunWords.timesRows(try activityRun()))
+        let long = runJSON.replacingOccurrences(of: "T09:12:00", with: "T10:04:00")
+        #expect(ActivityRunWords.timesRows(try JSONDecoder().decode(ActivityRun.self, from: Data(long.utf8))))
+    }
+
     @Test("one change among many still shows in the bar, and the parts fill it exactly")
     func bar() {
         let widths = ActivityRunPart.widths([199, 1], in: 303, gap: 3, least: 14)
