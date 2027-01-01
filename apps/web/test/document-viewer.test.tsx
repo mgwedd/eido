@@ -290,6 +290,14 @@ describe("a document, full size", () => {
     expect(page.href("Download")).toBe(`/api/core/documents/${SHA256}/blob`)
   })
 
+  test("with Auth0, the download goes by the page that renews the role", async () => {
+    vi.stubEnv("NEXT_PUBLIC_AUTH0_ENABLED", "true")
+    core()
+    await page.show(<DocumentViewer sha256={SHA256} />)
+    expect(page.href("Download")).toBe(`/documents/${SHA256}/original`)
+    vi.unstubAllEnvs()
+  })
+
   test("a passage over several lines is marked on each, and named once", async () => {
     core(
       viewWith(
@@ -376,7 +384,7 @@ describe("a document, full size", () => {
   })
 })
 
-describe("Move to Eido Trash", () => {
+describe("Move to eido trash", () => {
   test("asks for the move, which then waits for the owner", async () => {
     const asked = core(viewWith(LOCAL), ({ path }) =>
       path === "/api/core/intents"
@@ -384,7 +392,7 @@ describe("Move to Eido Trash", () => {
         : undefined
     )
     await page.show(<DocumentViewer sha256={SHA256} size="card" />)
-    await page.press("Move to Eido Trash")
+    await page.press("Move to eido trash")
     expect(asked.at(-1)?.body).toEqual({
       intent: {
         kind: "file.delete",
@@ -392,10 +400,10 @@ describe("Move to Eido Trash", () => {
       },
       origin: "reactive",
     })
-    expect(page.href("Move to Eido Trash waits for you")).toBe(
+    expect(page.href("Move to eido trash waits for you")).toBe(
       "/?open=waiting&intent=trash-1"
     )
-    expect(page.find("Move to Eido Trash")).toHaveLength(0)
+    expect(page.find("Move to eido trash")).toHaveLength(0)
   })
 
   test("a move already asked for is not asked again; it may have been asked while the owner was away", async () => {
@@ -404,7 +412,7 @@ describe("Move to Eido Trash", () => {
       path === "/api/gate/approvals" ? { intents: queue } : undefined
     )
     await page.show(<DocumentViewer sha256={SHA256} />)
-    expect(page.find("Move to Eido Trash")).toHaveLength(1)
+    expect(page.find("Move to eido trash")).toHaveLength(1)
     queue = [
       {
         id: "trash-1",
@@ -413,12 +421,12 @@ describe("Move to Eido Trash", () => {
         state: "pending",
         origin: "reactive",
         createdAt: "2026-10-18T10:00:00Z",
-        title: "Move to Eido Trash: Invoice 1042.pdf",
+        title: "Move to eido trash: Invoice 1042.pdf",
         subtitle: "docs/Invoice 1042.pdf",
       },
     ]
     await page.comeBack()
-    expect(page.href("Move to Eido Trash waits for you")).toBe("/?open=waiting")
+    expect(page.href("Move to eido trash waits for you")).toBe("/?open=waiting")
   })
 
   test("a refusal says so and leaves the button", async () => {
@@ -428,15 +436,15 @@ describe("Move to Eido Trash", () => {
         : undefined
     )
     await page.show(<DocumentViewer sha256={SHA256} />)
-    await page.press("Move to Eido Trash")
+    await page.press("Move to eido trash")
     expect(page.alert()).toBe("Couldn't ask to move it. Try again.")
-    expect(page.find("Move to Eido Trash")).toHaveLength(1)
+    expect(page.find("Move to eido trash")).toHaveLength(1)
   })
 
   test("only a file on the Mac has it", async () => {
     core()
     await page.show(<DocumentViewer sha256={SHA256} />)
-    expect(page.find("Move to Eido Trash")).toHaveLength(0)
+    expect(page.find("Move to eido trash")).toHaveLength(0)
   })
 })
 

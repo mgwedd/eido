@@ -4,6 +4,7 @@ import {
   countDrops,
   declineSuggestion,
   loadAccess,
+  loadSwitchedOn,
   loadPasswordNotice,
   saveAccess,
   tryAccess,
@@ -223,6 +224,19 @@ describe("an answer that never came", () => {
     )
     expect(await saveAccess(value, "passkey")).toEqual({ status: "refused" })
   })
+
+  test("a signature that came too late says to ask again, while the same rules stand", async () => {
+    stubPasskey(() => Promise.resolve(new FakeCredential()))
+    gate(
+      "/access/complete",
+      json(409, { code: "stale", message: "it is too old; ask for it again" }),
+      json(200, accessView())
+    )
+    expect(await saveAccess(value, "passkey")).toEqual({
+      status: "failed",
+      message: "Not saved: it is too old; ask for it again.",
+    })
+  })
 })
 
 test("an older eido has no such page, which is not an error", async () => {
@@ -261,6 +275,26 @@ test("what a closing would drop is counted over every party and area, or not sai
     "/access/close/drops": json(409, { code: "opens_access", message: "no" }),
   })
   expect(await countDrops(value)).toBeUndefined()
+})
+
+test("what a signature switches on again is asked about exactly those rules", async () => {
+  const value = { rules: accessRules(), replaces: ACCESS_HASH }
+  const path = "/access/prepare/tools"
+  const calls = stubOwnerGate({ [path]: json(200, { tools: ["ask_local"] }) })
+  expect(await loadSwitchedOn(value)).toEqual({
+    status: "ready",
+    tools: ["ask_local"],
+  })
+  expect(calls).toEqual([{ method: "POST", path, body: value }])
+  stubOwnerGate({ [path]: json(401, {}) })
+  expect(await loadSwitchedOn(value)).toEqual({ status: "expired" })
+  for (const answer of [
+    json(409, { code: "stale", message: "changed" }),
+    json(200, { tools: "all" }),
+  ]) {
+    stubOwnerGate({ [path]: answer })
+    expect(await loadSwitchedOn(value)).toEqual({ status: "error" })
+  }
 })
 
 describe("the test bench", () => {

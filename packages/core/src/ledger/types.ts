@@ -20,7 +20,7 @@ export type ExtractionInput =
       docId: string
       schema: string
       status: "processed_empty"
-      /** `none` when no model was called. */
+      /** What read the document: a model, or the word search when no model was shown it. */
       model: string
       createdAt: string
     }

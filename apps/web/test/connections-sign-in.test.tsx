@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { fact } from "@eido/schemas"
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -31,6 +32,7 @@ import {
   type Call,
 } from "./fixtures/admin-connectors"
 import { driveEmpty, passUnset } from "./fixtures/connections"
+import { setup, told } from "./fixtures/setup"
 
 vi.mock("../lib/connector-repin", () => ({ repinConnector: vi.fn() }))
 const repin = vi.mocked(repinConnector)
@@ -359,6 +361,8 @@ describe("Google sign-in", () => {
     expect(field.value).toBe("")
     expect(document.body.innerHTML).not.toContain(SECRET)
     expect(navigate).toHaveBeenCalledWith(GOOGLE_URL)
+    // The sign-in is prepared again once the secret is there, so that finding it can take a while.
+    expect(countOf(gate, "/admin/connectors/google/prepare")).toBe(2)
   })
 
   it("Cancel drops the secret prompt without signing", async () => {
@@ -397,7 +401,7 @@ describe("Google sign-in", () => {
     await click(panel(), "Connect")
     await waitFor(() => alertText() !== undefined)
     expect(alertText()).toBe(
-      "Could not start Drive: Google sign-in is not configured on the gate."
+      "Could not start Google Drive: Google sign-in is not configured on the gate."
     )
   })
 
@@ -412,7 +416,7 @@ describe("Google sign-in", () => {
     await sign()
     await waitFor(() => alertText() !== undefined)
     expect(alertText()).toBe(
-      "Could not connect Drive: your passkey was not accepted."
+      "Could not connect Google Drive: your passkey was not accepted."
     )
     expect(navigate).not.toHaveBeenCalled()
   })
@@ -636,9 +640,7 @@ describe("a stored credential (#1393)", () => {
   it("keeps the field away while its reads fail", async () => {
     stubGate([simplefinDegraded])
     await render("simplefin")
-    expect(panel().textContent).toContain(
-      "SimpleFIN did not answer. eido tries again by itself."
-    )
+    expect(panel().textContent).toContain("Bank is paused")
     expect(passwords()).toBe(0)
   })
 
@@ -689,7 +691,7 @@ describe("re-pin", () => {
     await render("simplefin")
     await click(panel(), "Approve with passkey")
     await settle()
-    expect(repin).toHaveBeenCalledWith("simplefin", simplefinDrifted.drift)
+    expect(repin).toHaveBeenCalledWith("simplefin", simplefinDrifted.update)
     expect(panel().textContent).toContain("Bank is working")
     expect(() => button(panel(), "Approve with passkey")).toThrow()
   })
@@ -701,19 +703,22 @@ describe("re-pin", () => {
     ])
     await render("proton-calendar")
     expect(
-      panel().querySelector(
-        '[aria-label="What changed, Proton Calendar (invitations via Bridge)"]'
-      )
+      panel().querySelector('[aria-label="What changed, Proton Calendar"]')
     ).not.toBeNull()
   })
 
   it("hides Connect on a drifted Things, which the gate would refuse", async () => {
     stubGate([
-      { ...things, enabled: false, drift: { added: ["x.y"], removed: [] } },
+      {
+        ...things,
+        enabled: false,
+        drift: { added: ["x.y"], removed: [] },
+        update: { manifestHash: "e".repeat(64), added: ["x.y"], removed: [] },
+      },
     ])
     await render("things")
     expect(button(panel(), "Approve with passkey")).toBeTruthy()
-    for (const name of ["Connect", "Reconnect", "Try again"])
+    for (const name of ["Connect", "Reconnect", "Retry"])
       expect(() => button(panel(), name)).toThrow()
   })
 })
@@ -806,7 +811,7 @@ describe("Proton Bridge", () => {
     expect(document.body.textContent).toContain(
       "DeletedThe Bridge password in the vault"
     )
-    await click(document.body, "Remove Proton Mail (Bridge)")
+    await click(document.body, "Remove Proton Mail")
     await settle()
     expect(countOf(gate, "/admin/connectors/proton-mail/remove")).toBe(1)
   })
@@ -877,16 +882,20 @@ describe("connections that take no credential", () => {
   })
 
   it("a check that fails says why, in plain words", async () => {
-    const gate = stubGate(
-      [],
-      routes("apple-eventkit", { health: "open", lastError: "unavailable" })
-    )
+    const gate = stubGate([], {
+      ...routes("apple-eventkit", { health: "open", lastError: "unavailable" }),
+      "GET /setup": () =>
+        json(
+          200,
+          setup({ problems: told(fact("apple.connection", "refused")) })
+        ),
+    })
     await render("apple-eventkit")
     await click(panel(), "Connect")
     await sign()
     await waitFor(() => alertText() !== undefined)
     expect(alertText()).toBe(
-      "Apple Calendar & Reminders did not pass its check. Apple Calendar & Reminders is not working right now."
+      "Apple Calendar did not pass its check. macOS does not let eido see Calendar and Reminders."
     )
     expect(countOf(gate, "/connector-settings")).toBe(2)
   })
@@ -910,7 +919,7 @@ describe("connections that take no credential", () => {
     expect(countOf(gate, "/connector-settings")).toBe(1)
   })
 
-  it("offers Try again while it is paused and Reconnect once it stopped", async () => {
+  it("offers Retry while it is paused and Reconnect once it stopped", async () => {
     stubGate([
       { ...things, health: "degraded", lastError: "unavailable" },
       {
@@ -921,8 +930,8 @@ describe("connections that take no credential", () => {
       },
     ])
     await render("things")
-    expect(button(panel(), "Try again")).toBeTruthy()
-    await click(container, "Calendar Stopped")
+    expect(button(panel(), "Retry")).toBeTruthy()
+    await click(container, "Apple Calendar Stopped")
     expect(button(panel(), "Reconnect")).toBeTruthy()
   })
 })
@@ -948,11 +957,11 @@ describe("back from Google", () => {
       await settle()
     }
     await show("first")
-    expect(container.textContent).toContain("Drive connected.")
+    expect(container.textContent).toContain("Google Drive connected.")
     expect(panel().getAttribute("aria-label")).toBe("Google Drive")
     expect(window.location.search).toBe("?open=connections")
     await show("second")
-    expect(container.textContent).not.toContain("Drive connected.")
+    expect(container.textContent).not.toContain("Google Drive connected.")
   })
 
   it("says a failed sign-in as an alert", async () => {

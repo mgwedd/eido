@@ -29,6 +29,26 @@ describe("buildCard", () => {
     ])
   })
 
+  test.each(["gmail", "proton-mail"])(
+    "invariant: an email from %s shows the exact subject and text that are signed",
+    (connector) => {
+      const subject = `Re: 50% =C3=A9 & <b> ${"and what is left to do ".repeat(6)}`
+      const body = `<b>Not</b> markup &amp; not =20\n\n  Caf\u00e9.\n${"x".repeat(5_000)}\n.\nEnd`
+      const to = ["ada@example.invalid"]
+      const payload = JSON.stringify({
+        kind: "email.send",
+        connector,
+        args: { to, subject, body },
+      })
+      expect(buildCard("email.send", payload)?.fields).toEqual(
+        expect.arrayContaining([
+          { label: "Subject", value: subject },
+          { label: "Message", value: body, block: true },
+        ])
+      )
+    }
+  )
+
   const account = (kind: string, top: Record<string, unknown>) =>
     buildCard(kind, JSON.stringify({ kind, args: { subject: "Hi" }, ...top }))
       ?.fields[0]
@@ -90,8 +110,71 @@ describe("buildCard", () => {
       { label: "To", value: "+15550100" },
       { label: "Message", value: text, block: true },
       { label: "Service", value: "iMessage" },
-      { label: "Conversation", value: "iMessage;-;+15550100" },
     ])
+  })
+
+  test.each([
+    ["SMS;-;+15550100", "another service"],
+    ["iMessage;-;+15550199", "another number"],
+    ["iMessage;+;chat7", "a group"],
+  ])(
+    "a text's conversation id is shown when it says more: %s",
+    (conversation) => {
+      expect(
+        text({ to: "+15550100", service: "iMessage", text: "Hi", conversation })
+          ?.fields
+      ).toContainEqual({ label: "Conversation", value: conversation })
+    }
+  )
+
+  const text = (args: Record<string, unknown>) =>
+    buildCard("messages.send", JSON.stringify({ kind: "messages.send", args }))
+
+  test("a text names its recipient with the handle beside the name, never the name alone", () => {
+    const card = text({
+      conversation: "any;-;+15555550101",
+      to: "+15555550101",
+      service: "iMessage",
+      text: "On my way.",
+      name: "Sam Rivera",
+    })
+    expect(card?.title).toBe("Text to \u2068Sam Rivera\u2069 (+15555550101)")
+    expect(card?.fields[0]).toEqual({
+      label: "To",
+      value: "+15555550101",
+      name: "Sam Rivera",
+    })
+    expect(card?.fields.map((f) => f.label)).toEqual([
+      "To",
+      "Service",
+      "Message",
+    ])
+  })
+
+  // Adlam is written right to left as well, and stands outside the ranges of Hebrew and Arabic.
+  test.each(["דנה", "\u{1e900}\u{1e901}"])(
+    "a right-to-left name cannot move the number after it: %s",
+    (name) => {
+      expect(text({ to: "+15555550101", name })?.title).toBe(
+        `Text to \u2068${name}\u2069 (+15555550101)`
+      )
+    }
+  )
+
+  test("a name without a handle, or on another kind, stays an argument of its own", () => {
+    expect(text({ name: "Sam Rivera" })?.title).toBe("Text")
+    expect(text({ name: "Sam Rivera" })?.fields).toEqual([
+      { label: "name", value: "Sam Rivera" },
+    ])
+    expect(
+      buildCard(
+        "email.send",
+        JSON.stringify({
+          kind: "email.send",
+          args: { to: ["a@example.invalid"], name: "Sam Rivera" },
+        })
+      )?.title
+    ).toBe("Email to a@example.invalid")
   })
 
   test("markup, injection phrases and bidi controls stay literal text", () => {
@@ -444,6 +527,13 @@ describe("card titles", () => {
       { to: ["a@x.invalid", "b@x.invalid", "c@x.invalid"] },
       "Email to a@x.invalid and 2 more",
     ],
+    // Copies counted, as in the row over the card.
+    [
+      "email.reply",
+      { to: ["a@x.invalid"], cc: ["b@x.invalid"], bcc: ["c@x.invalid"] },
+      "Reply to a@x.invalid and 2 more",
+    ],
+    ["email.draft", { cc: ["b@x.invalid"] }, "Draft to b@x.invalid"],
     ["email.label", { messageIds: ["1"] }, "Label 1 message"],
     ["email.archive", { messageIds: ["1", "2"] }, "Archive 2 messages"],
     [
@@ -514,14 +604,98 @@ test("each domain an email goes to is named beside its recipients, with how eido
     })
   )
   expect(view?.fields.map(({ label, value }) => [label, value])).toEqual([
-    ["To", "ada@example.com"],
-    // What makes it wait comes first.
-    [
-      "Domains",
-      "gmail.com: Personal, example.org: Personal, example.com: Business",
-    ],
+    ["To", "ada@example.com · Business"],
+    // Every domain that stands beside no address is still in view.
+    ["Domains", "gmail.com: Personal, example.org: Personal"],
     ["From", "owner@example.invalid (Gmail)"],
     ["Subject", "Hi"],
     ["Message", "Hello"],
   ])
+})
+
+test("a domain whose addresses are folded away keeps a row of its own, what makes it wait first", () => {
+  const to = Array.from({ length: 6 }, (_, n) => `p${String(n)}@example.com`)
+  const fields = (rest: object) =>
+    buildCard(
+      "email.send",
+      JSON.stringify({
+        kind: "email.send",
+        recipientDomains: [
+          { domain: "example.com", kind: "business" },
+          { domain: "gmail.com", kind: "provider" },
+        ],
+        args: { subject: "Hi", body: "Hello", ...rest },
+      })
+    )?.fields.map(({ label, value }) => [label, value])
+  expect(fields({ to: [...to, "kai@gmail.com"] })?.[1]).toEqual([
+    "Domain",
+    "gmail.com: Personal",
+  ])
+  // Written another way it is the same domain; the kind stands beside each address.
+  expect(fields({ to: ["a@Example.com"], cc: ["kai@gmail.com"] })).toEqual([
+    ["To", "a@Example.com · Business"],
+    ["Cc", "kai@gmail.com · Personal"],
+    ["Subject", "Hi"],
+    ["Message", "Hello"],
+  ])
+})
+
+describe("an email that asks to hear the replies", () => {
+  const card = (
+    whole: Record<string, unknown>,
+    beside?: Parameters<typeof buildCard>[3]
+  ) =>
+    buildCard(
+      "email.send",
+      JSON.stringify({
+        kind: "email.send",
+        args: { to: ["ada@example.com"] },
+        ...whole,
+      }),
+      new Date(),
+      beside
+    )?.fields.slice(1)
+  const replies = { see: 45, hide: ["amounts"], days: 30 }
+
+  test("says how much, for how long and what is hidden, as it is signed", () => {
+    expect(card({ replies })).toEqual([
+      {
+        label: "Replies",
+        value:
+          "Claude gets a short summary of the replies, for 30 days after it is sent, with amounts hidden.",
+        replies: true,
+      },
+    ])
+  })
+
+  test("says where the owner's rules leave less of it, and only there", () => {
+    expect(
+      card({ replies }, { party: "claude", repliesMost: { see: 5, hide: [] } })
+    ).toMatchObject([
+      {
+        remark:
+          "Your rules allow less. Claude gets only a count of the replies, for 30 days after it is sent.",
+      },
+    ])
+    expect(
+      card({ replies }, { repliesMost: { see: 60, hide: ["amounts"] } })?.[0]
+    ).not.toHaveProperty("remark")
+  })
+
+  test("shows one it cannot read as it is written", () => {
+    expect(card({ replies: { see: 45, hide: ["tone"], days: 30 } })).toEqual([
+      { label: "Replies", value: '{"see":45,"hide":["tone"],"days":30}' },
+    ])
+  })
+
+  test("says when it goes on with a conversation", () => {
+    expect(
+      card({ answers: { conversation: "x", messageId: "<a@b>" } })
+    ).toEqual([
+      {
+        label: "Conversation",
+        value: "An answer in one whose replies Claude hears",
+      },
+    ])
+  })
 })

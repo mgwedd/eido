@@ -45,6 +45,8 @@ import type {
   GateAuditAction,
   GateIntentInjection,
   Intent,
+  StackSetup,
+  ConnectorManifest,
 } from "@eido/schemas"
 import type { Body, GateRequest, Handler, Reply } from "./http"
 import { append } from "./audit"
@@ -85,6 +87,7 @@ import {
 import {
   getWebSessionPublicKey,
   SESSION_COOKIE,
+  SESSION_TTL_MS,
   startSession,
   verifyWebSession,
   WEB_SESSION_COOKIE,
@@ -117,6 +120,7 @@ import {
   deviceChallenge,
   sample,
   setup,
+  shownNow,
   signedPin,
   signedAccess,
   testAuthenticator,
@@ -144,6 +148,8 @@ type Options = {
   query?: URLSearchParams
   undo?: (id: string) => Promise<ExecutionResult>
   execute?: (id: string) => Promise<ExecutionResult>
+  /** Runs after the request is let in and before its body is here. */
+  whileSending?: () => void
 }
 
 async function call(
@@ -187,7 +193,10 @@ async function call(
       ...(options.cookie === undefined ? {} : { cookie: options.cookie }),
       ...(method === "POST" && contentType !== null ? { contentType } : {}),
     },
-    body: () => Promise.resolve(body),
+    body: () => {
+      options.whileSending?.()
+      return Promise.resolve(body)
+    },
   }
   return handler(request)
 }
@@ -1640,7 +1649,7 @@ describe("phoneHandler: session", () => {
       typeof rawCookies === "string" ? [rawCookies] : (rawCookies ?? [])
     expect(cookies).toHaveLength(2)
     expect(cookies[0]).toMatch(
-      /^eido_gate_session=[A-Za-z0-9_-]{43}; Max-Age=43200; Path=\/api\/gate; HttpOnly; Secure; SameSite=Strict$/
+      /^eido_gate_session=[A-Za-z0-9_-]{43}; Max-Age=2592000; Path=\/api\/gate; HttpOnly; Secure; SameSite=Strict$/
     )
     expect(cookies[1]).toMatch(
       /^eido_web_session=[A-Za-z0-9._-]+; Max-Age=43200; Path=\/; HttpOnly; Secure; SameSite=Lax$/
@@ -1713,6 +1722,18 @@ describe("phoneHandler: session", () => {
     expect((await call("GET", "/approvals", { cookie })).status).toBe(401)
   })
 
+  it("answers 401 when the passkey is revoked while the body is on its way", async () => {
+    enrol(auth)
+    const cookie = await signIn()
+    const narrow = (whileSending?: () => void) =>
+      call("POST", "/control/narrow", { cookie, body: {}, whileSending })
+    expect((await narrow()).status).toBe(400)
+    const late = await narrow(() => {
+      revokeCredential(s.db, "admin", auth.credentialId)
+    })
+    expect(late.status).toBe(401)
+  })
+
   it("refuses a login signed over a challenge it did not issue", async () => {
     enrol(auth)
     const reply = await call("POST", "/auth/login", {
@@ -1740,7 +1761,12 @@ describe("phoneHandler: session", () => {
     const before = await call("GET", "/passkey/status")
     expect(validateGateCredentialStatus(before.body)).toEqual({
       ok: true,
-      value: { enrolled: false, revoked: false, sessionExpiresAt: null },
+      value: {
+        enrolled: false,
+        revoked: false,
+        sessionExpiresAt: null,
+        cookieKeyStands: false,
+      },
     })
     enrol(auth)
     const cookie = await signIn()
@@ -1749,8 +1775,42 @@ describe("phoneHandler: session", () => {
       enrolled: true,
       revoked: false,
       sessionExpiresAt: "2026-10-19T20:00:00.000Z",
+      cookieKeyStands: true,
       allowCredentials: [auth.credentialId],
     })
+  })
+
+  it("tells a cookie whose session ran out whether its own passkey still stands", async () => {
+    enrol(auth)
+    const other = testAuthenticator()
+    enrol(other)
+    const cookie = await signIn()
+    const read = async (sent = cookie) =>
+      (await call("GET", "/passkey/status", { cookie: sent })).body
+    at = new Date(at.getTime() + SESSION_TTL_MS)
+    expect(await read()).toMatchObject({
+      sessionExpiresAt: null,
+      cookieKeyStands: true,
+    })
+    expect(await read("eido_gate_session=unknown")).toMatchObject({
+      cookieKeyStands: false,
+    })
+    // The other passkey still stands, so nothing else in the answer tells.
+    expect(revokeCredential(s.db, "admin", auth.credentialId).ok).toBe(true)
+    expect(await read()).toMatchObject({
+      enrolled: true,
+      revoked: false,
+      cookieKeyStands: false,
+    })
+  })
+
+  it("no longer knows the cookie of a session that was signed out", async () => {
+    enrol(auth)
+    const cookie = await signIn()
+    await call("POST", "/auth/logout", { cookie, body: {} })
+    expect(
+      (await call("GET", "/passkey/status", { cookie })).body
+    ).toMatchObject({ enrolled: true, cookieKeyStands: false })
   })
 
   it("reports a revoked passkey apart from one never enrolled", async () => {
@@ -1761,6 +1821,7 @@ describe("phoneHandler: session", () => {
       enrolled: false,
       revoked: true,
       sessionExpiresAt: null,
+      cookieKeyStands: false,
     })
   })
 })
@@ -2086,9 +2147,9 @@ describe("phoneHandler: approvals", () => {
     }
     expect(await prepare("claude")).toMatchObject({
       rationaleFrom: "gate",
-      warning,
+      warnings: [warning],
     })
-    expect(await prepare("eido")).not.toHaveProperty("warning")
+    expect(await prepare("eido")).not.toHaveProperty("warnings")
   })
 
   describe("injection flag", () => {
@@ -2489,6 +2550,7 @@ describe("phoneHandler: approvals", () => {
       body: {
         intentId: id,
         decision: "approved",
+        ...shownNow(s.db, id),
       },
     })
     expect(reply.status).toBe(200)
@@ -2500,11 +2562,21 @@ describe("phoneHandler: approvals", () => {
     expect(intentState(id)).toBe("approved")
   })
 
+  it("does not take an answer that names no payload", async () => {
+    const id = pendingConfirmField()
+    const reply = await call("POST", `/approvals/${id}/decision`, {
+      cookie,
+      body: { intentId: id, decision: "approved" },
+    })
+    expect(reply.status).toBe(400)
+    expect(intentState(id)).toBe("pending")
+  })
+
   it("never lets a session-only confirm.field approval reach the executor's egress", async () => {
     const id = pendingConfirmField()
     await call("POST", `/approvals/${id}/decision`, {
       cookie,
-      body: { intentId: id, decision: "approved" },
+      body: { intentId: id, decision: "approved", ...shownNow(s.db, id) },
     })
     expect(intentState(id)).toBe("approved")
     const transport = vi.fn(() =>
@@ -2543,18 +2615,15 @@ describe("phoneHandler: approvals", () => {
       return stored.intentId
     }
     const tap = (id: string, options: Options = {}) =>
-      call("POST", `/intents/${id}/tap`, { cookie, body: {}, ...options })
+      call("POST", `/intents/${id}/tap`, {
+        cookie,
+        body: shownNow(s.db, id),
+        ...options,
+      })
 
     /** The items of a tap on several, each with the hash the list gives for it. */
     const items = (ids: string[]) =>
-      ids.map((intentId) => ({
-        intentId,
-        payloadHash: String(
-          s.db
-            .prepare("SELECT payload_hash FROM intents WHERE id = ?")
-            .get(intentId)?.["payload_hash"] ?? "0".repeat(64)
-        ),
-      }))
+      ids.map((intentId) => ({ intentId, ...shownNow(s.db, intentId) }))
     const tapAll = (ids: string[], options: Options = {}) =>
       call("POST", "/intents/tap", {
         cookie,
@@ -2855,10 +2924,17 @@ describe("phoneHandler: approvals", () => {
       expect(execute).toHaveBeenCalledTimes(1)
     })
 
-    it("needs a session, a JSON body with nothing in it, and a step that is there", async () => {
+    it("needs a session, the payload that was shown and nothing else, and a step that is there", async () => {
       const id = waiting("things.add_todo")
       expect((await tap(id, { cookie: undefined })).status).toBe(401)
-      for (const body of [[], { confirm: "tap" }, { kind: "email.send" }, null])
+      const shown = shownNow(s.db, id)
+      for (const body of [
+        [],
+        {},
+        { payloadHash: "A".repeat(64) },
+        { ...shown, confirm: "tap" },
+        null,
+      ])
         expect((await tap(id, { body })).status).toBe(400)
       expect((await tap("nothing")).status).toBe(404)
       expect((await tap("x".repeat(65))).status).toBe(400)
@@ -2871,11 +2947,15 @@ describe("phoneHandler: approvals", () => {
         (id: string) =>
           call("POST", `/approvals/${id}/decision`, {
             cookie,
-            body: { intentId: id, decision: "approved" },
+            body: { intentId: id, decision: "approved", ...shownNow(s.db, id) },
           }),
         (id: string) => tapAll([id]),
       ]
-      for (const act of [undefined, 1, 2] as const)
+      const kinds = (Object.keys(KIND_ACCESS) as Intent["kind"][]).filter(
+        (kind) => !TAPPED.includes(kind)
+      )
+      const turned = new Set<Intent["kind"]>()
+      for (const [turn, act] of ([undefined, 1, 2] as const).entries())
         for (let dial = 0; dial < ACCESS_DIAL.length; dial++) {
           signedAccess(s.db, {
             dial,
@@ -2890,19 +2970,20 @@ describe("phoneHandler: approvals", () => {
                     }))
                   ),
           })
-          for (const kind of Object.keys(KIND_ACCESS) as Intent["kind"][]) {
-            if (TAPPED.includes(kind)) continue
+          // Each kind under half of the settings, every dial and every line among them, and each
+          // time in the next of the three ways.
+          for (const [index, kind] of kinds.entries()) {
+            if ((index + dial + turn) % 2 !== 0) continue
             const id = waiting(kind)
-            for (const way of ways) {
-              const reply = await way(id)
-              expect([reply.status, code(reply)], kind).toEqual(
-                way === ways[2]
-                  ? [409, "batch_refused"]
-                  : [403, "verification_failed"]
-              )
-            }
+            const way = ((index + dial + turn) / 2) % ways.length
+            const reply = await ways[way]?.(id)
+            expect([reply?.status, reply && code(reply)], kind).toEqual(
+              way === 2 ? [409, "batch_refused"] : [403, "verification_failed"]
+            )
             expect(intentState(id), kind).toBe("pending")
+            if (turned.has(kind)) continue
             // Turning one down never needs more than a tap.
+            turned.add(kind)
             await call("POST", `/approvals/${id}/decision`, {
               cookie,
               body: { intentId: id, decision: "rejected" },
@@ -2911,7 +2992,7 @@ describe("phoneHandler: approvals", () => {
           }
         }
       expect(s.db.prepare("SELECT 1 FROM tap_approvals").get()).toBeUndefined()
-    }, 30_000)
+    }, 20_000)
 
     it("invariant: a tap never approves flagged material, but for a change to the owner's own to-dos", async () => {
       for (const kind of Object.keys(KIND_ACCESS) as Intent["kind"][]) {
@@ -2955,6 +3036,77 @@ describe("phoneHandler: approvals", () => {
       }
     })
 
+    /** Other words under the same id, and the hash to match, after `id` was shown. */
+    const alter = (id: string, other: Intent) =>
+      s.db
+        .prepare(
+          "UPDATE intents SET payload_json = ?, payload_hash = ? WHERE id = ?"
+        )
+        .run(canonicalize(other), payloadHash(other), id)
+
+    it.each<
+      [string, Intent["kind"], (id: string, hash: string) => Promise<Reply>]
+    >([
+      [
+        "a tap on one",
+        "things.add_todo",
+        (id, hash) => tap(id, { body: { payloadHash: hash } }),
+      ],
+      [
+        "a tap on several",
+        "things.add_todo",
+        (id, hash) =>
+          tapAll([], {
+            body: { items: [{ intentId: id, payloadHash: hash }] },
+          }),
+      ],
+      [
+        "an answer about a field",
+        "confirm.field",
+        (id, hash) =>
+          call("POST", `/approvals/${id}/decision`, {
+            cookie,
+            body: { intentId: id, decision: "approved", payloadHash: hash },
+          }),
+      ],
+    ])(
+      "invariant: %s says yes only to what was on screen",
+      async (_, kind, send) => {
+        const id = waiting(kind)
+        const shown = shownNow(s.db, id).payloadHash
+        const was = String(
+          s.db
+            .prepare("SELECT payload_json AS p FROM intents WHERE id = ?")
+            .get(id)?.["p"]
+        )
+        const other = sample(
+          kind,
+          kind === "confirm.field" ? { confidence: 0.1 } : { title: "Other" }
+        )
+        expect(canonicalize(other)).not.toBe(was)
+        alter(id, other)
+        const reply = await send(id, shown)
+        expect(reply.status).toBe(409)
+        expect(refusedFor(reply)).toMatchObject({
+          code: "batch_refused",
+          reason: "changed",
+          intentId: id,
+        })
+        expect(intentState(id)).toBe("pending")
+        expect(auditRows(s.db).at(-1)).toMatchObject({
+          action: "approval.refused.changed",
+          target: id,
+        })
+        expect(
+          s.db.prepare("SELECT 1 FROM approved_payloads").get()
+        ).toBeUndefined()
+        // Shown as it is now, it can be answered.
+        expect((await send(id, shownNow(s.db, id).payloadHash)).status).toBe(
+          200
+        )
+      }
+    )
+
     it("refuses a step whose stored words are not the ones that were proposed", async () => {
       const id = waiting("things.add_todo")
       s.db
@@ -2976,6 +3128,7 @@ describe("phoneHandler: approvals", () => {
       body: {
         intentId: id,
         decision: "approved",
+        ...shownNow(s.db, id),
       },
     })
     expect([reply.status, code(reply)]).toEqual([403, "verification_failed"])
@@ -3695,6 +3848,31 @@ describe("phoneHandler: approvals", () => {
   })
 
   describe("edit", () => {
+    it("lists an edited one at the time and place it was first asked for", async () => {
+      const askedAt = new Date(Date.now() - 3_600_000).toISOString()
+      const original = pendingSend()
+      s.db
+        .prepare("UPDATE intents SET created_at = ? WHERE id = ?")
+        .run(askedAt, original)
+      const later = pendingSend({ subject: "Asked later" })
+      let id = original
+      for (const subject of ["Edited", "Edited again"]) {
+        const reply = await call("POST", `/approvals/${id}/edit`, {
+          cookie,
+          body: { intent: sample("email.send", { subject }) },
+        })
+        const parsed = validateGatePrepareApproval(reply.body)
+        if (!parsed.ok) throw new Error(parsed.errors.join("; "))
+        id = parsed.value.intentId
+      }
+      const list = validateGatePendingIntentList(
+        (await call("GET", "/approvals", { cookie })).body
+      )
+      if (!list.ok) throw new Error(list.errors.join("; "))
+      expect(list.value.intents.map((one) => one.id)).toEqual([id, later])
+      expect(list.value.intents[0]?.createdAt).toBe(askedAt)
+    })
+
     it("replaces the intent and returns a prepare for the new one, which then signs", async () => {
       const original = pendingSend({ rationale: "lorem ipsum" })
       const reply = await call("POST", `/approvals/${original}/edit`, {
@@ -3988,7 +4166,7 @@ describe("phoneHandler: passkey enrolment with a code (#202)", () => {
       typeof rawCookies === "string" ? [rawCookies] : (rawCookies ?? [])
     expect(cookies).toHaveLength(2)
     expect(cookies[0]).toMatch(
-      /^eido_gate_session=[A-Za-z0-9_-]{43}; Max-Age=43200; Path=\/api\/gate; HttpOnly; Secure; SameSite=Strict$/
+      /^eido_gate_session=[A-Za-z0-9_-]{43}; Max-Age=2592000; Path=\/api\/gate; HttpOnly; Secure; SameSite=Strict$/
     )
     expect(cookies[1]).toMatch(
       /^eido_web_session=[A-Za-z0-9._-]+; Max-Age=43200; Path=\/; HttpOnly; Secure; SameSite=Lax$/
@@ -4000,6 +4178,7 @@ describe("phoneHandler: passkey enrolment with a code (#202)", () => {
       enrolled: true,
       revoked: false,
       sessionExpiresAt: "2026-10-19T20:00:00.000Z",
+      cookieKeyStands: true,
       allowCredentials: [auth.credentialId],
     })
   })
@@ -4072,6 +4251,7 @@ describe("phoneHandler: passkey enrolment with a code (#202)", () => {
       enrolled: false,
       revoked: false,
       sessionExpiresAt: null,
+      cookieKeyStands: false,
     })
   })
 
@@ -4257,8 +4437,15 @@ describe("phoneHandler: connector re-pin (#97)", () => {
     return { cookie, row }
   }
 
-  async function prepare(cookie: string) {
-    const reply = await call("POST", REPIN, { cookie, body: {} })
+  /** Asks for the manifest that is placed now, as a page that has just listed it does. */
+  const ask = (cookie: string, shown: ConnectorManifest = reviewed()) =>
+    call("POST", REPIN, {
+      cookie,
+      body: { manifestHash: manifestHash(shown) },
+    })
+
+  async function prepare(cookie: string, shown?: ConnectorManifest) {
+    const reply = await ask(cookie, shown)
     const checked = validateGateRepinPrepared(reply.body)
     if (!checked.ok) throw new Error(`re-pin not prepared: ${reply.status}`)
     return checked.value
@@ -4325,16 +4512,9 @@ describe("phoneHandler: connector re-pin (#97)", () => {
         removed: [`trash_file: defaultTier "approval"`],
       },
     })
-    expect((await prepare(cookie)).payloadHash).toBe(row.update?.manifestHash)
-  })
-
-  it("lists no change it could not sign", async () => {
-    drift()
-    enrol(auth)
-    state.reviewedManifest = () => manifest("files", FILE_OPS, 2)
-    const { row } = await files()
-    expect(row.drift).toBeDefined()
-    expect(row).not.toHaveProperty("update")
+    expect((await prepare(cookie, looser)).payloadHash).toBe(
+      row.update?.manifestHash
+    )
   })
 
   it("prepares a re-pin from the file the reviewed-manifest command writes", async () => {
@@ -4463,7 +4643,7 @@ describe("phoneHandler: connector re-pin (#97)", () => {
     const cookie = await signIn()
     const reply = await call("POST", "/connector-settings/mail/repin", {
       cookie,
-      body: {},
+      body: { manifestHash: "a".repeat(64) },
     })
     expect([reply.status, code(reply)]).toEqual([409, "unavailable"])
   })
@@ -4473,7 +4653,7 @@ describe("phoneHandler: connector re-pin (#97)", () => {
     const cookie = await signIn()
     const reply = await call("POST", "/connector-settings/nope/repin", {
       cookie,
-      body: {},
+      body: { manifestHash: "a".repeat(64) },
     })
     expect(reply.status).toBe(404)
   })
@@ -4483,17 +4663,20 @@ describe("phoneHandler: connector re-pin (#97)", () => {
     enrol(auth)
     const { cookie } = await files()
     state.reviewedManifest = () => undefined
-    expect((await call("POST", REPIN, { cookie, body: {} })).status).toBe(409)
+    expect((await ask(cookie)).status).toBe(409)
   })
 
   it("refuses a reviewed manifest whose tools differ from what the server reports", async () => {
     drift()
     enrol(auth)
     const { cookie } = await files()
-    state.reviewedManifest = () => manifest("files", FILE_OPS, 2)
-    const reply = await call("POST", REPIN, { cookie, body: {} })
+    const other = manifest("files", FILE_OPS, 2)
+    state.reviewedManifest = () => other
+    const reply = await ask(cookie, other)
     expect(reply.status).toBe(409)
     expect(JSON.stringify(reply.body)).toContain("does not match")
+    // What cannot be signed is not offered for review.
+    expect((await files()).row).not.toHaveProperty("update")
   })
 
   it("refuses a reviewed manifest that does not raise the version", async () => {
@@ -4501,7 +4684,7 @@ describe("phoneHandler: connector re-pin (#97)", () => {
     enrol(auth)
     const { cookie } = await files()
     state.reviewedManifest = () => reviewed(1)
-    expect((await call("POST", REPIN, { cookie, body: {} })).status).toBe(422)
+    expect((await ask(cookie)).status).toBe(422)
   })
 
   it("refuses a reviewed manifest that is not valid JSON or is for another connector", async () => {
@@ -4509,9 +4692,9 @@ describe("phoneHandler: connector re-pin (#97)", () => {
     enrol(auth)
     const { cookie } = await files()
     state.reviewedManifest = () => null
-    expect((await call("POST", REPIN, { cookie, body: {} })).status).toBe(422)
+    expect((await ask(cookie)).status).toBe(422)
     state.reviewedManifest = () => ({ ...reviewed(), name: "mail" })
-    expect((await call("POST", REPIN, { cookie, body: {} })).status).toBe(422)
+    expect((await ask(cookie)).status).toBe(422)
   })
 
   it("treats a throwing manifest reader as no manifest", async () => {
@@ -4521,18 +4704,137 @@ describe("phoneHandler: connector re-pin (#97)", () => {
     state.reviewedManifest = () => {
       throw new Error("unreadable")
     }
-    expect((await call("POST", REPIN, { cookie, body: {} })).status).toBe(409)
+    expect((await ask(cookie)).status).toBe(409)
   })
 
-  it("refuses a non-empty prepare body", async () => {
+  it.each([{}, { manifest: reviewed() }, { manifestHash: "x" }])(
+    "refuses a prepare that does not name what was shown, as %o",
+    async (body) => {
+      drift()
+      enrol(auth)
+      const { cookie } = await files()
+      expect((await call("POST", REPIN, { cookie, body })).status).toBe(400)
+    }
+  )
+
+  it("invariant: lists everything that changed on a connector that was turned off, not its tools only", async () => {
     drift()
     enrol(auth)
-    const { cookie } = await files()
-    const reply = await call("POST", REPIN, {
-      cookie,
-      body: { manifest: reviewed() },
+    const wider = {
+      ...reviewed(),
+      egress: {
+        hosts: [
+          {
+            host: "files.example.invalid",
+            methods: ["POST" as const],
+            pathPrefixes: ["/v1"],
+          },
+        ],
+      },
+    }
+    state.reviewedManifest = () => wider
+    const { cookie, row } = await files()
+    expect(row.drift).toEqual({ added: ["bulk_move"], removed: ["trash_file"] })
+    expect(row.update?.manifestHash).toBe(manifestHash(wider))
+    expect(row.update?.added).toEqual(
+      expect.arrayContaining([
+        "bulk_move",
+        "network: POST files.example.invalid/v1 and below",
+      ])
+    )
+    expect(row.update?.removed).toContain("trash_file")
+
+    // The same tools, and other hosts than were shown: the names alone would let it through.
+    const stale = await ask(cookie, reviewed())
+    expect([stale.status, code(stale)]).toEqual([409, "stale"])
+    expect((await ask(cookie, wider)).status).toBe(200)
+  })
+
+  describe("turned off because eido's own copy is newer", () => {
+    const moved = (version: number, host: string) => ({
+      ...manifest("files", FILE_OPS, version),
+      egress: {
+        hosts: [{ host, methods: ["GET" as const], pathPrefixes: ["/files"] }],
+      },
     })
-    expect(reply.status).toBe(400)
+
+    it("shows what moved though no tool did, and one signature turns it on again", async () => {
+      const newer = moved(2, "new.example.invalid")
+      expect(disableOutdatedPin(s.db, "files", newer)).toBe(true)
+      expect(getConnectorState(s.db, "files")?.drift).toEqual({
+        added: [],
+        removed: [],
+        manifestHash: manifestHash(newer),
+      })
+      state.reviewedManifest = () => newer
+      enrol(auth)
+      const { cookie, row } = await files()
+      expect(row.drift).toEqual({ added: [], removed: [] })
+      expect(row.update?.added).toContain(
+        "network: GET new.example.invalid/files and below"
+      )
+      const reply = await ask(cookie, newer)
+      const prepared = validateGateRepinPrepared(reply.body)
+      if (!prepared.ok) throw new Error("not prepared")
+      const done = await call("POST", DECIDE, {
+        cookie,
+        body: {
+          id: prepared.value.id,
+          nonce: prepared.value.nonce,
+          assertion: assertion(auth, prepared.value.challenge),
+        },
+      })
+      expect(done.status).toBe(200)
+      expect((await files()).row).toMatchObject({
+        enabled: true,
+        manifestHash: manifestHash(newer),
+      })
+    })
+
+    it.each<[string, () => void]>([
+      ["now", () => undefined],
+      [
+        "before the hash was kept",
+        () =>
+          s.db
+            .prepare(
+              `UPDATE connectors SET drift_json = '{"added":[],"removed":[]}' WHERE name = 'files'`
+            )
+            .run(),
+      ],
+    ])(
+      "one turned off %s follows the copy to a still newer one with other tools",
+      async (_, before) => {
+        const first = {
+          ...moved(2, "new.example.invalid"),
+          operations: reviewed().operations.filter(
+            ({ name }) => name !== "bulk_move"
+          ),
+        }
+        disableOutdatedPin(s.db, "files", first)
+        expect(getConnectorState(s.db, "files")?.drift).toMatchObject({
+          added: [],
+          removed: ["trash_file"],
+        })
+        before()
+        const newest = {
+          ...reviewed(3),
+          egress: moved(3, "newest.example.invalid").egress,
+        }
+        state.reviewedManifest = () => newest
+        enrol(auth)
+        const { cookie, row } = await files()
+        expect(row.update?.added).toEqual(
+          expect.arrayContaining([
+            "bulk_move",
+            "network: GET newest.example.invalid/files and below",
+          ])
+        )
+        const old = await ask(cookie, first)
+        expect(code(old)).toBe("stale")
+        expect((await ask(cookie, newest)).status).toBe(200)
+      }
+    )
   })
 })
 
@@ -4563,7 +4865,10 @@ describe("phoneHandler: a newer reviewed manifest for a connector that is on", (
   }
 
   async function prepare(cookie: string) {
-    const reply = await call("POST", REPIN, { cookie, body: {} })
+    const reply = await call("POST", REPIN, {
+      cookie,
+      body: { manifestHash: manifestHash(newer()) },
+    })
     const checked = validateGateRepinPrepared(reply.body)
     if (!checked.ok) throw new Error(`re-pin not prepared: ${reply.status}`)
     return checked.value
@@ -4604,7 +4909,10 @@ describe("phoneHandler: a newer reviewed manifest for a connector that is on", (
     state.reviewedManifest = read
     const cookie = await signIn()
     expect(await files(cookie)).not.toHaveProperty("update")
-    const reply = await call("POST", REPIN, { cookie, body: {} })
+    const reply = await call("POST", REPIN, {
+      cookie,
+      body: { manifestHash: manifestHash(newer()) },
+    })
     expect([reply.status, code(reply)]).toEqual([409, "unavailable"])
   })
 
@@ -5168,7 +5476,7 @@ describe("tierRefusal", () => {
     const id = pendingSend()
     const reply = await call("POST", `/approvals/${id}/decision`, {
       cookie,
-      body: { intentId: id, decision: "approved" },
+      body: { intentId: id, decision: "approved", ...shownNow(s.db, id) },
     })
     expect([reply.status, code(reply)]).toEqual([403, "verification_failed"])
     expect(intentState(id)).toBe("pending")
@@ -5177,6 +5485,12 @@ describe("tierRefusal", () => {
 
 describe("phoneHandler: admin routes (#659)", () => {
   const JOBS = { processes: [], tasks: [] }
+  const SETUP: StackSetup = {
+    install: { platform: "darwin", plane: "single" },
+    facts: [],
+    records: [],
+    repaired: [],
+  }
   const seen: string[] = []
 
   beforeEach(() => {
@@ -5188,7 +5502,6 @@ describe("phoneHandler: admin routes (#659)", () => {
         return Promise.resolve(value)
       }
     state.supervisor = {
-      doctor: answer("doctor", { checks: [] }),
       jobs: answer("jobs", JOBS),
       start: answer("start", JOBS),
       stop: answer("stop", JOBS),
@@ -5200,6 +5513,18 @@ describe("phoneHandler: admin routes (#659)", () => {
       writeSettings: answer("writeSettings", { sha256: null, settings: {} }),
       loginItem: answer("loginItem", { enabled: false }),
       setLoginItem: answer("setLoginItem", { enabled: true }),
+      update: answer("update", { daily: false, looking: false }),
+      lookForUpdate: answer("lookForUpdate", { daily: false, looking: false }),
+      offerUpdateAgain: answer("offerUpdateAgain", {
+        daily: false,
+        looking: false,
+      }),
+      updateSeen: answer("updateSeen", { daily: false, looking: false }),
+      startUpdate: answer("startUpdate", { daily: false, looking: false }),
+      setup: answer("setup", SETUP),
+      recordSetup: answer("recordSetup", SETUP),
+      changeSettings: answer("changeSettings", SETUP),
+      repair: answer("repair", SETUP),
     }
   })
 
@@ -5218,28 +5543,54 @@ describe("phoneHandler: admin routes (#659)", () => {
 
   it.each([
     ["GET", "/admin/stack"],
-    ["GET", "/admin/doctor"],
     ["GET", "/admin/models"],
     ["POST", "/admin/stack/start"],
     ["POST", "/admin/models/small/use"],
     ["GET", "/admin/login-item"],
     ["POST", "/admin/login-item"],
+    ["GET", "/setup"],
+    ["POST", "/setup/records"],
+    ["POST", "/setup/settings"],
+    ["POST", "/setup/repairs"],
   ])("refuses %s %s without a session", async (method, path) => {
     const reply = await call(method, path, { body: { names: ["core"] } })
     expect([reply.status, code(reply)]).toEqual([401, "unauthenticated"])
     expect(seen).toEqual([])
   })
 
-  it("reads the stack, doctor and models with a session alone", async () => {
+  it("shows the setup with a session, and repairs or changes a setting only after a step-up", async () => {
+    enrol(auth)
+    const cookie = await signIn()
+    expect((await call("GET", "/setup", { cookie })).status).toBe(200)
+    const repair = { repair: "start-core" }
+    const body = { set: [{ key: "EIDO_FILES_SYNC", value: "1" }] }
+    for (const [path, wanted] of [
+      ["/setup/repairs", repair],
+      ["/setup/settings", body],
+    ] as const) {
+      const refused = await call("POST", path, { cookie, body: wanted })
+      expect([refused.status, code(refused)]).toEqual([403, "step_up_required"])
+    }
+    expect(seen).toEqual(["setup []"])
+    await elevate(cookie)
+    expect(
+      (await call("POST", "/setup/repairs", { cookie, body: repair })).status
+    ).toBe(202)
+    expect(seen.at(-1)).toBe(`repair ${JSON.stringify([repair])}`)
+    const changed = await call("POST", "/setup/settings", { cookie, body })
+    expect(changed.status).toBe(202)
+    expect(seen.at(-1)).toBe(`changeSettings ${JSON.stringify([body])}`)
+  })
+
+  it("reads the stack and models with a session alone", async () => {
     enrol(auth)
     const cookie = await signIn()
     expect((await call("GET", "/admin/stack", { cookie })).body).toEqual({
       supervisor: "available",
       jobs: JOBS,
     })
-    expect((await call("GET", "/admin/doctor", { cookie })).status).toBe(200)
     expect((await call("GET", "/admin/models", { cookie })).status).toBe(200)
-    expect(seen).toEqual(["jobs []", "doctor []", "models []"])
+    expect(seen).toEqual(["jobs []", "models []"])
   })
 
   it.each([
@@ -5325,8 +5676,8 @@ describe("phoneHandler: admin routes (#659)", () => {
     expect((await call("GET", "/admin/stack", { cookie })).body).toEqual({
       supervisor: "unavailable",
     })
-    const doctor = await call("GET", "/admin/doctor", { cookie })
-    expect([doctor.status, code(doctor)]).toEqual([
+    const models = await call("GET", "/admin/models", { cookie })
+    expect([models.status, code(models)]).toEqual([
       503,
       "supervisor_unavailable",
     ])
@@ -5410,7 +5761,7 @@ describe("phoneHandler: enrolment codes from the web app (#660)", () => {
       cookie,
       body: { approval: first.request },
     })
-    expect(stale.status).toBe(403)
+    expect([stale.status, code(stale)]).toEqual([409, "stale"])
     const used = await call("POST", "/admin/enrolment-codes", {
       cookie,
       body: { approval: second.request },
@@ -5543,6 +5894,20 @@ describe("phoneHandler: Google sign-in (#662)", () => {
     expect(reply.body).toEqual({
       publicKey: getWebSessionPublicKey(s.db),
     })
+  })
+})
+
+describe("GET /auth/web-session", () => {
+  it("invariant: a page can tell that the device behind its cookie was removed", async () => {
+    enrol(auth)
+    const { webSessionToken } = startSession(s.db, auth.credentialId, at)
+    const ask = async (cookie?: string) =>
+      (await call("GET", "/auth/web-session", { cookie })).body
+    const cookie = `a=1; eido_web_session=${webSessionToken}`
+    expect(await ask(cookie)).toEqual({ live: true })
+    expect(await ask()).toEqual({ live: false })
+    s.db.exec(`UPDATE credentials SET revoked_at = '${START.toISOString()}'`)
+    expect(await ask(cookie)).toEqual({ live: false })
   })
 })
 

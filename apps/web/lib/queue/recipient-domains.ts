@@ -30,6 +30,10 @@ const isEntry = (value: unknown): value is RecipientDomain =>
 export const recipientDomains = (value: unknown): readonly RecipientDomain[] =>
   Array.isArray(value) && value.every(isEntry) ? value : []
 
+/** The domain of an address, written as the gate writes it. */
+export const domainOf = (address: string): string =>
+  address.slice(address.lastIndexOf("@") + 1).toLowerCase()
+
 /** The entries for domains the email still goes to: the gate refuses one that it does not. */
 export function stillUsed(
   entries: readonly RecipientDomain[],
@@ -39,9 +43,7 @@ export function stillUsed(
     [args["to"], args["cc"], args["bcc"]]
       .flat()
       .flatMap((address) =>
-        typeof address === "string"
-          ? [address.slice(address.lastIndexOf("@") + 1).toLowerCase()]
-          : []
+        typeof address === "string" ? [domainOf(address)] : []
       )
   )
   return entries.filter(({ domain }) => used.has(domain))

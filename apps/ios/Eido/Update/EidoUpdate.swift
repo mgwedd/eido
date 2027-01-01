@@ -24,7 +24,7 @@ struct EidoUpdate: Decodable, Equatable, Sendable {
         /// How many more small changes there are than `details` lists.
         let more: Int
         let databaseChanges: Bool
-        /// What the owner does on the Mac afterwards.
+        /// The steps of the setup that the owner does afterwards.
         let macSteps: [String]
         let testsNotRun: [String]
     }
@@ -42,6 +42,8 @@ struct EidoUpdate: Decodable, Equatable, Sendable {
         let at: String
         let news: [News]
         let seen: Bool
+        /// Going back dropped what the owner did in the app while the new version ran.
+        var lost: Bool? = nil
     }
 
     let running: Running?
@@ -53,6 +55,8 @@ struct EidoUpdate: Decodable, Equatable, Sendable {
     let offer: Offer?
     let run: Run?
     let last: Last?
+    /// The version eido went back from. It is not offered again by itself.
+    var wentBackFrom: String? = nil
 }
 
 extension EidoUpdate.Offer {

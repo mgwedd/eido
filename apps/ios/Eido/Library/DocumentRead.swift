@@ -70,7 +70,7 @@ struct FileLocation: Equatable, Sendable {
         items.first { item in
             item.kind == "file.delete"
                 && (item.subtitle == path || item.subtitle == "\(root)/\(path)"
-                    || item.title == "Move to Eido Trash: \(path)")
+                    || item.title == "Move to eido trash: \(path)")
         }?.id
     }
 }

@@ -17,6 +17,7 @@ import {
 } from "@/components/settings-parts"
 import { useOpenThing, type ThingSize } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import { loadCredentialStatus } from "@/lib/auth/unlock"
@@ -174,11 +175,11 @@ function AlertTargets({
   const [problem, setProblem] = React.useState<string | null>(null)
   if (load.status !== "ready")
     return (
-      <p role="alert" className="text-sm">
+      <ProblemLine>
         {load.status === "offline"
           ? UNREACHABLE
           : "Could not read where alerts go."}
-      </p>
+      </ProblemLine>
     )
 
   const stop = async (target: PushTarget) => {
@@ -229,11 +230,7 @@ function AlertTargets({
           ))}
         </ThingRows>
       )}
-      {problem === null ? null : (
-        <p role="alert" className="text-sm text-destructive">
-          {problem}
-        </p>
-      )}
+      {problem === null ? null : <ProblemLine>{problem}</ProblemLine>}
     </>
   )
 }

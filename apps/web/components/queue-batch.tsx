@@ -2,11 +2,18 @@
 
 import * as React from "react"
 import { NEXT_FOCUS } from "@/hooks/use-kept-focus"
+import { useSecondPressOver } from "@/hooks/use-second-press"
 import { CircleSlash } from "lucide-react"
 
 import type { GateBatchDecisionResult } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
-import { Folds, NotShown, RoomProvider } from "@/components/approval-parts"
+import {
+  BodyLoadedProvider,
+  Folds,
+  NotShown,
+  SharedProvider,
+  useBodiesLoaded,
+} from "@/components/approval-parts"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { QueueFactsProvider } from "@/components/queue-bodies"
 import {
@@ -17,14 +24,14 @@ import {
   Selection,
   type Reviewed,
 } from "@/components/queue-batch-parts"
-import { OutcomeLine, RunningLine } from "@/components/trace-lines"
+import { OutcomeLine, ProblemLine, RunningLine } from "@/components/trace-lines"
 import {
   BATCH_MIN,
   batchStrength,
   prepareBatch,
   type BatchOutcome,
 } from "@/lib/approval/batch"
-import { prepareApproval, TAP_EFFECT } from "@/lib/approval/sign"
+import { prepareApproval, tapEffect } from "@/lib/approval/sign"
 import { mayTakeFocus } from "@/lib/card-keys"
 import {
   batchable,
@@ -44,7 +51,7 @@ import {
   type Waiting,
 } from "@/lib/queue/batch-stop"
 import { NO_TODOS, type ThingsTodos } from "@/lib/queue/todos"
-import { exact } from "@/lib/replies/plain"
+import { exactTitle } from "@/lib/replies/plain"
 import { describeKind, pendingLabel, type PendingIntent } from "@/lib/today"
 
 type Review = {
@@ -76,9 +83,6 @@ type Phase =
   | { step: "stopped"; message: string }
 
 const NO_CONNECTION = "No connection to your Mac. Nothing was approved."
-
-/** Several share one button, so none of them opens full size on its own. */
-const IN_BATCH = { whole: false }
 
 /**
  * Select, review, approve, results. Changes that take a tap are approved with one tap, and others
@@ -116,6 +120,7 @@ function QueueBatch({
     () => new Set()
   )
   const root = React.useRef<HTMLElement>(null)
+  const bodies = useBodiesLoaded()
   const controller = React.useRef<AbortController>(null)
   const facts = React.useMemo(() => ({ now, todos }), [now, todos])
   React.useEffect(() => () => controller.current?.abort(), [])
@@ -125,6 +130,18 @@ function QueueBatch({
     phase.step === "reviewing"
       ? [phase.stop?.id, phase.problem, phase.changed, phase.cancelled].join()
       : ""
+  // Another set to approve stands there after Review, and once one of them stopped the rest. Senders
+  // or a long text may come later than that, and are what the press is for.
+  const pressable = useSecondPressOver(
+    phase.step === "reviewing" &&
+      phase.items.every(
+        ({ prepared }) =>
+          prepared.intentId === phase.stop?.id || bodies.isLoaded(prepared)
+      )
+      ? (phase.stop ?? phase.items)
+      : null,
+    true
+  )
   const before = React.useRef(`${phase.step} ${focusOn}`)
   React.useEffect(() => {
     const at = `${phase.step} ${focusOn}`
@@ -162,9 +179,11 @@ function QueueBatch({
     if (!prepared.ok) {
       const { code } = prepared.error
       if (code === "unauthenticated") return onUnauthenticated()
+      const gone =
+        code === "already_decided" || code === "not_found" || code === "lapsed"
       const intent = intents.find((i) => i.id === prepared.intentId)
       const name = intent
-        ? exact(pendingLabel(intent, now, todos).title)
+        ? exactTitle(pendingLabel(intent, now, todos).title)
         : "One"
       return setPhase({
         step: "selecting",
@@ -173,7 +192,7 @@ function QueueBatch({
             ? NO_CONNECTION
             : code === "payload_changed"
               ? `${name} does not match what eido stored. Nothing was approved.`
-              : code === "already_decided" || code === "not_found"
+              : gone
                 ? stopText(name, "gone")
                 : `${name} couldn't be loaded. Nothing was approved.`,
       })
@@ -315,7 +334,7 @@ function QueueBatch({
         className="flex flex-col items-start gap-3"
       >
         <div {...BATCH_FOCUS} className="outline-none">
-          <OutcomeLine role="alert">{phase.message}</OutcomeLine>
+          <ProblemLine>{phase.message}</ProblemLine>
         </div>
         <Button variant="outline" className="min-h-11" onClick={onClose}>
           Back to the list
@@ -355,6 +374,9 @@ function QueueBatch({
           }
     const going = goes.items.length
     const strength = batchStrength(goes.items.map(({ prepared }) => prepared))
+    const allLoaded = goes.items.every(({ prepared }) =>
+      bodies.isLoaded(prepared)
+    )
     const said = stop !== undefined || problem !== undefined || cancelled
     return (
       <section
@@ -364,28 +386,30 @@ function QueueBatch({
       >
         <Folds>
           <QueueFactsProvider value={facts}>
-            <RoomProvider value={IN_BATCH}>
-              <ol
-                {...(said || changed !== undefined ? {} : BATCH_FOCUS)}
-                aria-label={`${String(count)} to look at`}
-                className="flex flex-col divide-y outline-none"
-              >
-                {items.map((item, index) => (
-                  <ReviewedItem
-                    key={item.prepared.intentId}
-                    item={item}
-                    intent={intents.find(
-                      ({ id }) => id === item.prepared.intentId
-                    )}
-                    now={now}
-                    todos={todos}
-                    position={index + 1}
-                    count={count}
-                    changed={item.prepared.intentId === changed}
-                  />
-                ))}
-              </ol>
-            </RoomProvider>
+            <SharedProvider value={count > 1}>
+              <BodyLoadedProvider value={bodies.report}>
+                <ol
+                  {...(said || changed !== undefined ? {} : BATCH_FOCUS)}
+                  aria-label={`${String(count)} to look at`}
+                  className="flex flex-col divide-y outline-none"
+                >
+                  {items.map((item, index) => (
+                    <ReviewedItem
+                      key={item.prepared.intentId}
+                      item={item}
+                      intent={intents.find(
+                        ({ id }) => id === item.prepared.intentId
+                      )}
+                      now={now}
+                      todos={todos}
+                      position={index + 1}
+                      count={count}
+                      changed={item.prepared.intentId === changed}
+                    />
+                  ))}
+                </ol>
+              </BodyLoadedProvider>
+            </SharedProvider>
           </QueueFactsProvider>
           {busy ? (
             // The button says that it waits for the passkey; this is for a screen reader then.
@@ -411,20 +435,22 @@ function QueueBatch({
             className="outline-none empty:hidden"
           >
             {cancelled ? (
-              <OutcomeLine role="status" icon={<CircleSlash />}>
+              <OutcomeLine icon={<CircleSlash />}>
                 Cancelled. Nothing was approved.
               </OutcomeLine>
             ) : null}
             {stop === undefined ? null : (
-              <OutcomeLine role="alert">{stopText(name, stop.why)}</OutcomeLine>
+              <ProblemLine>{stopText(name, stop.why)}</ProblemLine>
             )}
             {problem === undefined ? null : (
-              <OutcomeLine role="alert">{problem}</OutcomeLine>
+              <ProblemLine>{problem}</ProblemLine>
             )}
           </div>
           <NotShown />
           {going > 0 && strength === "tap" ? (
-            <p className="text-sm text-muted-foreground">{TAP_EFFECT}</p>
+            <p className="text-sm text-muted-foreground">
+              {tapEffect(goes.items.map(({ prepared }) => prepared.kind))}
+            </p>
           ) : null}
           <div className="flex flex-wrap gap-2">
             {going === 0 ? null : (
@@ -435,16 +461,16 @@ function QueueBatch({
                     ? `Approve ${String(going)}`
                     : `Approve the other ${going === 1 ? "one" : String(going)}`
                 }
-                className="min-h-11 px-4"
+                className="min-h-11 flex-1 basis-full px-4 @md:flex-none"
                 busy={busy}
-                disabled={offline}
+                disabled={offline || !pressable || !allLoaded}
                 onConfirm={() => approve(goes)}
               />
             )}
             {stop?.look === undefined ? null : (
               <Button
                 variant="outline"
-                className="min-h-11 px-4"
+                className="min-h-11 flex-1 px-4 @md:flex-none"
                 disabled={busy || offline}
                 onClick={() => void look(phase, stop)}
               >
@@ -453,7 +479,7 @@ function QueueBatch({
             )}
             <Button
               variant="outline"
-              className="min-h-11 px-4"
+              className="min-h-11 flex-1 px-4 @md:flex-none"
               disabled={busy}
               onClick={() => setPhase({ step: "selecting" })}
             >
@@ -490,7 +516,7 @@ function QueueBatch({
             variant="ghost"
             className="min-h-11"
             disabled={preparing}
-            onClick={() => choose(selectable(intents, todos, passkey))}
+            onClick={() => choose(selectable(intents, todos, passkey, chosen))}
           >
             Select all
           </Button>
@@ -514,7 +540,7 @@ function QueueBatch({
       />
       {preparing ? <RunningLine label="Loading…" /> : null}
       {phase.step === "selecting" && phase.problem ? (
-        <OutcomeLine role="alert">{phase.problem}</OutcomeLine>
+        <ProblemLine>{phase.problem}</ProblemLine>
       ) : null}
       <div className="flex flex-wrap gap-2">
         <Button

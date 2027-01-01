@@ -44,7 +44,7 @@ export type PreparedFolders = {
 /** A failed step: a session that expired (401), or what to show. */
 export type FileRootsFailure =
   | { ok: false; expired: true }
-  | { ok: false; expired?: undefined; unreachable: boolean; message: string }
+  | { ok: false; expired?: undefined; message: string }
 
 export type PrepareOutcome =
   { ok: true; value: PreparedFolders } | FileRootsFailure
@@ -63,6 +63,7 @@ export const FILE_ROOTS_MESSAGES = {
   refused: "eido did not take the signature. Nothing changed.",
   cannotCheck:
     "eido can't check the signature or the folders right now. Nothing changed.",
+  late: "This list waited too long, or the setting changed since. Nothing changed. Review it again.",
   changed: "A folder changed on the Mac since you reviewed it. Review again.",
 } as const
 
@@ -74,9 +75,8 @@ const folderMissingMessage = (id: string) =>
 const folderNotApprovedMessage = (id: string) =>
   `${id} is not on the Mac's approved folders list. Add it on the Mac first.`
 
-const fail = (message: string, unreachable = false): FileRootsFailure => ({
+const fail = (message: string): FileRootsFailure => ({
   ok: false,
-  unreachable,
   message,
 })
 
@@ -133,7 +133,7 @@ async function post(
       signal,
     })
   } catch {
-    return { ok: false, outcome: fail(FILE_ROOTS_MESSAGES.unreachable, true) }
+    return { ok: false, outcome: fail(FILE_ROOTS_MESSAGES.unreachable) }
   }
   if (response.status === 401)
     return { ok: false, outcome: { ok: false, expired: true } }
@@ -150,7 +150,7 @@ async function post(
     return {
       ok: false,
       outcome: gateDown
-        ? fail(FILE_ROOTS_MESSAGES.unreachable, true)
+        ? fail(FILE_ROOTS_MESSAGES.unreachable)
         : fail(FILE_ROOTS_MESSAGES.unreadable),
     }
   }
@@ -282,9 +282,11 @@ export async function signFileRoots(
         ? FILE_ROOTS_MESSAGES.changed
         : error.code === "root_not_approved"
           ? folderNotApprovedMessage(error.rootId)
-          : status === 503
-            ? FILE_ROOTS_MESSAGES.cannotCheck
-            : FILE_ROOTS_MESSAGES.refused
+          : error.code === "stale"
+            ? FILE_ROOTS_MESSAGES.late
+            : status === 503
+              ? FILE_ROOTS_MESSAGES.cannotCheck
+              : FILE_ROOTS_MESSAGES.refused
   )
   if (!complete.ok) return complete.outcome
   return validateGateFileRootsSaved(complete.json).ok

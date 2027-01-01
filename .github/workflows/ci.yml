@@ -68,7 +68,8 @@ jobs:
     if: ${{ !cancelled() }}
     # Pinned: the Tesseract package versions below are Ubuntu 24.04's; ubuntu-latest moved to 26.04.
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # The whole run takes 15 to 20 minutes, by how fast the runner is.
+    timeout-minutes: 30
     permissions:
       contents: read
       code-quality: write # upload-code-coverage
@@ -95,8 +96,12 @@ jobs:
         run: pnpm check:invariants
       # The checks are one turbo run, defined by scripts/verify.ts and turbo.json: edit those to change CI and
       # `pnpm verify` together. Pull requests that only touch docs or images run the light checks.
+      # Two tasks at a time: each test task already uses every core, and with all of them at once a test
+      # took over twice as long as it needed and met its time limit by chance.
       - name: Verify
         run: pnpm verify --full
+        env:
+          TURBO_CONCURRENCY: 2
       # Feeds the "Restrict code coverage" ruleset rule (#125). It runs here because the rule does not wait for
       # uploads, so they must come from a required check. Docs-only pull requests skip the test task, write no
       # report, and so skip these steps. fail-on-error is off until Code Quality is enabled on the repo: the API
@@ -174,12 +179,20 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: EventKit Helper tests (macOS, fake store only)
+      # Both test targets: EidoHelperKitTests and EidoMessagesReaderKitTests. The second also reads
+      # fixtures/messages, so a change there must not be on the `skip` list above.
+      - name: EventKit Helper and Messages reader tests (macOS, fakes only)
         if: matrix.os == 'macos-latest'
         run: swift test --package-path apps/helper
       - name: Build EventKit Helper (macOS)
         if: matrix.os == 'macos-latest'
         run: swift build --package-path apps/helper -c release
+      # Windows keeps its temporary folder on the system disk, where a commit to a test's database now and
+      # then took seconds. The runner's own temporary folder is on the work disk.
+      - name: Keep temporary files on the work disk (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: printf 'TEMP=%s\nTMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Gate tests
         run: pnpm turbo run test --filter=@eido/gate
       - name: Gate protocol against the native EventKit Helper
@@ -188,6 +201,12 @@ jobs:
           EIDO_EVENTKIT_HELPER: ${{ github.workspace }}/apps/helper/.build/release/eido-helper
         # The one test file that reads EIDO_EVENTKIT_HELPER; the full gate suite ran in the step above.
         run: pnpm --filter @eido/gate exec vitest run src/internal/apple/apple-native.test.ts
+      # The Linux runner has no zsh, and these scripts stand between a new owner and their keychain.
+      - name: The scripts that zsh runs (macOS)
+        if: matrix.os == 'macos-latest'
+        env:
+          EIDO_ZSH_TESTS: "1"
+        run: pnpm --filter @eido/infra exec vitest run -t "under zsh" stack/keychain-unlock.test.ts host/gate-launcher.test.ts host/keychain-passphrase.test.ts
       - name: Infra tests (windows-latest)
         if: matrix.os == 'windows-latest'
         run: pnpm turbo run test --filter=@eido/infra

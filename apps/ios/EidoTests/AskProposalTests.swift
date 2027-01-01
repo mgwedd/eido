@@ -215,16 +215,25 @@ struct AskProposalTests {
         #expect(proposals.value == 1)
     }
 
-    @Test("a request that was proposed only in part says so")
-    func requestInPart() async throws {
-        let part = Self.proposed.replacingOccurrences(of: #""status":"proposed""#, with: #""status":"proposed","reason":"part_failed""#)
-        let (ask, _) = try await requested(part)
+    @Test(
+        "a request that was proposed only in part says so, and never asks what would send it all again",
+        arguments: [
+            (#""status":"rejected","reason":"part_failed""#, "eido couldn't turn the rest into an action. Ask for it on its own."),
+            (
+                #""status":"needs_choice","choice":{"target":"things_list","options":[{"value":"l-1","label":"Boat"}]}"#,
+                "eido couldn't turn the rest into an action. Ask for it on its own."
+            ),
+            (#""status":"proposed","reason":"reminders_unread""#, "Can't reach Reminders on your Mac, so that part was not proposed."),
+        ])
+    func requestInPart(status: String, rest: String) async throws {
+        let (ask, _) = try await requested(Self.proposed.replacingOccurrences(of: #""status":"proposed""#, with: status))
         guard case .answered(let result)? = ask.entries.first?.request?.step else {
             Issue.record("expected what was proposed")
             return
         }
-        #expect(ProposalWords.rest(result) == "The rest of your request was not proposed. Ask for it again.")
+        #expect(ProposalWords.rest(result) == rest)
         #expect(ProposalWords.nothing(result) == nil)
+        #expect(ProposalQuestion(result) == nil)
     }
 
     @Test("each thing core asks first is sent back with everything picked so far")
@@ -295,6 +304,18 @@ struct AskProposalTests {
         #expect(ask.entries.first?.request?.step == .unclear)
         #expect(try bodies(transport, "/api/core/intents").count == 1)
         #expect(proposals.value == 1)
+    }
+
+    @Test("a request that came to nothing says which app on the Mac could not be read", arguments: [
+        ("calendar_unread", "Can't reach Calendar on your Mac. Nothing was proposed."),
+        ("reminders_unread", "Can't reach Reminders on your Mac. Nothing was proposed."),
+        ("calendar_and_reminders_unread", "Can't reach Calendar and Reminders on your Mac. Nothing was proposed."),
+        ("another", "eido couldn't work on that request. Try again."),
+    ])
+    func refusedRequests(reason: String, words: String) throws {
+        let result = try JSONDecoder().decode(
+            ProposalResult.self, from: Data(#"{"status":"refused","intents":[],"reason":"\#(reason)"}"#.utf8))
+        #expect(ProposalWords.nothing(result) == words)
     }
 
     @Test("only an answer that turns a request away says that nothing was proposed", arguments: [

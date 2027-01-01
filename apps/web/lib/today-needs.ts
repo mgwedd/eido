@@ -1,10 +1,6 @@
-import { validateGatePendingIntentList } from "@eido/schemas"
 import { loadNotRun, needsOwner, type NotRunItem } from "@/lib/exec-outcome"
 import { loadQueue } from "@/lib/queue/api"
 import type { PendingIntent } from "@/lib/today"
-import { tracedFetch } from "@/lib/traced-fetch"
-
-const PENDING_URL = "/api/gate/approvals"
 
 export type NeedsYou =
   | { status: "error" }
@@ -24,24 +20,18 @@ export type NeedsYou =
 export async function loadNeedsYou(
   signal: AbortSignal
 ): Promise<NeedsYou | { status: "unauthenticated" }> {
-  try {
-    const [response, notRun] = await Promise.all([
-      tracedFetch(PENDING_URL, { cache: "no-store", signal }),
-      loadNotRun(signal),
-    ])
-    if (response.status === 401) return { status: "unauthenticated" }
-    if (!response.ok) return { status: "error" }
-    const parsed = validateGatePendingIntentList(await response.json())
-    if (!parsed.ok) return { status: "error" }
-    return {
-      status: "ready",
-      intents: parsed.value.intents,
-      waiting: Math.max(parsed.value.total ?? 0, parsed.value.intents.length),
-      notRun:
-        notRun.status === "ready" ? needsOwner(notRun.items, new Date()) : null,
-    }
-  } catch {
-    return { status: "error" }
+  const [queue, notRun] = await Promise.all([
+    loadQueue(signal),
+    loadNotRun(signal),
+  ])
+  if (!queue.ok)
+    return { status: queue.status === 401 ? "unauthenticated" : "error" }
+  return {
+    status: "ready",
+    intents: queue.value,
+    waiting: queue.total ?? queue.value.length,
+    notRun:
+      notRun.status === "ready" ? needsOwner(notRun.items, new Date()) : null,
   }
 }
 

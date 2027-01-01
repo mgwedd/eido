@@ -5,6 +5,7 @@ import {
   loadWebSessionPublicKey,
   verifyWebSessionToken,
   WEB_SESSION_COOKIE,
+  webSessionRuns,
 } from "@/lib/auth/web-session"
 import { auth0, isAuth0Enabled } from "@/lib/auth0"
 
@@ -21,7 +22,12 @@ export async function isOwnerRequest(request: NextRequest): Promise<boolean> {
       token,
       await loadWebSessionPublicKey()
     )
-    return verified.ok && verified.payload.role === "owner"
+    // The panel is there to look at a gate that is down, so only its no counts.
+    return (
+      verified.ok &&
+      verified.payload.role === "owner" &&
+      (await webSessionRuns(token)) !== false
+    )
   }
   if (auth0 === null) return false
   const session = await auth0.getSession(request)

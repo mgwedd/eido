@@ -20,7 +20,7 @@ var SENSITIVE_SEGMENTS = [
   "executions",
   "connector-settings",
   "file-roots",
-  // The bucket list reaches the phone the same way (#1055).
+  // Which AI models outside eido may be asked, and whether each has a key (ADR 0012).
   "inference",
   // Messages conversation metadata reaches the phone the same way (#1147).
   "messages",
@@ -30,15 +30,27 @@ var SENSITIVE_SEGMENTS = [
   "permissions",
   // Who gets what, and the names, addresses and topics in it (ADR 0023).
   "access",
+  // Whose replies a remote assistant hears, and in which conversation (ADR 0026).
+  "listening",
   "control",
+  // Who is hidden behind each stand-in (ADR 0025).
+  "stand-ins",
   // The password manager settings and item titles (ADR 0021).
   "pass",
   // The Proton Drive folders and file names (ADR 0022).
   "proton-drive",
+  // What runs, what is offered and the signed update (ADR 0029).
+  "update",
+  // The routines, with the owner's own words in them (ADR 0028).
+  "routines",
   // The text cleaner: private details, and the way back to them.
   "clean",
+  // Who the mail of a batch that clears an inbox is from.
+  "sort",
   // Which items hold a password someone wrote down (ADR 0023).
   "password-notice",
+  // What eido remembers about the owner: a kept copy would outlive a deleted one (ADR 0027).
+  "memories",
   "push",
   "approve",
   "sign",
@@ -52,6 +64,8 @@ var SENSITIVE_SEGMENTS = [
   "enroll",
   "unlock",
   "admin",
+  // What the Mac, the gate and core say of themselves (ADR 0029).
+  "setup",
   // Google's sign-in redirect carries the authorization code (#662).
   "connect",
 ]
@@ -67,8 +81,16 @@ var EXECUTION_TITLE = "eido"
 var CONNECTORS_URL = "/?open=connections"
 var CONNECTOR_TITLE = "eido"
 var CONNECTOR_BODY = "A connection stopped. Tap to fix it."
+var ROUTINES_URL = "/?open=routines"
+var ROUTINE_TITLE = "eido"
 // The addresses a tapped alert may open, with those of a run. Any other opens what waits.
-var ALERT_URLS = [APPROVAL_QUEUE_URL, ACTIVITY_URL, CONNECTORS_URL, SIGN_IN_URL]
+var ALERT_URLS = [
+  APPROVAL_QUEUE_URL,
+  ACTIVITY_URL,
+  CONNECTORS_URL,
+  ROUTINES_URL,
+  SIGN_IN_URL,
+]
 // Many changes made without asking (ADR 0023): who made them, by the party's id, and where. The
 // alert opens that run in what eido did, where Undo and Stop are.
 var CHANGES_TITLE = "eido"
@@ -113,6 +135,19 @@ var EXECUTION_BODIES = {
   refused: "A change was stopped before anything was sent. Tap to see why.",
   failed: "A change did not go through. Tap to see why.",
   unknown: "Not sure a change went through. Tap to say whether it did.",
+}
+
+// What a routine's alert says (ADR 0028): never which one. One that needs the owner keeps a tag of
+// its own, so a later one that only has something to show does not take its place.
+var ROUTINE_ALERTS = {
+  result: {
+    body: "A routine has something to show you.",
+    tag: "eido-routine-result",
+  },
+  not_run: {
+    body: "A routine could not do a step. Tap to see why.",
+    tag: "eido-routine-not-run",
+  },
 }
 
 var STATIC_PATH =
@@ -163,15 +198,21 @@ function isCacheableResponse(response) {
   return !/no-store/i.test(response.cacheControl || "")
 }
 
+/** What Tailscale answers for a Mac that is reached while eido's own web server is not running. */
+function isAway(status) {
+  return status === 502 || status === 503 || status === 504
+}
+
 /**
  * Return only generic notification content from a versioned push payload: the
  * pending-count shape {v:1,pending}, the recovery alert {v:1,recovery:"started"}, the
- * execution alert {v:1,execution:"refused"|"failed"|"unknown"} or the stopped connector alert
- * {v:1,connector:"stopped"}, or many changes {v:1,changes,party,area?,run}. Any other shape
- * returns null. The recovery alert has a fixed title, no body, and opens the sign-in page. The
- * execution alert has fixed copy per outcome and opens what eido did. The connector alert has fixed
- * copy and opens the connections. The one about many changes opens that run. Only the pending count
- * sets `badge`, the number for the app's icon.
+ * execution alert {v:1,execution:"refused"|"failed"|"unknown"}, the stopped connector alert
+ * {v:1,connector:"stopped"}, a routine's alert {v:1,routine:"result"|"not_run"}, or many changes
+ * {v:1,changes,party,area?,run}. Any other shape returns null. The recovery alert has a fixed title,
+ * no body, and opens the sign-in page. The execution alert has fixed copy per outcome and opens what
+ * eido did. The connector alert has fixed copy and opens the connections. A routine's has fixed copy
+ * for each of its two and opens the routines. The one about many changes opens that run. Only the
+ * pending count sets `badge`, the number for the app's icon.
  */
 function notificationForPush(payload) {
   var message
@@ -231,6 +272,21 @@ function notificationForPush(payload) {
       body: CONNECTOR_BODY,
       url: CONNECTORS_URL,
       tag: CONNECTOR_TAG,
+    }
+  }
+
+  if (keys.indexOf("routine") !== -1) {
+    if (
+      typeof message.routine !== "string" ||
+      !Object.prototype.hasOwnProperty.call(ROUTINE_ALERTS, message.routine)
+    ) {
+      return null
+    }
+    return {
+      title: ROUTINE_TITLE,
+      body: ROUTINE_ALERTS[message.routine].body,
+      url: ROUTINES_URL,
+      tag: ROUTINE_ALERTS[message.routine].tag,
     }
   }
 

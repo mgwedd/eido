@@ -19,6 +19,7 @@ import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { invalid, jsonBody } from "../phone/shared"
 import type { Policy } from "../policy"
+import { sensitiveWords } from "../sensitivity"
 import { CleanStoreError, cleanPreview } from "./store"
 import type { CleanStore } from "./store"
 
@@ -84,7 +85,7 @@ export async function cleanFindRoute(
     const body: GateCleanFound = {
       letters: letters ?? store.letters(text),
       details: cleanDetails(text, {
-        terms: state.policy.sensitivity.terms,
+        ...sensitiveWords(state.policy.sensitivity),
         ...(names === undefined ? {} : { names }),
         ...(words === undefined ? {} : { words }),
         ...(numbered === undefined ? {} : { numbered }),

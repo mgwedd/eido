@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateMailSortIds",
+  "description": "Response of GET /mail/sort (phone, session tier): the batches the inbox card shows. Every email.sort that waits for the owner, runs, is paused or is being undone, then those that ended in the last 30 days without failing, newest first. One that was approved and could not start is in the not-run list instead.",
+  "type": "object",
+  "properties": {
+    "intentIds": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    }
+  },
+  "required": ["intentIds"],
+  "additionalProperties": false
+}

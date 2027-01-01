@@ -164,7 +164,7 @@ function RecoveryKeyPanel({
 function RecoveryKeyCard(panel: React.ComponentProps<typeof RecoveryKeyPanel>) {
   return (
     <div className="flex min-h-svh flex-col items-center justify-center gap-6 p-4">
-      <p className="text-sm font-semibold tracking-wide">Eido</p>
+      <p className="text-sm font-semibold tracking-wide">eido</p>
       <Card className="w-full max-w-sm">
         <CardContent className="flex flex-col gap-5">
           <h1 className="text-xl font-semibold tracking-tight">

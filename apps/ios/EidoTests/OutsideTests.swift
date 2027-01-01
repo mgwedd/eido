@@ -154,6 +154,20 @@ struct OutsideTests {
         #expect(t.sent == [[]])
     }
 
+    @Test("Apple's model is left out where core can't reach it, and only then", arguments: [
+        (#"{"apple":false}"#, 200, ["anthropic"]),
+        (#"{"apple":true}"#, 200, ["apple", "anthropic"]),
+        ("", 503, ["apple", "anthropic"]),
+    ])
+    func apple(ready: String, status: Int, parties: [String]) async throws {
+        let t = try Self()
+        t.serve(Self.reader("apple", "Apple’s model"), Self.reader("anthropic", "Anthropic"))
+        t.gate.answers("GET /api/core/ask/readers", status, ready)
+        let session = try t.session()
+        await session.outside.loader.refresh()
+        #expect(session.outside.loader.value?.readers.map(\.party) == parties)
+    }
+
     @Test("what one gets is told by area, with the question first")
     func gifts() throws {
         let reads = [("email", 45), ("calendar", 100), ("money", 20), ("docs", 29), ("todos", 10), ("recipes", 96)]

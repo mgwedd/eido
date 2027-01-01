@@ -110,6 +110,9 @@ export function chainReason(status: ChainStatus): string | null {
   return CHAIN_REASONS[status.reason] ?? status.reason
 }
 
+/** Where `/healthz` says which build answers. */
+export const BUILD_HEADER = "x-eido-build"
+
 export type AboutInfo = { version: string; buildId: string | null }
 
 /**

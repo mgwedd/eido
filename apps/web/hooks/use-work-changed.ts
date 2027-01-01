@@ -3,6 +3,7 @@
 import * as React from "react"
 import { useThingContent } from "@/components/things/context"
 import { useChanged, type Hearers } from "@/hooks/use-changed"
+import { forgetQueue } from "@/lib/queue/api"
 
 /** Several changes this close together are read once. */
 export const WORK_CHANGED_MS = 100
@@ -27,10 +28,13 @@ function inHand(content: Content): boolean {
  * A card the owner is in, with the keyboard on something in it, is not read again under their
  * hands: that comes once they leave it. A change made in the same card is read at once. While
  * `paused` nothing is read, and it is made up for after.
+ *
+ * What was read of the waiting list before the change is not used any more, except with `seen`: the
+ * change was seen in the list itself, just now.
  */
 export function useWorkChanged(
   read: () => void = NOTHING,
-  { paused = false }: { paused?: boolean } = {}
+  { paused = false, seen = false }: { paused?: boolean; seen?: boolean } = {}
 ): () => void {
   const content = useThingContent()
   const latest = React.useRef({ read, paused })
@@ -71,5 +75,8 @@ export function useWorkChanged(
     else if (due.current === "no") due.current = "later"
     come()
   })
-  return React.useCallback(() => tell(content), [tell, content])
+  return React.useCallback(() => {
+    if (!seen) forgetQueue()
+    tell(content)
+  }, [tell, content, seen])
 }

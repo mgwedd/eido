@@ -39,7 +39,9 @@ function readPins(text: string): Pins | undefined {
       : undefined
   const manager: unknown = Reflect.get(parsed, "packageManager")
   const pnpm =
-    typeof manager === "string" ? /^pnpm@(\d+\.\d+\.\d+)$/.exec(manager) : null
+    typeof manager === "string"
+      ? /^pnpm@(\d+\.\d+\.\d+)(?:\+sha512\.[0-9a-f]{128})?$/.exec(manager)
+      : null
   if (typeof nodeRange !== "string" || pnpm === null) return undefined
   return { nodeRange, pnpmVersion: pnpm[1] ?? "" }
 }

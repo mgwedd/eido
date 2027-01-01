@@ -92,9 +92,9 @@ export const ROUTE_SYSTEM = [
   ...EXAMPLES,
 ].join("\n")
 
-/** The user turn of the route request. */
+/** The user turn of the route request, under the owner's date (`todayLine`). */
 export function routeContent(today: string, message: string): string {
-  return `Today is ${today}.\nMessage: ${message}`
+  return `${today}\nMessage: ${message}`
 }
 
 /**
@@ -102,14 +102,15 @@ export function routeContent(today: string, message: string): string {
  * recent raw turns that fit `budgetTokens / 4`, then the stored digest when it fits another
  * quarter, then the message; assistant and digest text are fenced. History never crowds out the
  * message: it gets only the room the system prompt, grammar and message leave. Null when even the
- * message does not fit `budgetTokens`.
+ * message does not fit `budgetTokens`. Earlier turns carry their time on the clock of `timezone`.
  */
 export function routeRequestContent(
   today: string,
   message: string,
   history: RouteHistory | undefined,
   budgetTokens: number,
-  charsPerToken: number
+  charsPerToken: number,
+  timezone: string
 ): string | PromptPart[] | null {
   const content = routeContent(today, message)
   const fixed =
@@ -122,7 +123,8 @@ export function routeRequestContent(
   const turns = windowParts(
     history.turns,
     Math.min(quarter, budgetTokens - fixed),
-    charsPerToken
+    charsPerToken,
+    timezone
   )
   const used = estimateTokens(
     plainContent(turns, ESTIMATE_BOUNDARY),

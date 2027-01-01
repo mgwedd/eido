@@ -18,6 +18,9 @@
     "origin": {
       "$ref": "gate-intent-origin.schema.json"
     },
+    "requestKey": {
+      "$ref": "gate-request-key.schema.json"
+    },
     "taskId": {
       "type": "string",
       "minLength": 1,

@@ -1,15 +1,17 @@
 import { afterEach, describe, expect, it } from "vitest"
 import type {
   AccessHide,
+  GateAccessLine,
   GateAccessRules,
   GateAssistantAskAnswer,
 } from "@eido/schemas"
 import { accessLayers } from "../access/layers"
+import { CHAT_A } from "../messages/fake-messages-reader.test-support"
 import { setup, signedAccess } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { ANSWER_MAX_BYTES, ASK_TIMEOUT_MS, askLocal } from "./answers"
 import { ArgumentError } from "./args"
-import { contextOf, openRules } from "./rules.test-support"
+import { contextOf, openConversations, openRules } from "./rules.test-support"
 import { WorkUnavailable } from "./work"
 import type { AssistantWork, WorkJob } from "./work"
 
@@ -90,23 +92,137 @@ describe("what an answer drew on", () => {
     expect(await ask(mail())).toBe("withheld")
   })
 
-  it("hides the names on it where the owner hides people, however they are written", async () => {
+  const shut = (thing: string) => ({
+    party: "claude",
+    thing,
+    see: 0,
+    hide: [],
+  })
+  const todo: Partial<Used> = { area: "todos", id: "t1", addresses: [] }
+  const event: Partial<Used> = {
+    area: "calendar",
+    id: "e1",
+    addresses: [],
+    senderKinds: [],
+  }
+  const atHome = { ...event, keptIn: ["home"] }
+  it.each<[string, Partial<Used>, GateAccessLine[], "ok" | "withheld"]>([
+    [
+      "an event in a closed calendar",
+      atHome,
+      [shut("item:calendar:home")],
+      "withheld",
+    ],
+    ["an event in another one", atHome, [shut("item:calendar:work")], "ok"],
+    [
+      "an event whose calendar core does not know",
+      event,
+      [shut("item:calendar:work")],
+      "withheld",
+    ],
+    // Core cannot say which project or area a to-do is in, so it may be the closed one.
+    [
+      "a to-do beside any closed project",
+      todo,
+      [shut("item:todos:p1")],
+      "withheld",
+    ],
+    [
+      "a to-do in a closed area that has a line of its own",
+      todo,
+      [
+        shut("item:todos:a1"),
+        { party: "claude", thing: "item:todos:t1", see: 100, hide: [] },
+      ],
+      "withheld",
+    ],
+    [
+      "a to-do where only an email is closed",
+      todo,
+      [shut("item:email:p1")],
+      "ok",
+    ],
+    [
+      "a to-do where a project's line is about changes alone",
+      todo,
+      [{ party: "claude", thing: "item:todos:p1", act: 0 }],
+      "ok",
+    ],
+    ["a to-do where nothing is", todo, [], "ok"],
+    ["a mail where another one is closed", {}, [shut("item:email:m2")], "ok"],
+  ])(
+    "invariant: goes by what an item is kept in: %s",
+    async (_, source, lines, outcome) => {
+      const context = asking(
+        answering(answered("It is on Friday.", mail(source))).work,
+        {
+          lines: [
+            ...(["email", "calendar", "todos"] as const).map((area) => ({
+              party: "claude",
+              thing: `area:${area}`,
+              see: 100,
+              hide: [],
+            })),
+            ...lines,
+          ],
+        }
+      )
+      expect(await askLocal({ question: "q" }, context)).toMatchObject({
+        outcome,
+      })
+    }
+  )
+
+  it("hides what a calendar's own line hides", async () => {
     const context = asking(
-      answering(
-        answered(
-          "you should call ada about it",
-          mail({ names: ["Ada Byron"], senderKinds: [] })
-        )
-      ).work,
+      answering(answered("The plot costs $420.", mail(atHome))).work,
       {
         lines: [
-          { party: "claude", thing: "area:email", see: 100, hide: ["people"] },
+          { party: "claude", thing: "area:calendar", see: 100, hide: [] },
+          {
+            party: "claude",
+            thing: "item:calendar:home",
+            see: 100,
+            hide: ["amounts"],
+          },
         ],
       }
     )
     expect(await askLocal({ question: "q" }, context)).toMatchObject({
-      value: { answer: "you should call [hidden] about it" },
+      value: { answer: "The plot costs [hidden]." },
     })
+  })
+
+  it("invariant: a word is hidden for how it looks, and not because it is from someone it drew on", async () => {
+    const lines = [
+      {
+        party: "claude",
+        thing: "area:email",
+        see: 100,
+        hide: ["people" as const, "contact" as const],
+      },
+    ]
+    // Core took Ada out of what the model read, so "ada" is a word that the question or some other
+    // item holds: to hide it would say that one of these mails is from her.
+    const said = "The list is cy, ada and robin, says Ada Byron."
+    const answers = await Promise.all(
+      ["ada@yard.example", "cy@yard.example", "zed@yard.example"].map(
+        (address) =>
+          askLocal(
+            { question: "Is ada on the list?" },
+            asking(
+              answering(
+                answered(said, mail({ addresses: [address], senderKinds: [] }))
+              ).work,
+              { lines }
+            )
+          )
+      )
+    )
+    for (const answer of answers)
+      expect(answer).toMatchObject({
+        value: { answer: "The list is cy, ada and robin, says [hidden]." },
+      })
   })
 })
 
@@ -490,16 +606,50 @@ describe("what an answer drew on, against the owner's rules", () => {
     ).toEqual({ outcome: "withheld", reason: "sensitive" })
   })
 
-  it("takes the rules in force when the answer comes, not when it was asked", async () => {
-    const work: AssistantWork = {
-      ...answering(answered(text)).work,
-      ask: () => {
-        if (current !== undefined) signedAccess(current.db, closedToAda)
-        return Promise.resolve(answered(text)())
-      },
+  it("invariant: withholds one from texts when the owner changed which conversations are open meanwhile", async () => {
+    const used = mail({ area: "texts", id: "t1", addresses: ["+15555550123"] })
+    const rules = { lines: [open(100, [], "texts"), open(100)] }
+    const answer = (source: Used, change: boolean) => {
+      const context = asking(
+        {
+          ...answering(answered(text)).work,
+          ask: () => {
+            if (change)
+              openConversations(context.db, { conversations: [CHAT_A] })
+            return Promise.resolve(answered(text, source)())
+          },
+        },
+        rules
+      )
+      return askLocal({ question: "q" }, context)
     }
-    expect(
-      await askLocal({ question: "q" }, asking(work, { lines: [open(100)] }))
-    ).toEqual(notOpen)
+    expect(await answer(used, false)).toMatchObject({ outcome: "ok" })
+    expect(await answer(used, true)).toEqual(notOpen)
+    // It says nothing of a mail.
+    expect(await answer(mail(), true)).toMatchObject({ outcome: "ok" })
+  })
+
+  it("withholds one when the rules are others when it comes than when it was asked", async () => {
+    const meanwhile = async (rules: Parameters<typeof asking>[1]) => {
+      const work: AssistantWork = {
+        ...answering(answered(text)).work,
+        ask: () => {
+          if (current !== undefined && rules !== undefined)
+            signedAccess(current.db, rules)
+          return Promise.resolve(answered(text)())
+        },
+      }
+      const context = asking(work, { lines: [open(100)] })
+      return askLocal({ question: "q" }, context)
+    }
+    const withheld = { outcome: "withheld", reason: "rules_changed" }
+    expect(await meanwhile(closedToAda)).toEqual(withheld)
+    // Core took out what the rules hid then, so a name can be in it that is hidden now.
+    expect(await meanwhile({ lines: [open(100, ["people"])] })).toEqual(
+      withheld
+    )
+    expect(await meanwhile({ lines: [open(100)] })).toMatchObject({
+      outcome: "ok",
+    })
   })
 })

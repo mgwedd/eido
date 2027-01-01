@@ -18,10 +18,10 @@ import {
   InputGroupInput,
 } from "@eido/ui/components/input-group"
 import { cn } from "@eido/ui/lib/utils"
+import { useSignOut } from "@/components/ask-chat"
 import { ShortcutKeys } from "@/components/shortcuts-provider"
 import { useServerFacts } from "@/components/things/server-facts"
 import { useAccessReview } from "@/hooks/use-access-review"
-import { performSignOut } from "@/lib/auth/sign-out"
 import type { QueueCount } from "@/lib/queue/badge"
 import {
   findThings,
@@ -56,6 +56,7 @@ function useRows(
   const { devPanel } = useServerFacts()
   // For as long as they wait, also once the line about them was put away.
   const defaults = useAccessReview() !== null
+  const signOut = useSignOut()
   const words = query.trim()
   const then = (run: () => void) => () => {
     onDone()
@@ -93,7 +94,7 @@ function useRows(
       id: "sign-out",
       icon: LogOut,
       title: "Sign out",
-      run: then(() => void performSignOut()),
+      run: then(signOut),
     },
   ].filter(({ title }) => title.toLowerCase().includes(words.toLowerCase()))
   if (doing.length > 0) {

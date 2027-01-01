@@ -77,6 +77,14 @@ const driveDrifted: Connector = {
   ...drive,
   enabled: false,
   drift: { added: ["drive.move_bulk"], removed: ["drive.save"] },
+  update: {
+    manifestHash: "e".repeat(64),
+    added: [
+      "drive.move_bulk",
+      "network: POST files.example.invalid/v3 and below",
+    ],
+    removed: ["drive.save"],
+  },
 }
 
 const sharedBridgeOpen: GateConnectorSettings["connectors"] = [

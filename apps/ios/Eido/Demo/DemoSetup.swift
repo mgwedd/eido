@@ -1,11 +1,13 @@
 import Foundation
 
-/// The demo's setup and health: most of eido is set up, alerts need two more steps, and what the
-/// connections card shows as broken is a problem here too. Steps, settings and repairs change it.
+/// The demo's setup and health: eido is set up, an update asks for one more look, alerts are half
+/// done, and what the connections card shows as broken is a problem here too. Steps, settings and
+/// repairs change it. Titles, words and actions are the Mac's own (`packages/schemas/src/setup/features`).
 enum DemoSetup {
     struct Step {
         let id: String
         let title: String
+        var how: String?
         var tip: String?
         var opens: [JSONValue] = []
         let action: JSONValue
@@ -26,9 +28,9 @@ enum DemoSetup {
 
     struct State {
         var features = DemoSetup.features
-        var hasOldVersions = true
+        var isThingsBehind = true
         var repaired: [(says: String, at: Date)]
-        /// Until when a Face ID match counts for a setting.
+        /// Until when a Face ID match counts for a setting or a repair.
         var confirmedUntil = Date.distantPast
 
         init(now: Date) {
@@ -55,8 +57,12 @@ enum DemoSetup {
             return .ok(page(world))
         }
         if request.matches("POST", "/api/gate/setup/repairs") {
-            world.setup.hasOldVersions = false
-            world.setup.repaired.insert(("Removed old versions of eido.", Date()), at: 0)
+            guard Date() < world.setup.confirmedUntil else { return .refuse(403, "step_up_required") }
+            guard request.body["repair"]?.string == "restart-core" else { return .refuse(400, "invalid_request") }
+            if world.setup.isThingsBehind {
+                world.setup.repaired.append(("Restarted the part that reads your mail and files.", Date()))
+            }
+            world.setup.isThingsBehind = false
             return .ok(page(world))
         }
         return faceID(request, &world) ?? health(request, world)
@@ -107,12 +113,13 @@ enum DemoSetup {
     private static func page(_ world: DemoWorld) -> JSONValue {
         let features = world.setup.features
         let left = features.flatMap { (feature: Feature) -> [String] in
-            guard feature.isNeeded || standing(feature) == "part" else { return [] }
+            guard feature.isNeeded else { return [] }
             return feature.steps.filter { $0.state == "todo" && !$0.isOptional }.map { "\(feature.id)/\($0.id)" }
         }
         let repaired: [JSONValue] = world.setup.repaired.map { ["says": .string($0.says), "at": demoStamp($0.at)] }
         return [
             "mac": "answering", "features": .array(features.map(featureView)), "problems": .array(problems(world)),
+            "settled": true,
             "forYou": .array(left.map { .string($0) }), "repaired": .array(repaired),
         ]
     }
@@ -137,6 +144,7 @@ enum DemoSetup {
             "id": .string(step.id), "version": 1, "title": .string(step.title), "state": .string(step.state),
             "optional": .bool(step.isOptional), "action": step.action, "ticks": .bool(step.ticks),
         ]
+        if let how = step.how { view["how"] = .string(how) }
         if let tip = step.tip { view["tip"] = .string(tip) }
         if !step.opens.isEmpty { view["opens"] = .array(step.opens) }
         return .object(view)
@@ -147,25 +155,27 @@ enum DemoSetup {
         if !world.connections.gmailWorks {
             found.append(problem(
                 "gmail.connection", "refused", "Gmail", "warn", says: "Google ended eido's sign-in.",
-                means: "No new Gmail reaches eido.", fix: connection("Sign in again", "gmail")))
+                means: "No new Gmail reaches eido. It happens after a password change, or every week while the Google project is in testing.",
+                fix: connection("Sign in with Google", "gmail")))
         }
         if !world.connections.driveIsAllowed {
             found.append(problem(
                 "google-drive.connection", "changed", "Google Drive", "warn",
                 says: "What eido may do with Google Drive has changed, so eido turned it off.",
-                means: "No new files reach eido. You decide whether the change is fine.",
+                means: "New and changed files in Google Drive do not reach eido. You decide whether the change is fine.",
                 fix: connection("Review the change", "drive")))
+        }
+        if world.setup.isThingsBehind {
+            found.append(problem(
+                "things.sync", "failing", "Things", "warn",
+                says: "eido reaches Things, but cannot take in what it finds there.",
+                means: "Your newest to-dos are missing from eido.",
+                fix: ["kind": "repair", "label": "Restart the reader", "repair": "restart-core"]))
         }
         if world.update.offer != nil {
             found.append(problem(
                 "updates.version", "available", "Updates", "note", says: "A newer eido is ready to install.",
                 fix: ["kind": "open", "label": "See what's new", "thing": "update"]))
-        }
-        if world.setup.hasOldVersions {
-            found.append(problem(
-                "mac.disk", "low", "This Mac", "note", says: "There are 11 GB left on the disk.",
-                means: "eido needs 6 GB for a moment when it updates.",
-                fix: ["kind": "repair", "label": "Remove old versions of eido", "repair": "clean-old-versions"]))
         }
         return found
     }
@@ -190,83 +200,162 @@ enum DemoSetup {
     // MARK: The steps
 
     // Each on its own, so the compiler reads them one at a time.
-    private static let features = [mac, alerts, gmail, things, backup, messages, claude, updates]
+    private static let features = [
+        access, mac, passkeys, alerts, updates, model, profile, gmail, things, messages, claude, backup,
+    ]
+
+    private static func command(_ label: String, _ command: String) -> JSONValue {
+        ["kind": "terminal", "label": .string(label), "command": .string(command)]
+    }
+
+    private static func card(_ label: String, _ thing: String) -> JSONValue {
+        ["kind": "open", "label": .string(label), "thing": .string(thing)]
+    }
+
+    private static let access = Feature(
+        id: "access", title: "Who gets what", group: "safety", isNeeded: true,
+        tip: "One set of rules says what Claude can see of your mail, calendar, to-dos and the rest, and what may change without asking you.",
+        steps: [Step(id: "defaults", title: "Choose who gets what", action: card("Look at the list", "access"), state: "done")])
 
     private static let mac = Feature(
         id: "mac", title: "This Mac", group: "start", isNeeded: true,
-        tip: "eido runs on your Mac and nowhere else. It works while the Mac is on.",
-        steps: [Step(
-            id: "login", title: "Start eido when you log in",
-            action: ["kind": "terminal", "label": "Start eido at login", "command": "pnpm stack:install"], state: "done")])
+        tip: "eido runs on this Mac and keeps everything it knows here. The Mac has to be awake for eido to work.",
+        steps: [
+            Step(
+                id: "file-vault", title: "Turn on FileVault",
+                action: ["kind": "mac", "label": "Open FileVault settings", "pane": "filevault", "where": "FileVault"],
+                state: "done"),
+            Step(
+                id: "start-at-login", title: "Start eido when you log in",
+                action: command("Start eido at login", "pnpm stack:install"), state: "done"),
+        ])
+
+    private static let passkeys = Feature(
+        id: "passkeys", title: "Passkeys and recovery", group: "safety", isNeeded: true,
+        tip: "Your passkey is how eido knows an approval came from you. It stays on your device, and eido never sees your face or fingerprint.",
+        steps: [
+            Step(
+                id: "first", title: "Make your passkey",
+                action: command("Get a code for your phone", "pnpm stack:gate enrol-code"), state: "done"),
+            Step(
+                id: "second", title: "Add a second device", tip: "If you lose one, the other still opens eido at once.",
+                opens: ["The second device can approve everything the first one can."],
+                action: card("Add a device", "devices"), isOptional: true, state: "done"),
+        ])
 
     private static let alerts = Feature(
         id: "alerts", title: "Alerts", group: "start",
         tip: "An alert says that something waits for you, never what it is about.",
         steps: [
             Step(
-                id: "device", title: "Allow alerts on this iPhone",
-                opens: ["Apple carries the alerts. They say that something waits, never what."],
-                action: ["kind": "open", "label": "Look and alerts", "thing": "look"], state: "done"),
-            Step(
-                id: "sender", title: "Say whom to write to about alerts",
-                tip: "Browsers want an address they can reach if something goes wrong with the alerts.",
-                opens: ["The company that makes your browser sees this address."],
+                id: "contact", title: "Give eido a contact address for alerts",
+                tip: "Apple and Google ask for one, to reach whoever sends the alerts if something goes wrong.",
+                opens: ["The company that carries your phone's alerts sees this address."],
                 action: ["kind": "setting", "label": "Save", "settings": [[
-                    "key": "EIDO_PUSH_VAPID_SUBJECT", "ask": "Your email, with mailto: in front",
-                    "hint": "mailto:sam@example.com",
+                    "key": "EIDO_PUSH_VAPID_SUBJECT", "ask": "Your email address", "hint": "mailto:you@example.com",
                 ]]],
                 ticks: false),
             Step(
-                id: "background", title: "Let eido run in the background",
-                action: [
-                    "kind": "mac", "label": "Turn it on", "pane": "login-items",
-                    "where": "eido, under Allow in the Background",
-                ]),
+                id: "device", title: "Turn on alerts on your phone",
+                how: "On an iPhone, add eido to the Home Screen first and open it from there.",
+                action: card("Turn on alerts here", "devices"), state: "done"),
         ])
+
+    private static let updates = Feature(
+        id: "updates", title: "Updates", group: "start",
+        tip: "Nothing is installed until you approve it with your passkey. If a new version does not start, eido goes back to the one you had.",
+        steps: [Step(
+            id: "look-daily", title: "Look for updates once a day",
+            tip: "The question goes to eido's own page on GitHub. It carries nothing about you or this Mac.",
+            opens: ["GitHub sees your internet address once a day, as it would for any visitor."],
+            action: ["kind": "setting", "label": "Turn on", "settings": [["key": "EIDO_UPDATE_CHECK", "value": "1"]]],
+            ticks: false, isOptional: true)])
+
+    private static let model = Feature(
+        id: "model", title: "AI on this Mac", group: "ai", isNeeded: true,
+        tip: "The model runs on the Mac itself, so what it reads stays here. Without a model eido still collects, but answers nothing.",
+        steps: [
+            Step(id: "download", title: "Download a model", action: card("Choose a model", "model"), state: "done"),
+            Step(
+                id: "keep-running", title: "Keep the model running",
+                action: command("Set it up on the Mac", "pnpm --filter @eido/infra llama install"), state: "done"),
+            Step(
+                id: "smaller", title: "Choose the smaller model or keep yours",
+                tip: "eido now suggests a model of 5 GB instead of 14 GB, which leaves more memory for the rest. Nobody has measured yet how its answers compare. Yours keeps running unless you switch.",
+                action: card("Choose a model", "model")),
+        ])
+
+    private static let profile = Feature(
+        id: "profile", title: "Who you are", group: "start", isNeeded: true,
+        tip: "eido files everything it reads under a person or a company, so your own accounts and those of a business stay apart.",
+        steps: [Step(
+            id: "who", title: "Tell eido who you are", tip: "Add yourself, and any company you look after.",
+            action: card("Open About you", "you"), state: "done")])
 
     private static let gmail = Feature(
         id: "gmail", title: "Gmail", group: "mail",
-        tip: "eido reads your mail on the Mac. It sends only what you approve.",
-        steps: [Step(
-            id: "sign-in", title: "Sign in to Gmail", opens: ["eido can read your mail."],
-            action: connection("Sign in", "gmail"), state: "done")])
-
-    private static let things = Feature(
-        id: "things", title: "Things", group: "todos", tip: "eido adds and changes to-dos in Things on your Mac.",
-        steps: [Step(
-            id: "connect", title: "Connect Things", action: connection("Connect", "things"), state: "done")])
-
-    private static let backup = Feature(
-        id: "backup", title: "Backup", group: "safety",
-        tip: "Every night eido copies what it knows to a drive of yours, encrypted.",
-        steps: [Step(
-            id: "nightly", title: "Back up every night",
-            action: ["kind": "terminal", "label": "Install restic", "command": "brew install restic"], state: "done")])
-
-    private static let messages = Feature(
-        id: "messages", title: "Texts", group: "texts",
-        tip: "eido reads only the conversations you pick, and never the rest.",
+        tip: "eido signs in to Gmail through a Google project of your own, so no other company is in between.",
         steps: [
             Step(
-                id: "reader", title: "Install the reader",
-                action: ["kind": "terminal", "label": "Install it", "command": "pnpm stack:reader install"]),
-            Step(
-                id: "allow", title: "Let the reader open your texts",
-                opens: ["The reader can open every text on this Mac. It passes on only the conversations you pick."],
+                id: "google-project", title: "Make a Google project for eido",
                 action: [
-                    "kind": "mac", "label": "Turn on the reader", "pane": "full-disk-access", "where": "Eido Messages Reader",
+                    "kind": "link", "label": "Open Google Cloud",
+                    "url": "https://console.cloud.google.com/apis/library/gmail.googleapis.com",
+                ],
+                state: "done"),
+            Step(
+                id: "client", title: "Give eido the client ID from Google",
+                action: ["kind": "setting", "label": "Save", "settings": [[
+                    "key": "EIDO_GOOGLE_CLIENT_ID", "ask": "Client ID from Google", "hint": "ends in apps.googleusercontent.com",
+                ]]],
+                state: "done"),
+            Step(
+                id: "read", title: "Sign in to read your Gmail", opens: ["eido can read all your Gmail, on this Mac."],
+                action: connection("Sign in with Google", "gmail"), state: "done"),
+            Step(
+                id: "write", title: "Sign in to draft, send and archive",
+                opens: ["eido can draft, label and archive in your Gmail by itself. It sends or deletes only when you approve it, or by the rules you signed."],
+                action: connection("Sign in with Google", "gmail"), state: "done"),
+        ])
+
+    private static let things = Feature(
+        id: "things", title: "Things", group: "todos",
+        tip: "eido asks the Things app on this Mac, so Things has to be open there.",
+        steps: [Step(
+            id: "connect", title: "Connect Things", action: connection("Connect Things", "things"), state: "done")])
+
+    private static let messages = Feature(
+        id: "messages", title: "Messages", group: "texts",
+        tip: "eido reads only the people you choose, shows who waits for you and drafts replies. Your texts stay on this Mac unless your own rules open them.",
+        steps: [
+            Step(
+                id: "reader", title: "Install the Messages reader",
+                tip: "It is part of eido and is built on this Mac. The command opens the next setting and waits for you.",
+                action: command("Install the reader", "pnpm install:messages-reader")),
+            Step(
+                id: "access", title: "Give the reader Full Disk Access",
+                tip: "macOS keeps your texts behind this setting. Only the reader gets it, not the rest of eido, and a new reader needs it again.",
+                opens: ["macOS lets the reader open every file on this Mac. It opens only your Messages history."],
+                action: [
+                    "kind": "mac", "label": "Open Full Disk Access", "pane": "full-disk-access", "where": "eido-messages-reader",
                 ]),
             Step(
-                id: "pick", title: "Pick the conversations", opens: ["eido can read the conversations you pick."],
-                action: ["kind": "open", "label": "Pick conversations", "thing": "messages"]),
+                id: "conversations", title: "Choose whose texts eido reads",
+                tip: "Pick people one by one, or everyone you have written to.",
+                opens: [
+                    "eido can read everything in the conversations you choose, older texts too.",
+                    "It can send a text there only when you approve that text.",
+                ],
+                action: card("Choose people", "messages")),
         ])
 
     private static let claude = Feature(
         id: "claude", title: "Claude", group: "ai",
-        tip: "Claude can use eido from your phone or computer. It sees only what you turn on.",
+        tip: "Claude can use eido from your phone or computer. It sees only what you turn on, and each thing it asks for is in your activity.",
         steps: [
             Step(
                 id: "relay", title: "Install the relay on this Mac",
+                tip: "The relay is a small program that passes Claude's questions to eido. Put it in a folder beside eido's.",
                 opens: ["The relay has an address on the open internet. Nobody gets past it without your passphrase."],
                 action: ["kind": "link", "label": "Open the relay's guide", "url": "https://github.com/mgwedd/mac-mcp-relay"]),
             Step(
@@ -275,15 +364,16 @@ enum DemoSetup {
                     "key": "EIDO_ASSISTANT_RELAY_URL", "value": "http://127.0.0.1:23917",
                 ]]],
                 ticks: false),
+            Step(
+                id: "link", title: "Link eido to the relay",
+                how: "The command prints a code for the relay. The guide says where the relay takes it.",
+                action: command("Make a new link", "pnpm stack:gate assistant-link")),
         ])
 
-    private static let updates = Feature(
-        id: "updates", title: "Updates", group: "start",
-        tip: "Nothing is installed until you approve it. If a new version does not start, eido goes back to the one you had.",
+    private static let backup = Feature(
+        id: "backup", title: "Backup", group: "safety",
+        tip: "Every night eido copies what it knows to a drive of yours, encrypted. Passwords and sign-ins are not in it: you sign in again after a restore.",
         steps: [Step(
-            id: "look-daily", title: "Look for updates once a day",
-            tip: "The question goes to eido's own page on GitHub. It carries nothing about you or this Mac.",
-            opens: ["GitHub sees your internet address once a day, as it would for any visitor."],
-            action: ["kind": "setting", "label": "Turn on", "settings": [["key": "EIDO_UPDATE_CHECK", "value": "1"]]],
-            ticks: false, isOptional: true)])
+            id: "tool", title: "Install the backup program",
+            action: command("Install restic", "brew install restic"), state: "done")])
 }

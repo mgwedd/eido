@@ -14,6 +14,9 @@ export interface AppleTargets {
   reminderLists: AppleTarget[]
 }
 
+/** The two apps the Helper reads. */
+export type AppleApp = "calendar" | "reminders"
+
 /** At most this many of each are offered, so the block stays small. */
 export const MAX_APPLE_TARGETS = 20
 /** A title is cut at this many characters. */
@@ -58,14 +61,16 @@ function offered(
  * The writable Apple calendars and reminder lists the Helper lists, over the gate's read socket.
  * Calendars are limited to the selection the owner configured. A list the Helper cannot be asked
  * for (it is down, or EventKit access is not granted) comes back empty, so the create kind that
- * needs it is not offered rather than the whole request failing.
+ * needs it is not offered rather than the whole request failing, and `unread` names its app.
  */
 export async function loadAppleTargets(
   request: AppleTargetsRequest
-): Promise<AppleTargets> {
+): Promise<AppleTargets & { unread: AppleApp[] }> {
   const { client, selection, want } = request
   const selected = new Set(selection?.kind === "ids" ? selection.ids : [])
+  const unread: AppleApp[] = []
   const read = async (
+    app: AppleApp,
     wanted: boolean,
     list: () => ReturnType<AppleClient["listCalendars"]>,
     allowed: (id: string) => boolean
@@ -74,20 +79,23 @@ export async function loadAppleTargets(
     try {
       return offered((await list()).calendars, allowed)
     } catch {
+      unread.push(app)
       return []
     }
   }
   const [calendars, reminderLists] = await Promise.all([
     read(
+      "calendar",
       want.calendars,
       () => client.listCalendars(),
       (id) => selection?.kind !== "ids" || selected.has(id)
     ),
     read(
+      "reminders",
       want.reminderLists,
       () => client.listReminderLists(),
       () => true
     ),
   ])
-  return { calendars, reminderLists }
+  return { calendars, reminderLists, unread }
 }

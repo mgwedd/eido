@@ -76,7 +76,8 @@ struct AccessGroupChange: Equatable, Identifiable, Sendable {
             let stands = Part(label: now.kind == .topic ? "Is about" : "Stands for", entries: AccessHolding.entries(now))
             return AccessGroupChange(
                 id: now.id, name: name, what: "New",
-                parts: (stands.entries.isEmpty ? [] : [stands]) + (now.areas.isEmpty ? [] : [areas("Counts in", now)]))
+                parts: (stands.entries.isEmpty ? [] : [stands]) + (now.areas.isEmpty ? [] : [areas("Counts in", now)])
+                    + (now.showName ? [realName(now)] : []))
         }
         var parts: [Part] = []
         if !isSame(was.name, now.name) { parts.append(Part(label: "Was called", entries: [ApprovalText.line(was.name)])) }
@@ -90,7 +91,12 @@ struct AccessGroupChange: Equatable, Identifiable, Sendable {
             if !was.about.isEmpty { parts.append(Part(label: "Was about", entries: [ApprovalText.line(was.about)])) }
         }
         if Set(was.areas) != Set(now.areas) { parts += [areas("Counts in", now), areas("Counted in", was)] }
+        if was.showName != now.showName { parts.append(realName(now)) }
         return parts.isEmpty ? nil : AccessGroupChange(id: now.id, name: name, what: "Changed", parts: parts)
+    }
+
+    private static func realName(_ group: AccessGroup) -> Part {
+        Part(label: "Real name", entries: [group.showName ? "Always shows, everywhere" : "No longer always shows"])
     }
 
     /// Swift's own `==` takes two spellings that draw alike for one.
@@ -151,7 +157,7 @@ struct AccessEntries: View {
     private var words: some View {
         VStack(alignment: .leading, spacing: 1) {
             if let label { Text(verbatim: label).font(.footnote).foregroundStyle(Palette.muted) }
-            Text(verbatim: Self.words(entries, isWhole: showsAll)).font(.subheadline).foregroundStyle(Palette.secondary)
+            AddressText(Self.words(entries, isWhole: showsAll)).font(.subheadline).foregroundStyle(Palette.secondary)
         }
         .multilineTextAlignment(.leading)
         .fixedSize(horizontal: false, vertical: true)

@@ -4,11 +4,13 @@ import type { GateAuditAction, GateWebAuthnAssertion } from "@eido/schemas"
 import { decodeAssertion, signCountAccepted } from "./approvals"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
-import { newNonce } from "./nonces"
+import { CHALLENGE_TTL_MS, newNonce } from "./nonces"
 import { atomically } from "./transaction"
 import {
   getOrCreateWebSessionKeys,
   signWebSession,
+  verifyWebSession,
+  WEB_SESSION_COOKIE,
   type WebSessionKeyPair,
 } from "./web-sessions"
 import {
@@ -46,7 +48,7 @@ export type {
 
 // Phone sessions (#85). The phone signs in with its enrolled passkey: the gate issues a
 // single-use login challenge, checks the assertion over it like an approval (ceremony, enrolled
-// and unrevoked credential, signature, sign count), and sets a 12-hour session cookie. The
+// and unrevoked credential, signature, sign count), and starts a 12-hour session. The
 // cookie value is 32 random bytes; the gate stores only its SHA-256. A session ends when it
 // expires or when its credential is revoked. Every login, accepted or refused, is audited with
 // hashes only. The clock is a parameter so tests can move time.
@@ -55,8 +57,11 @@ export type Clock = () => Date
 
 /** How long a session lasts: 12 hours. */
 export const SESSION_TTL_MS = 12 * 60 * 60 * 1000
-/** How long a login challenge can be used: 5 minutes. */
-export const LOGIN_CHALLENGE_TTL_MS = 5 * 60 * 1000
+/**
+ * How long the browser keeps the cookie: past the session, which ends by the gate's own clock, so
+ * that a browser coming back can be told whether its passkey still stands.
+ */
+export const SESSION_COOKIE_KEPT_MS = 30 * 24 * 60 * 60 * 1000
 
 export const SESSION_COOKIE = "eido_gate_session"
 /**
@@ -83,13 +88,13 @@ export type LoginResult =
 
 const hex = (value: string) => sha256(value).toString("hex")
 
-/** Issues a single-use login challenge that expires after LOGIN_CHALLENGE_TTL_MS. */
+/** Issues a single-use login challenge that expires after CHALLENGE_TTL_MS. */
 export function beginLogin(
   db: DatabaseSync,
   now: Clock
 ): { challenge: string; expiresAt: Date } {
   const issued = now()
-  const expiresAt = new Date(issued.getTime() + LOGIN_CHALLENGE_TTL_MS)
+  const expiresAt = new Date(issued.getTime() + CHALLENGE_TTL_MS)
   const challenge = newNonce()
   // The route is public, so every call adds a row; drop the ones that can no longer be used.
   db.prepare("DELETE FROM login_challenges WHERE expires_at <= ?").run(
@@ -349,14 +354,22 @@ export function logoutSession(
 }
 
 /** The session cookie's value from a Cookie header, or undefined. */
-export function sessionToken(
-  cookieHeader: string | undefined
+export const sessionToken = (cookieHeader: string | undefined) =>
+  cookieValue(cookieHeader, SESSION_COOKIE)
+
+/** The web session cookie's value from a Cookie header, or undefined. */
+export const webSessionToken = (cookieHeader: string | undefined) =>
+  cookieValue(cookieHeader, WEB_SESSION_COOKIE)
+
+function cookieValue(
+  cookieHeader: string | undefined,
+  name: string
 ): string | undefined {
   if (cookieHeader === undefined) return undefined
   for (const part of cookieHeader.split(";")) {
     const separator = part.indexOf("=")
     if (separator === -1) continue
-    if (part.slice(0, separator).trim() === SESSION_COOKIE) {
+    if (part.slice(0, separator).trim() === name) {
       const value = part.slice(separator + 1).trim()
       return value === "" ? undefined : value
     }
@@ -410,11 +423,63 @@ export function sessionCredential(
   return liveSession(db, token, now)?.credentialId
 }
 
+/**
+ * Whether the session a web session token was signed with still runs. Core and the web app can
+ * check the token's signature themselves; only the gate knows that its owner has signed out since,
+ * or removed the key that opened it. The two are stored and signed at the same moment, so the
+ * token's key and second name its session.
+ */
+export function webSessionLive(
+  db: DatabaseSync,
+  token: string,
+  now: Clock,
+  keys?: WebSessionKeyPair
+): boolean {
+  const { publicKey } = keys ?? getOrCreateWebSessionKeys(db)
+  const checked = verifyWebSession(token, publicKey, now)
+  if (!checked.ok) return false
+  const { sub, iat } = checked.payload
+  return (
+    db
+      .prepare(
+        `SELECT 1 FROM sessions s
+         JOIN credentials c ON c.credential_id = s.credential_id
+         WHERE s.credential_id = ? AND c.revoked_at IS NULL
+           AND s.created_at >= ? AND s.created_at < ? AND s.expires_at > ?`
+      )
+      .get(
+        sub,
+        new Date(iat * 1000).toISOString(),
+        new Date((iat + 1) * 1000).toISOString(),
+        now().toISOString()
+      ) !== undefined
+  )
+}
+
+/**
+ * Whether the passkey that opened the session behind `token` still stands, though the session may
+ * have run out. False for a session that was signed out or was never one.
+ */
+export function sessionKeyStands(
+  db: DatabaseSync,
+  token: string | undefined
+): boolean {
+  return (
+    token !== undefined &&
+    db
+      .prepare(
+        `SELECT 1 FROM sessions s JOIN credentials c ON c.credential_id = s.credential_id
+         WHERE s.token_hash = ? AND c.revoked_at IS NULL`
+      )
+      .get(hex(token)) !== undefined
+  )
+}
+
 /** The Set-Cookie value for a new session. */
 export function sessionCookie(token: string): string {
   return [
     `${SESSION_COOKIE}=${token}`,
-    `Max-Age=${String(SESSION_TTL_MS / 1000)}`,
+    `Max-Age=${String(SESSION_COOKIE_KEPT_MS / 1000)}`,
     `Path=${SESSION_COOKIE_PATH}`,
     "HttpOnly",
     "Secure",

@@ -1,5 +1,6 @@
 import {
   ACCESS_AREAS,
+  isProviderEntry,
   lacksCountryCode,
   matchEntry as entryOf,
   SENDER_KINDS,
@@ -23,13 +24,16 @@ export type GroupDraft = {
   sender?: string
 }
 
-/** A general rule goes further than one for a name, so a kind of sender comes first. */
+/**
+ * A general rule goes further than one for a name, so a kind of sender comes first. A topic is
+ * looked for everywhere to start with but in memories: those open only where the owner says so.
+ */
 export const EMPTY_GROUP: GroupDraft = {
   kind: "sender",
   name: "",
   match: "",
   about: "",
-  areas: ACCESS_AREAS,
+  areas: ACCESS_AREAS.filter((area) => area !== "memories"),
 }
 
 export const draftOf = (group: GateAccessGroup): GroupDraft => ({
@@ -63,7 +67,7 @@ export function matchEntry(typed: string): string | undefined {
 }
 
 /** "Rowan Hale" becomes "rowan-hale", with a number when that is taken. */
-function freeId(name: string, rules: GateAccessRules): string {
+export function freeId(name: string, rules: GateAccessRules): string {
   const base =
     name
       .normalize("NFKD")
@@ -97,6 +101,14 @@ export const senderGroup = (
 export type GroupProblem = {
   field: "name" | "match" | "areas" | "sender"
   message: string
+}
+
+/** Why these cannot say whose real name always shows, as the gate has it. */
+export function shownProblem(match: readonly string[]): string | undefined {
+  const open = match.find(isProviderEntry)
+  return open === undefined
+    ? undefined
+    : `Anyone can have an address at ${open}. Add their own address instead.`
 }
 
 /** The group to put in the rules, or what has to be fixed first. */
@@ -145,6 +157,10 @@ export function groupFrom(
     return problem("match", `At most ${String(MAX_MATCHES)}.`)
   if (topic && draft.areas.length === 0)
     return problem("areas", "Pick at least one area.")
+  // The form does not show this one, so it must not drop it either. A topic has no name to show.
+  const listed = !topic && editing?.showName === true
+  const unlisted = listed ? shownProblem(match) : undefined
+  if (unlisted !== undefined) return problem("match", unlisted)
   return {
     group: {
       id: editing?.id ?? freeId(name, rules),
@@ -156,6 +172,7 @@ export function groupFrom(
       areas: topic
         ? ACCESS_AREAS.filter((area) => draft.areas.includes(area))
         : (editing?.areas ?? []),
+      ...(listed ? { showName: true } : {}),
     },
   }
 }

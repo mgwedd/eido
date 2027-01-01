@@ -1,7 +1,10 @@
 import type { GateRetryResult } from "@eido/schemas"
 
-/** The outcomes that mean an approved write did not complete; `executed` is the only one that did. */
-export type NotRunOutcome = Exclude<GateRetryResult["execution"], "executed">
+/** The outcomes that mean an approved write ended without completing. */
+export type NotRunOutcome = Exclude<
+  GateRetryResult["execution"],
+  "executed" | "running"
+>
 
 /**
  * How a refused or failed execution is reported (#913), from the executor's code and the intent's

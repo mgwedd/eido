@@ -21,6 +21,7 @@ export const READ_PATHS = {
   message: `${USER}/messages/{id}`,
   thread: `${USER}/threads/{id}`,
   history: `${USER}/history`,
+  labels: `${USER}/labels`,
 } as const
 
 /** Write endpoints pinned for the gate's approved Gmail API calls. */
@@ -28,6 +29,7 @@ export const WRITE_PATHS = {
   batchModify: `${USER}/messages/batchModify`,
   messageSend: `${USER}/messages/send`,
   drafts: `${USER}/drafts`,
+  labels: `${USER}/labels`,
 } as const
 
 export const GMAIL_PATH_PREFIX = USER

@@ -112,6 +112,7 @@ private struct SetupForm: View {
         }
         .navigationTitle("Set up this iPhone")
         .navigationBarTitleDisplayMode(.inline)
+        .solidBar()
         // A key being replaced goes back to the lock screen it came from.
         .navigationBarBackButtonHidden(model.isReplacingKey)
         .toolbar {

@@ -133,7 +133,10 @@ describe("buildRouteRequest", () => {
     expect(request.kind).toBe("ask.route")
     expect(request.temperature).toBe(0)
     expect(request.messages).toEqual([
-      { role: "user", content: "Today is 2026-05-12.\nMessage: Hello!" },
+      {
+        role: "user",
+        content: "Today is Tuesday, 2026-05-12.\nMessage: Hello!",
+      },
     ])
     expect(request.jsonSchema).toBeDefined()
   })

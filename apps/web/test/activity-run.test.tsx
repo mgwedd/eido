@@ -2,6 +2,7 @@
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import { DeedLines } from "../components/deed-row"
 import { ActivityView } from "../components/activity-view"
 import { UndoRun } from "../components/activity-run"
 import { DoneAutomaticallySection } from "../components/done-automatically-card"
@@ -137,6 +138,22 @@ describe("a run in Activity", () => {
     expect(
       line?.querySelector('button[aria-label="Undo: Buy stamps"]')
     ).not.toBeNull()
+  })
+
+  test("its name leads to all of it where the list is short", () => {
+    act(() =>
+      root.render(
+        <DeedLines
+          lines={[{ entry: entry(8), run: { of: run(), entries: [] } }]}
+          todos={new Map()}
+          onUndoSettled={() => undefined}
+        />
+      )
+    )
+    const name = [...container.querySelectorAll("a")].find(
+      (link) => link.textContent === "Claude made 3 changes"
+    )
+    expect(name?.getAttribute("href")).toBe("/?open=done&run=c1")
   })
 
   test("opens to every one of its changes, page by page", async () => {

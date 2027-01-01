@@ -7,6 +7,7 @@ import {
   parseUserProfiles,
   selectBuild,
   selectProfile,
+  unchosenProfile,
   withUserProfiles,
 } from "./lock.ts"
 
@@ -108,8 +109,14 @@ describe("the committed infra/model.lock", () => {
     ])
   })
 
-  it("keeps Gemma 4 26B-A4B QAT Q4_0 as the verified default, with thinking off", () => {
-    expect(lock.defaultProfile).toBe("gemma-4-26b-a4b")
+  it("defaults to Gemma 4 E4B, and names the 26B-A4B as the default before it", () => {
+    expect(lock.defaultProfile).toBe("gemma-4-e4b")
+    expect(lock.formerDefaultProfile).toBe("gemma-4-26b-a4b")
+    // A fresh machine launches the default with no template check of its own.
+    expect(selectProfile(lock, lock.defaultProfile).verified).toBe(true)
+  })
+
+  it("keeps Gemma 4 26B-A4B QAT Q4_0 as a verified profile, with thinking off", () => {
     expect(selectProfile(lock, "gemma-4-26b-a4b")).toEqual({
       id: "gemma-4-26b-a4b",
       model: "gemma-4-26B-A4B-it",
@@ -178,7 +185,7 @@ describe("the committed infra/model.lock", () => {
     })
   })
 
-  it("curates Gemma 4 E4B QAT Q4_0 as the small profile for a 32 GB Mac, with thinking off", () => {
+  it("curates Gemma 4 E4B QAT Q4_0 as the smallest profile, with thinking off", () => {
     const profile = selectProfile(lock, "gemma-4-e4b")
     expect(profile).toEqual({
       id: "gemma-4-e4b",
@@ -234,6 +241,15 @@ describe("parseLock with several profiles", () => {
     })
   })
 
+  it("reads the former default, and has none when the lock names none", () => {
+    expect(lock.formerDefaultProfile).toBeUndefined()
+    const former = replace(
+      "default_profile",
+      "default_profile: second\nformer_default_profile: first"
+    )
+    expect(parseLock(former).formerDefaultProfile).toBe("first")
+  })
+
   it("rejects an unknown profile id, naming the ids there are", () => {
     expect(() => selectProfile(lock, "qwen")).toThrow(
       'unknown model profile "qwen"; the profiles are first, second'
@@ -264,6 +280,48 @@ describe("parseLock with several profiles", () => {
     expect(selectProfile(lock, "first").location).toMatchObject({
       source: "https://example.invalid/rev/abc/example.gguf",
     })
+  })
+})
+
+describe("unchosenProfile", () => {
+  const lock = parseLock(
+    replace(
+      "default_profile",
+      "default_profile: second\nformer_default_profile: first"
+    )
+  )
+  const onDisk =
+    (...ids: string[]) =>
+    (profile: { id: string }) =>
+      ids.includes(profile.id)
+
+  it.each([
+    ["neither file", [], "second"],
+    ["the default's file only", ["second"], "second"],
+    ["the former default's file only", ["first"], "first"],
+    ["both files", ["first", "second"], "first"],
+  ])("with %s on disk", (_name, ids, expected) => {
+    expect(unchosenProfile(lock, onDisk(...ids))).toBe(expected)
+  })
+
+  it.each([
+    ["the default", "second", ["second"], "first"],
+    ["the former default", "first", ["first"], "second"],
+    ["another profile", "third", ["first", "second"], "first"],
+  ])(
+    "is never the small model: with %s in the small slot",
+    (_name, small, ids, expected) => {
+      expect(unchosenProfile(lock, onDisk(...ids), small)).toBe(expected)
+    }
+  )
+
+  it("is the default when the lock names no former one, whatever is on disk", () => {
+    expect(unchosenProfile(parseLock(valid), () => true)).toBe("second")
+  })
+
+  it("still knows the former default once the user's profiles are added", () => {
+    const merged = withUserProfiles(lock, [], "/stack/profiles.lock")
+    expect(unchosenProfile(merged, onDisk("first"))).toBe("first")
   })
 })
 
@@ -375,6 +433,22 @@ describe("parseLock rejects", () => {
       "a default that is not a profile",
       replace("default_profile", "default_profile: third"),
       'default_profile "third" is not a profile in model.lock',
+    ],
+    [
+      "a former default that is not a profile",
+      replace(
+        "default_profile",
+        "default_profile: second\nformer_default_profile: third"
+      ),
+      'former_default_profile "third" must be another profile in model.lock',
+    ],
+    [
+      "a former default that is the default",
+      replace(
+        "default_profile",
+        "default_profile: second\nformer_default_profile: second"
+      ),
+      'former_default_profile "second" must be another profile in model.lock',
     ],
     [
       "a short sha256",

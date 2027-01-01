@@ -11,6 +11,7 @@ import { join } from "node:path"
 import { describe, expect, test } from "vitest"
 import {
   INTENT_KINDS,
+  MODEL_INTENT_KINDS,
   INTENT_PROMPT_TEXT,
   INTENT_RESULT_JSON_SCHEMA,
   DOCUMENT_TYPE_LABELS,
@@ -128,6 +129,7 @@ describe("Core API Ask response metadata", () => {
       payload: {
         tools: [{ name: "settings_read", enabled: false, approval: "none" }],
       },
+      replaces: "a".repeat(64),
     },
   }
 
@@ -151,6 +153,18 @@ describe("Core API Ask response metadata", () => {
         ],
       }).ok
     ).toBe(true)
+  })
+
+  test("rejects a tool-limit proposal that does not say which table it was made from", () => {
+    const { payload, purpose, route, target } = toolProposal.ceremony
+    expect(
+      validateCoreApiAskResponse({
+        ...response,
+        proposals: [
+          { ...toolProposal, ceremony: { payload, purpose, route, target } },
+        ],
+      }).ok
+    ).toBe(false)
   })
 
   test("rejects a proposal whose ceremony mixes purpose and route", () => {
@@ -504,6 +518,17 @@ const VALID: Record<string, unknown> = {
   "email.label": { messageIds: ["m1"], add: ["work"], remove: ["old"] },
   "email.archive": { messageIds: ["m1"] },
   "email.markRead": { messageIds: ["m1"], read: false },
+  "email.sort": {
+    listSha256: "ab".repeat(32),
+    count: 2,
+    groups: [
+      {
+        name: "Receipts",
+        count: 2,
+        change: { to: "archive", label: "Receipts", read: true },
+      },
+    ],
+  },
   "email.send": {
     to: ["a@example.com"],
     subject: "Hi",
@@ -597,8 +622,14 @@ VALID["messages.send"] = {
 
 const EXPECTED_KINDS = Object.keys(VALID)
 
+const isOffered = (kind: string): boolean =>
+  MODEL_INTENT_KINDS.some((offered) => offered === kind)
+
 function intent(kind: string, args: unknown = VALID[kind]) {
-  return { kind, args }
+  // The one kind that never goes without a connector.
+  return kind === "email.sort"
+    ? { kind, connector: "gmail", args }
+    : { kind, args }
 }
 
 function errorsOf(value: unknown): string[] {
@@ -832,6 +863,26 @@ describe("verbs", () => {
     expect([...INTENT_KINDS].sort()).toEqual([...EXPECTED_KINDS].sort())
   })
 
+  test("a sort is a valid intent that no model is offered or can answer with", () => {
+    const sort = intent("email.sort")
+    expect(validateIntent(sort).ok).toBe(true)
+    expect(validateIntent({ ...sort, connector: undefined }).ok).toBe(false)
+    expect(INTENT_KINDS.filter((kind) => kind === "email.sort")).toEqual([
+      "email.sort",
+    ])
+    expect(INTENT_KINDS.filter((kind) => !isOffered(kind))).toEqual([
+      "email.sort",
+    ])
+    expect(INTENT_PROMPT_TEXT).not.toContain("email.sort")
+    expect(JSON.stringify(INTENT_RESULT_JSON_SCHEMA)).not.toContain(
+      "email.sort"
+    )
+    const reply = (intents: unknown[]) =>
+      validateIntentResult({ result: "intents", intents }).ok
+    expect(reply([intent("email.archive")])).toBe(true)
+    expect(reply([intent("email.archive"), sort])).toBe(false)
+  })
+
   test("one schema file per verb, named intent-<area>-<verb>.schema.json", () => {
     const files = readdirSync(schemaDir).filter((f) =>
       /^intent-[a-z]+-[A-Za-z_]+\.schema\.json$/.test(f)
@@ -851,6 +902,24 @@ describe("verbs", () => {
   test.each(EXPECTED_KINDS)("%s: a valid payload is accepted", (kind) => {
     const result = validateIntent(intent(kind))
     expect(result).toEqual({ ok: true, value: intent(kind) })
+  })
+
+  test("email.sort names its connector and the hash of its list", () => {
+    const { connector, ...noConnector } = intent("email.sort")
+    expect(connector).toBe("gmail")
+    expect(errorsOf(noConnector)).toEqual(["$.connector: required"])
+    expect(
+      errorsOf(
+        intent("email.sort", {
+          listSha256: "Z".repeat(64),
+          count: 1,
+          groups: [],
+        })
+      )
+    ).toEqual([
+      "$.args.listSha256: does not match pattern ^[0-9a-f]{64}$",
+      "$.args.groups: needs at least 1 items",
+    ])
   })
 
   test("email.markRead carries messageIds and read; calendar verbs carry entity and category", () => {

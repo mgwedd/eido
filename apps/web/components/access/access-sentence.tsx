@@ -5,12 +5,14 @@ import * as React from "react"
 import {
   ACCESS_AREAS,
   ACCESS_HIDES,
+  ACCESS_WHENS,
   areasInWords,
   AREA_WORDS,
   groupAreas,
   HIDE_WORDS,
   possibleAreas,
   SENDER_KINDS,
+  WHEN_WORDS,
   type AccessParty,
   type GateAccessGroup,
   type GateAccessRules,
@@ -30,19 +32,22 @@ import {
 } from "@eido/ui/components/combobox"
 import {
   DropdownMenu,
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@eido/ui/components/dropdown-menu"
 import { cn } from "@eido/ui/lib/utils"
+import {
+  ChoiceItems,
+  TickItems,
+  type Choice,
+} from "@/components/access/access-menu"
 import {
   actLimit,
   areasFor,
   levelAt,
   placeOf,
   readLimit,
+  whenLimit,
   type AccessParts,
 } from "@/lib/access/draft"
 import { MAX_GROUPS } from "@/lib/access/group-draft"
@@ -53,7 +58,6 @@ import {
   saidParts,
   seeStops,
   sentenceOf,
-  shortSentence,
   stopOf,
   type Filled,
   type ShownPair,
@@ -67,6 +71,7 @@ const LABELS: Readonly<Record<RuleBlank, string>> = {
   who: "From whom",
   hide: "What is hidden",
   act: "What it may do",
+  when: "When eido asks it",
 }
 
 const ITEM = "min-h-11"
@@ -92,17 +97,18 @@ const triggerProps = ({ blank, text, empty }: BlankProps) => ({
   className: blankClass(empty),
 })
 
-type Choice = { value: string; text: string; disabled?: boolean }
-
 /** One of a few. */
 function ChoiceBlank({
   value,
   choices,
+  why,
   onPick,
   ...blank
 }: BlankProps & {
   value: string
   choices: readonly Choice[]
+  /** Why some of them are off. */
+  why?: string
   onPick: (value: string) => void
 }) {
   return (
@@ -111,25 +117,13 @@ function ChoiceBlank({
         {blank.text}
       </DropdownMenuTrigger>
       <DropdownMenuContent className="w-auto max-w-(--available-width) min-w-52">
-        <DropdownMenuRadioGroup
-          aria-label={LABELS[blank.blank]}
+        <ChoiceItems
+          label={LABELS[blank.blank]}
           value={value}
-          onValueChange={(next: unknown) => {
-            if (typeof next === "string" && next !== value) onPick(next)
-          }}
-        >
-          {choices.map((choice) => (
-            <DropdownMenuRadioItem
-              key={choice.value}
-              value={choice.value}
-              disabled={choice.disabled === true}
-              closeOnClick
-              className={ITEM}
-            >
-              {choice.text}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
+          choices={choices}
+          {...(why === undefined ? {} : { why })}
+          onPick={onPick}
+        />
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -307,21 +301,18 @@ function senderChoices(rules: GateAccessRules, parts: AccessParts) {
 
 /**
  * The rule on screen as one sentence, each blank of which can be changed in place. It is another
- * view of the line the graph draws and the dials set, so what it says always comes from the draft.
+ * view of the rule the table shows and the lines under it set, so what it says always comes from the draft.
  */
 export function AccessSentence({
   rules,
   at,
   parties,
-  short = false,
   onFill,
   onAdd,
 }: {
   rules: GateAccessRules
   at: ShownPair
   parties: readonly AccessParty[]
-  /** In a card: without the blanks that say any. */
-  short?: boolean
   onFill: (filled: Filled) => void
   /** Adds a topic or a sender that is not in the list, for this blank. */
   onAdd: (blank: "topic" | "who", name: string) => void
@@ -329,8 +320,7 @@ export function AccessSentence({
   const place = placeOf(rules, at.thing, at.area)
   const level = levelAt(rules, place, at.party)
   const { item, topic, who, area } = saidParts(rules, at)
-  const whole = sentenceOf(rules, at)
-  const parts = short ? shortSentence(whole, level.hide.length) : whole
+  const parts = sentenceOf(rules, at)
 
   const blankOf = (props: BlankProps) => {
     switch (props.blank) {
@@ -427,24 +417,15 @@ export function AccessSentence({
               {props.text}
             </DropdownMenuTrigger>
             <DropdownMenuContent className="w-auto max-w-(--available-width) min-w-52">
-              {ACCESS_HIDES.map((kind) => (
-                <DropdownMenuCheckboxItem
-                  key={kind}
-                  checked={level.hide.includes(kind)}
-                  disabled={always.includes(kind)}
-                  onCheckedChange={(on) =>
-                    onFill({
-                      blank: "hide",
-                      hide: on
-                        ? [...level.hide, kind]
-                        : level.hide.filter((one) => one !== kind),
-                    })
-                  }
-                  className={ITEM}
-                >
-                  {HIDE_WORDS[kind]}
-                </DropdownMenuCheckboxItem>
-              ))}
+              <TickItems
+                options={ACCESS_HIDES.map((kind) => ({
+                  value: kind,
+                  text: HIDE_WORDS[kind],
+                }))}
+                picked={level.hide}
+                locked={always}
+                onChange={(hide) => onFill({ blank: "hide", hide })}
+              />
             </DropdownMenuContent>
           </DropdownMenu>
         )
@@ -464,6 +445,25 @@ export function AccessSentence({
             onPick={(value) => {
               const stop = stops.find(({ act }) => String(act) === value)
               if (stop !== undefined) onFill({ blank: "act", act: stop.act })
+            }}
+          />
+        )
+      }
+      case "when": {
+        const { choices, why } = whenLimit(rules, at, at.area)
+        return (
+          <ChoiceBlank
+            {...props}
+            value={level.when ?? "fails"}
+            choices={ACCESS_WHENS.map((when) => ({
+              value: when,
+              text: WHEN_WORDS[when],
+              disabled: !choices.includes(when),
+            }))}
+            {...(why === undefined ? {} : { why })}
+            onPick={(value) => {
+              const when = ACCESS_WHENS.find((one) => one === value)
+              if (when !== undefined) onFill({ blank: "when", when })
             }}
           />
         )

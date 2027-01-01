@@ -15,7 +15,8 @@ import {
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { useOpenThing } from "@/components/things/context"
 import { ThingRow, ThingRows } from "@/components/things/marks"
-import { failureWhy } from "@/lib/connector-problem"
+import { whyNow } from "@/lib/connector-trouble"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   balanceLine,
   loadSimpleFinAccounts,
@@ -104,6 +105,8 @@ export function BankSyncRow({ onSynced }: { onSynced?: () => void }) {
   const [outcome, setOutcome] = React.useState<SimpleFinSyncOutcome | null>(
     null
   )
+  /** What the Mac says is wrong, after a sync that failed. */
+  const [why, setWhy] = React.useState<string | undefined>()
   const mounted = React.useRef(true)
   const inFlight = React.useRef(false)
 
@@ -126,11 +129,17 @@ export function BankSyncRow({ onSynced }: { onSynced?: () => void }) {
     setOutcome(null)
     void (async () => {
       const result = await runSimpleFinSync()
-      const next = await loadSimpleFinHealth(new AbortController().signal)
+      const [next, wrong] = await Promise.all([
+        loadSimpleFinHealth(new AbortController().signal),
+        result.status === "refused" && result.reason === "sync_failed"
+          ? whyNow("simplefin")
+          : undefined,
+      ])
       inFlight.current = false
       if (!mounted.current) return
       setOutcome(result)
       setHealth(next)
+      setWhy(wrong)
       setSyncing(false)
       if (result.status === "synced") onSynced?.()
     })()
@@ -144,8 +153,6 @@ export function BankSyncRow({ onSynced }: { onSynced?: () => void }) {
     (outcome?.status === "refused" && outcome.reason === "daily_limit")
   const line =
     health.status === "ready" ? syncLine(health.health) : SYNC_OFFLINE_LINE
-  const lastError =
-    health.status === "ready" ? health.health.lastError : undefined
 
   return (
     <div className="flex flex-col gap-2">
@@ -193,26 +200,18 @@ export function BankSyncRow({ onSynced }: { onSynced?: () => void }) {
       ) : null}
       {outcome?.status === "refused" &&
       outcome.reason === "connector_unavailable" ? (
-        <Alert variant="destructive">
-          <AlertDescription>{UNAVAILABLE_MESSAGE}</AlertDescription>
-        </Alert>
+        <ProblemLine>{UNAVAILABLE_MESSAGE}</ProblemLine>
       ) : null}
       {outcome?.status === "refused" && outcome.reason === "sync_failed" ? (
-        <Alert variant="destructive">
-          <AlertDescription>
-            {SYNC_FAILED_MESSAGE}
-            {lastError === undefined ? null : (
-              <span className="block text-xs">
-                {failureWhy("simplefin", lastError)}
-              </span>
-            )}
-          </AlertDescription>
-        </Alert>
+        <ProblemLine>
+          {SYNC_FAILED_MESSAGE}
+          {why === undefined ? null : (
+            <span className="block text-xs">{why}</span>
+          )}
+        </ProblemLine>
       ) : null}
       {outcome?.status === "failed" ? (
-        <Alert variant="destructive">
-          <AlertDescription>{REQUEST_FAILED_MESSAGE}</AlertDescription>
-        </Alert>
+        <ProblemLine>{REQUEST_FAILED_MESSAGE}</ProblemLine>
       ) : null}
     </div>
   )
@@ -304,11 +303,7 @@ export function BankAccounts({
       </p>
     )
   if (load.status === "error")
-    return (
-      <p role="alert" className="text-sm">
-        Could not read the bank accounts.
-      </p>
-    )
+    return <ProblemLine>Could not read the bank accounts.</ProblemLine>
 
   const { accounts, entities } = load
   const { label } = unassignedSummary(accounts)
@@ -345,9 +340,7 @@ export function BankAccounts({
         </p>
       )}
       {failedName === null ? null : (
-        <Alert variant="destructive">
-          <AlertDescription>{saveErrorMessage(failedName)}</AlertDescription>
-        </Alert>
+        <ProblemLine>{saveErrorMessage(failedName)}</ProblemLine>
       )}
       <ThingRows aria-label="Bank accounts">
         {shown.map((account) => (

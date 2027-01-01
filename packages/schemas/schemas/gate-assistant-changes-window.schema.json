@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAssistantChangesWindow",
+  "description": "Where a caller began: items that last changed up to `upTo` count only when they are from `since` on, also when they are listed again later.",
+  "type": "object",
+  "properties": {
+    "upTo": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "since": {
+      "type": "string",
+      "format": "date-time",
+      "minLength": 20,
+      "maxLength": 40
+    }
+  },
+  "required": ["upTo", "since"],
+  "additionalProperties": false
+}

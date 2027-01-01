@@ -15,6 +15,8 @@ struct SetupPage: Decodable, Equatable, Sendable {
     /// The steps that need this person, as `<feature>/<step>`.
     let forYou: [String]
     let repaired: [Repaired]
+    /// Eido is set up, and what is left is what a later change asks of its owner.
+    var settled: Bool? = nil
 
     /// The part that keeps eido running does not answer. What was done is written down there, so the
     /// steps can't be shown, and some checks are missing.
@@ -55,6 +57,8 @@ struct SetupStep: Decodable, Equatable, Identifiable, Sendable {
     let title: String
     let state: State
     let tip: String?
+    /// How it is done, where the button does not say it all.
+    var how: String? = nil
     /// What the step lets eido, Claude or a company read or do. Always on screen beside the button.
     let opens: [String]?
     /// Why a step that was done has to be looked at again.
@@ -81,6 +85,8 @@ struct SetupProblem: Decodable, Equatable, Identifiable, Sendable {
 
     let check: String
     let code: String
+    /// The feature it belongs to.
+    let feature: String
     let title: String
     let level: Level
     /// What is so.
@@ -155,6 +161,23 @@ extension SetupPage {
 
     /// What blocks first, then what is missing or will stop soon.
     var wrong: [SetupProblem] { problems.filter { $0.level == .stop } + problems.filter { $0.level == .warn } }
+
+    /// What is wrong, without what is only not set up yet: while the next step of a problem is a step of
+    /// the same feature that waits in the setup, or that was left for later, nobody is told twice. What
+    /// stops eido always counts.
+    var broken: [SetupProblem] {
+        let told = forPerson.filter { $0.step.state == .todo } + skipped(onlyNeeded: false)
+        return wrong.filter { problem in
+            problem.level == .stop || !told.contains { $0.feature.id == problem.feature && $0.step.action == problem.fix }
+        }
+    }
+
+    /// Why a saved setting did not stick, for a step that would save it again.
+    func putBack(for step: SetupStep) -> SetupProblem? {
+        guard case .setting = step.action, step.state != .done else { return nil }
+        return problems.first { $0.check == "mac.settings" && $0.code == "put-back" }
+    }
+
     /// What is only worth knowing.
     var notes: [SetupProblem] { problems.filter { $0.level != .stop && $0.level != .warn } }
 }

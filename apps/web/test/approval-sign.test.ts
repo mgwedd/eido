@@ -298,7 +298,14 @@ describe("signApproval", () => {
     vi.stubGlobal("fetch", async () => {
       throw new TypeError("offline")
     })
-    expect(failureCode(await signApproval(prepared))).toBe("network")
+    expect(await signApproval(prepared)).toEqual({
+      ok: false,
+      error: {
+        code: "network",
+        message:
+          "No answer from your Mac, so this may or may not be approved. Nothing runs twice.",
+      },
+    })
   })
 
   it("reports an unreadable result", async () => {

@@ -7,7 +7,7 @@ import type { CoreApiTodayEvents } from "@eido/schemas"
 import { DayLine } from "@/components/day-line"
 import { DaySkeleton, FoldButton, ReadProblem } from "@/components/day-section"
 import type { ThingSize } from "@/components/things/context"
-import { Dot, ThingRow } from "@/components/things/marks"
+import { Dot, Rest, ThingRow } from "@/components/things/marks"
 import { cardDay, foldRuns, orderDay } from "@/lib/day-line"
 import { thingHref } from "@/lib/things"
 import type { PendingIntent } from "@/lib/today"
@@ -130,11 +130,7 @@ export function TodayEvents({
   const clock = ownerClock(data, now)
   const dayEvents = [...data.events, ...proposedOn(intents, clock)]
   if (dayEvents.length === 0)
-    return (
-      <p role="status" className="text-muted-foreground">
-        Nothing on your calendar today.
-      </p>
-    )
+    return <Rest>Nothing on your calendar today.</Rest>
 
   const { allDay, timed } = splitEvents(dayEvents, clock)
   const at = now.getTime()

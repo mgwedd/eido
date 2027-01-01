@@ -39,7 +39,7 @@ const ask = (
   {
     areas = ["email"],
     ...deps
-  }: { queue: InferenceQueue; areas?: AccessArea[] },
+  }: { queue: InferenceQueue; areas?: AccessArea[]; timezone?: string },
   options?: AssistantAskOptions
 ) =>
   assistantAsk(
@@ -51,8 +51,11 @@ const ask = (
     {
       db,
       reader: createUnitReader(db, () => new Set(), nothingUnasked),
+      textsCurrent: () => true,
       model: fakeModel(),
+      timezone: "Etc/UTC",
       budgetTokens: 3000,
+      stepMs: 1,
       ...deps,
     },
     options
@@ -135,6 +138,14 @@ describe("assistantAsk", () => {
     expect(validateGateAssistantAskAnswer(reply).ok).toBe(true)
   })
 
+  test("reads the material on the owner's clock", async () => {
+    const { requests, queue } = queueAnswering([plan("invoice"), "Paid."])
+    await ask("Was it paid?", { queue, timezone: "America/New_York" })
+    const answer = plainContent(requests[1]?.messages[0]?.content ?? "", "B")
+    expect(answer).toContain("| Tue, Jan 1, 2030, 7:00 PM |")
+    expect(answer).not.toContain("2030-01-02T")
+  })
+
   test("fences the question in the prompt", async () => {
     const { requests, queue } = queueAnswering([plan("invoice"), "Paid."])
     await ask("Was the invoice paid?", { queue })
@@ -174,6 +185,24 @@ function read(requests: readonly InferenceRequest[]): string {
     throw new Error("expected prompt parts")
   return plainContent(content, "B")
 }
+
+test("invariant: an answer repeats no password that its material gives away", async () => {
+  otherDocument("files", "For the guests: the wifi password is velvetharbor.")
+  const { requests, queue } = queueAnswering([
+    plan("guests"),
+    "Ada wrote [hidden] there. The wifi password is velvetharbor [M1].",
+  ])
+  const { answer } = await ask("What did Ada write about the guests?", {
+    queue,
+    areas: ["docs"],
+  })
+  // The model never reads it, so it can say it only by a guess, and that is hidden as well.
+  expect(read(requests)).toContain("wifi password is [hidden]")
+  expect(JSON.stringify(requests)).not.toContain("velvetharbor")
+  expect(answer).toBe(
+    "Ada wrote [hidden] there. The wifi password is [hidden]."
+  )
+})
 
 describe("assistantAsk draws on the areas the rules open, and no other", () => {
   const key = "The spare key and the invoice are at home."
@@ -340,11 +369,8 @@ describe("assistantAsk yields the model", () => {
     const client: ModelClient = {
       complete: (_req: InferenceRequest, opts?: CompleteOptions) => {
         signals.push(opts?.signal)
-        return new Promise((_resolve, reject) => {
-          opts?.signal?.addEventListener("abort", () => {
-            reject(new Error("cut off"))
-          })
-        })
+        // A provider that ignores its signal: the question ends at the deadline all the same.
+        return new Promise(() => undefined)
       },
     }
     await expect(

@@ -1,7 +1,9 @@
 import type { DatabaseSync } from "node:sqlite"
 import {
   validateGateSettingsToolsCompletion,
+  validateGateSettingsToolsRequest,
   validateGateToolCallAuditRequest,
+  validateGateWebSessionCheck,
 } from "@eido/schemas"
 import type {
   GateAuditRecordResult,
@@ -9,19 +11,22 @@ import type {
   GateSettingsToolsPrepared,
   GateSettingsView,
   GateWebSessionKey,
+  GateWebSessionLive,
 } from "@eido/schemas"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
 import { getConnectorHealth } from "./connector-health"
+import { controlRefusal } from "./control-approvals"
 import { getConnectorState } from "./connectors"
 import { listPasskeys } from "./credentials"
+import { webSessionLive } from "./sessions"
 import { getWebSessionPublicKey } from "./web-sessions"
 import { supervisorFailure } from "./admin-routes"
 import { apiError } from "./http"
 import type { GateRequest, Reply } from "./http"
-import { OwnerTableInvalid } from "./owner-table"
+import { OwnerTableInvalid, SettingStale } from "./owner-table"
 import { permissionTiers } from "./policy"
-import { jsonBody } from "./phone/shared"
+import { invalid, jsonBody } from "./phone/shared"
 import type { Policy } from "./policy"
 import {
   approvedSettingsTools,
@@ -198,6 +203,26 @@ export function getWebSessionKey(db: DatabaseSync): Reply {
   return { status: 200, body }
 }
 
+/**
+ * `POST /web-session/live`: whether the session behind a cookie core was sent still runs. Core asks
+ * again every few seconds while it is in use, so a removed device loses core with the gate.
+ */
+async function webSessionLiveRoute(
+  request: GateRequest,
+  db: DatabaseSync
+): Promise<Reply> {
+  const parsed = await jsonBody(request)
+  if (!parsed.ok) return parsed.reply
+  const checked = validateGateWebSessionCheck(parsed.value)
+  // The schema's own errors could quote the body, which holds the token.
+  if (!checked.ok)
+    return apiError(400, "invalid_request", "the body is not a web session")
+  const body: GateWebSessionLive = {
+    live: webSessionLive(db, checked.value.token, () => new Date()),
+  }
+  return { status: 200, body }
+}
+
 /** The data plane's settings routes, or undefined when the request is not one of them. */
 export async function settingsDataRoute(
   request: GateRequest,
@@ -213,20 +238,29 @@ export async function settingsDataRoute(
     return getSettingsModels(state.supervisor)
   if (request.method === "GET" && request.path === "/web-session/key")
     return getWebSessionKey(state.db)
+  if (request.method === "POST" && request.path === "/web-session/live")
+    return webSessionLiveRoute(request, state.db)
   if (request.method === "POST" && request.path === "/audit/tool-call")
     return toolCallAuditRoute(request, state.db)
   return undefined
 }
 
-/** Phone listener prepare: parses the whole replacement table and returns the ceremony to sign. */
+/**
+ * Phone listener prepare: the ceremony to sign over the whole replacement table, made from the
+ * table that is in force.
+ */
 export async function prepareSettingsToolsRoute(
   request: GateRequest,
   state: { db: DatabaseSync }
 ): Promise<Reply> {
   const parsed = await jsonBody(request)
   if (!parsed.ok) return parsed.reply
+  const checked = validateGateSettingsToolsRequest(parsed.value)
+  if (!checked.ok)
+    return invalid("tool limits and what they replace", checked.errors)
   try {
-    const prepared = prepareSettingsTools(state.db, parsed.value)
+    const { table, replaces } = checked.value
+    const prepared = prepareSettingsTools(state.db, table, replaces)
     const body: GateSettingsToolsPrepared = {
       id: prepared.id,
       purpose: "policy.set",
@@ -240,6 +274,8 @@ export async function prepareSettingsToolsRoute(
   } catch (error) {
     if (error instanceof OwnerTableInvalid)
       return apiError(400, "invalid_request", error.message)
+    if (error instanceof SettingStale)
+      return apiError(409, "stale", error.message)
     return apiError(503, "unavailable", "the tool limits could not be prepared")
   }
 }
@@ -272,10 +308,9 @@ export async function completeSettingsToolsRoute(
   } catch (error) {
     if (error instanceof OwnerTableInvalid)
       return apiError(400, "invalid_request", error.message)
-    return apiError(
-      409,
-      "already_decided",
-      "the tool limits approval was refused"
+    return controlRefusal(
+      error,
+      apiError(409, "already_decided", "the tool limits approval was refused")
     )
   }
 }

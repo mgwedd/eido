@@ -90,7 +90,9 @@ private struct ApprovalPane: View {
         .toolbar {
             if canSkip, let next {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Skip") { open(next) }.accessibilityHint("Leaves this one waiting")
+                    Button("Skip") { open(next) }
+                        .disabled(!model.isPressable)
+                        .accessibilityHint("Leaves this one waiting")
                 }
             }
         }
@@ -142,7 +144,9 @@ private struct ApprovalPane: View {
             EmptyView()
         } else if let approval = model.approval {
             if model.isConfirm, model.step == .ready {
-                ConfirmFieldView(session: session, approval: approval, onDone: { model.confirmed() })
+                ConfirmFieldView(
+                    session: session, approval: approval, onDone: { model.confirmed() },
+                    readAgain: { Task { await model.reload() } })
             } else if let content = model.content {
                 whole(approval, content)
             } else if case .blocked = model.step {
@@ -156,6 +160,7 @@ private struct ApprovalPane: View {
     private func whole(_ approval: CheckedApproval, _ content: ApprovalContent) -> some View {
         VStack(alignment: .leading, spacing: 22) {
             flag(approval)
+            if let routine = approval.prepared.routine { from(routine) }
             if let settled {
                 Text("\(settled). Turning this down clears it and changes nothing.")
                     .foregroundStyle(Palette.ink)
@@ -166,9 +171,27 @@ private struct ApprovalPane: View {
                 original: model.original
             ) { reading = $0 }
                 .environment(\.flowIsDrawn, !isStillRunning)
+            if let sort = model.sort {
+                ApprovalSortView(loader: sort) { group in Task { await model.moreSenders(group: group) } }
+                    .id(model.version)
+            }
             if let facts = model.facts { ApprovalFactsView(facts: facts) { reading = $0 } }
+            if let line = ApprovalLapse.line(approval.prepared.lapsesAt, clock: .device) {
+                Text(verbatim: line).font(.subheadline).foregroundStyle(Palette.muted)
+            }
             ApprovalOrigin(approval: approval, waited: waited, session: session)
         }
+    }
+
+    /// Which routine it is from, and what is to know of its last one.
+    private func from(_ routine: IntentRoutine) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button(routine.line) { session.chat.show(ThingRef(.routines)) }.buttonStyle(.quiet)
+            if let since = routine.sinceLast(now: Date()) {
+                Text(verbatim: since).font(.subheadline).foregroundStyle(Palette.muted)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// A payload that can't be laid out is still named, so turning it down is an informed choice.

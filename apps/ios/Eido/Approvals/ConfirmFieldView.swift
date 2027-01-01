@@ -26,18 +26,24 @@ struct ConfirmFieldView: View {
     let session: Session
     let approval: CheckedApproval
     let onDone: () -> Void
+    let readAgain: () -> Void
 
-    init(session: Session, approval: CheckedApproval, onDone: @escaping () -> Void) {
+    init(
+        session: Session, approval: CheckedApproval, onDone: @escaping () -> Void, readAgain: @escaping () -> Void
+    ) {
         self.session = session
         self.approval = approval
         self.onDone = onDone
+        self.readAgain = readAgain
     }
 
     var body: some View {
         if let field = ConfirmField(approval) {
-            ConfirmFieldCard(session: session, approval: approval, field: field, onDone: onDone)
-                // What was typed belongs to one card and never carries over to the next.
-                .id(approval.intentId)
+            ConfirmFieldCard(
+                session: session, approval: approval, field: field, onDone: onDone, readAgain: readAgain
+            )
+            // What was typed belongs to one card as it was read, and never carries over to another.
+            .id("\(approval.intentId) \(approval.payloadHash)")
         } else {
             ProblemNote(text: "eido can't show what it read here.")
         }
@@ -51,15 +57,20 @@ private struct ConfirmFieldCard: View {
     /// The document holds text that tried to pass as instructions.
     private let isFlagged: Bool
     let onDone: () -> Void
+    let readAgain: () -> Void
     @State private var model: ConfirmFieldModel
     @State private var pause = ApprovalPause(ApprovalPause.usual)
 
-    init(session: Session, approval: CheckedApproval, field: ConfirmField, onDone: @escaping () -> Void) {
+    init(
+        session: Session, approval: CheckedApproval, field: ConfirmField, onDone: @escaping () -> Void,
+        readAgain: @escaping () -> Void
+    ) {
         self.session = session
         self.field = field
         words = ConfirmFieldWords(field)
         isFlagged = approval.prepared.injection != nil
         self.onDone = onDone
+        self.readAgain = readAgain
         _model = State(initialValue: ConfirmFieldModel(session: session, approval: approval, field: field))
     }
 
@@ -78,7 +89,7 @@ private struct ConfirmFieldCard: View {
             certainty
             if model.isCorrecting, !model.isSaved { correction.disabled(model.isWorking) }
             if let problem = model.problem {
-                ProblemNote(text: problem.message, action: problem.canClear ? clear : nil)
+                ProblemNote(text: problem.message, action: action(for: problem))
             }
             if model.isWorking { EditWait() }
             buttons
@@ -157,8 +168,9 @@ private struct ConfirmFieldCard: View {
         }
     }
 
-    private var clear: (title: String, run: () -> Void) {
-        ("Clear this card", { finish { await model.clear() } })
+    private func action(for problem: ConfirmFieldProblem) -> (title: String, run: () -> Void)? {
+        if problem.asksToRead { return ("Read it again", readAgain) }
+        return problem.canClear ? ("Clear this card", { finish { await model.clear() } }) : nil
     }
 
     private func finish(_ step: @escaping @MainActor () async -> Bool) {

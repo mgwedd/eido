@@ -102,8 +102,8 @@ describe("Drive check", () => {
     expect(search(f.db, { text: "oldmarker" })).toEqual([])
     expect(countMatches(f.db, { text: "oldmarker" })).toBe(0)
     expect(countMatches(f.db, { text: "newmarker" })).toBe(1)
-    expect(countSearched(f.db, { terms: [], wants: "find" })).toBe(1)
-    expect(() => packEntry(f.db, oldSha, "[M1]", 3)).toThrow(
+    expect(countSearched(f.db, {})).toBe(1)
+    expect(() => packEntry(f.db, oldSha, "[M1]", 3, "Etc/UTC")).toThrow(
       "a pack entry is not in the index"
     )
     expect(refs(f.db)).toEqual(["one", "one"])
@@ -115,7 +115,7 @@ describe("Drive check", () => {
     })
     await syncDrive(f)
     expect(search(f.db, { text: "newmarker" })).toEqual([])
-    expect(countSearched(f.db, { terms: [], wants: "find" })).toBe(0)
+    expect(countSearched(f.db, {})).toBe(0)
 
     f.fake.files.set(one.id, { ...one, text: "restoredmarker" })
     f.fake.changes.set("after-remove", {

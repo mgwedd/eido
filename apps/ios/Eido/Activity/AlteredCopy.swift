@@ -211,7 +211,7 @@ struct AlteredCopy: Equatable, Sendable {
             return value == value.rounded() && abs(value) < 1e15 ? String(Int(value)) : String(value)
         case .string(let text):
             if key == "kind" { return ActivityWords.kind(text) }
-            if key == "connector" { return ActivityWords.place(text) }
+            if key == "connector" { return KnownConnector.name(text) }
             guard dates.contains(key), text.contains("T"), let date = ISODate.parse(text) else { return text }
             return date.formatted(date: .complete, time: .shortened)
         case .array(let items): return items.map { spell($0, key: key) }.joined(separator: "\n")

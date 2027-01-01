@@ -6,6 +6,7 @@ import {
 import { fence, normalizeMaterial, toMaterial } from "../inference/fence"
 import type { PromptPart } from "../inference/fence"
 import { matchWords, stopWords } from "./match-words"
+import { shownTime } from "./owners-time"
 
 // The Reminders block of a proposal pack: the open Apple reminders that share a word with the
 // owner's request, with the ids `apple.reminder_complete` names (#956). Titles come from the
@@ -34,6 +35,8 @@ export interface MatchingReminders {
    * as large a share of their own title. The request does not say which one it means.
    */
   ambiguous: boolean
+  /** A list could not be read, so a reminder that matches may be missing. */
+  unread: boolean
 }
 
 export interface RemindersRequest {
@@ -89,9 +92,10 @@ export async function listMatchingReminders(
   try {
     lists = (await request.client.listReminderLists()).calendars
   } catch {
-    return { reminders: [], matched: 0, ambiguous: false }
+    return { reminders: [], matched: 0, ambiguous: false, unread: true }
   }
   const since = request.now.toISOString()
+  let unread = false
   const read = await Promise.all(
     lists
       .filter((l) => l.writable && copyable(l.id))
@@ -105,6 +109,7 @@ export async function listMatchingReminders(
             })
           ).reminders
         } catch {
+          unread = true
           return []
         }
       })
@@ -146,20 +151,23 @@ export async function listMatchingReminders(
       second !== undefined &&
       first.score === second.score &&
       first.coverage === second.coverage,
+    unread,
   }
 }
 
 /**
  * The Reminders block as prompt parts: a header, then one line per reminder with the id the intent
- * carries, inside the pack's data fence. No reminders render nothing.
+ * carries and its due time on the owner's clock, inside the pack's data fence. No reminders render
+ * nothing.
  */
 export function renderRemindersBlock(
-  list: Pick<MatchingReminders, "reminders" | "matched">
+  list: Pick<MatchingReminders, "reminders" | "matched">,
+  timezone: string
 ): PromptPart[] {
   if (list.reminders.length === 0) return []
   const lines = list.reminders.map(
     (r) =>
-      `- id=${r.id} | ${r.title} | listId=${r.listId}${r.due === undefined ? "" : ` | due ${r.due}`}`
+      `- id=${r.id} | ${r.title} | listId=${r.listId}${r.due === undefined ? "" : ` | due ${shownTime(r.due, timezone)}`}`
   )
   const header = `## Apple reminders (open, ${String(list.reminders.length)} of ${String(list.matched)} match; id for apple.reminder_complete)`
   return [

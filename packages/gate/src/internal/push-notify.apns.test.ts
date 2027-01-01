@@ -58,7 +58,8 @@ const newToken = () => randomBytes(32).toString("hex")
 function notifierFor(
   s: ReturnType<typeof setup>,
   sender: ApnsSender,
-  clock: { time: number }
+  clock: { time: number },
+  onApnsKey?: (accepted: boolean) => void
 ) {
   return createPushNotifier({
     db: s.db,
@@ -67,6 +68,7 @@ function notifierFor(
     privateKey: () => Promise.reject(new Error("no web push in this test")),
     fetch: () => Promise.reject(new Error("no web push in this test")),
     apns: sender,
+    ...(onApnsKey === undefined ? {} : { onApnsKey }),
   })
 }
 
@@ -97,6 +99,32 @@ beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }))
 afterEach(() => vi.useRealTimers())
 
 describe("APNs fan-out of the push events", () => {
+  it.each([
+    [200, true],
+    [410, true],
+    [403, false],
+  ])(
+    "says from a %i whether Apple takes the key: %s",
+    async (status, taken) => {
+      const s = setup()
+      registerApnsToken(s.db, device(s.db, "dev-a"), newToken())
+      const keys: boolean[] = []
+      const notifier = notifierFor(
+        s,
+        scripted(() => answered(status, "Reason")).sender,
+        { time: 1_000 },
+        (accepted) => keys.push(accepted)
+      )
+      try {
+        await notifier.notifyExecution("refused")
+        expect(keys).toEqual([taken])
+      } finally {
+        notifier.close()
+        s.cleanup()
+      }
+    }
+  )
+
   it("sends a pending approval to each live device token with only a category and an id", async () => {
     const s = setup()
     const first = newToken()
@@ -275,6 +303,26 @@ describe("APNs fan-out of the push events", () => {
       })
       expect(auditRows(s.db).at(-1)?.action).toBe(
         "push.apns_connector_sent.200"
+      )
+    } finally {
+      notifier.close()
+      s.cleanup()
+    }
+  })
+
+  it("sends a routine's alert as a category of its own", async () => {
+    const s = setup()
+    registerApnsToken(s.db, device(s.db, "dev-a"), newToken())
+    const apns = scripted(() => answered(200))
+    const notifier = notifierFor(s, apns.sender, { time: 5_000 })
+    try {
+      await notifier.notifyRoutine("not_run")
+      expect(parsed(apns.calls[0]?.payload ?? "")).toMatchObject({
+        aps: { alert: { "loc-key": "routine_not_run" } },
+        category: "routine_not_run",
+      })
+      expect(auditRows(s.db).at(-1)?.action).toBe(
+        "push.apns_routine_not_run_sent.200"
       )
     } finally {
       notifier.close()

@@ -14,7 +14,8 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs"
-import { homedir } from "node:os"
+import { homedir, totalmem } from "node:os"
+import { join } from "node:path"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { fileURLToPath } from "node:url"
@@ -22,6 +23,8 @@ import { fileURLToPath } from "node:url"
 import type { Deps, ServerProcess } from "./cli.ts"
 import { sha256File, type RunResult } from "./verify.ts"
 import { stableNodePath } from "../node-path.ts"
+import { writeWhole } from "../update/files.ts"
+import { stableRoot } from "../update/layout.ts"
 
 const run = (command: string, args: readonly string[]) =>
   new Promise<RunResult>((resolve) => {
@@ -58,6 +61,8 @@ const download = async (url: string, dest: string): Promise<void> => {
     createWriteStream(dest, { flags: "wx", mode: 0o644 })
   )
 }
+
+const infra = join(stableRoot(join(import.meta.dirname, "..", "..")), "infra")
 
 export function llamaEffects(): Deps {
   return {
@@ -111,10 +116,8 @@ export function llamaEffects(): Deps {
           return undefined
         }
       },
-      write: (path, text) => {
-        writeFileSync(path, text, { mode: 0o600 })
-        chmodSync(path, 0o600)
-      },
+      // The launcher writes it at login, while the stack may be reading it.
+      replace: writeWhole,
       ensurePrivateDir: (path) => {
         mkdirSync(path, { recursive: true, mode: 0o700 })
         chmodSync(path, 0o700)
@@ -124,9 +127,11 @@ export function llamaEffects(): Deps {
     home: homedir(),
     platform: { os: process.platform, arch: process.arch },
     uid: process.getuid?.(),
+    totalMemory: totalmem(),
     node: stableNodePath(),
-    launcher: fileURLToPath(new URL("./bin.ts", import.meta.url)),
-    defaultLockPath: fileURLToPath(new URL("../model.lock", import.meta.url)),
+    // The LaunchAgent names both, so never one version's own directory: an update removes it.
+    launcher: join(infra, "llama", "bin.ts"),
+    defaultLockPath: join(infra, "model.lock"),
     fixtureDir: fileURLToPath(new URL("./fixtures", import.meta.url)),
     out: (line) => console.log(line),
     err: (line) => console.error(line),

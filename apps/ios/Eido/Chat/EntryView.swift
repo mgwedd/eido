@@ -18,18 +18,30 @@ struct EntryView: View {
             case .answered(let answer):
                 if let request = entry.request {
                     ProposalReplyView(id: entry.id, request: request, session: session)
+                    // The answer's own words are not shown here, so what it says of memories is.
+                    if let note = answer.memoryNote {
+                        Text(verbatim: note).font(.subheadline).foregroundStyle(Palette.secondary)
+                    }
                 } else {
                     AnswerView(answer: answer, session: session)
+                    SettingsProposalsView(proposals: answer.proposals ?? [], session: session)
                     FollowUpsView(entry: entry, answer: answer, session: session)
+                    if let routine = answer.routine {
+                        RoutineDraftView(entry: entry, draft: routine, session: session)
+                    }
                 }
-            case .restored(let text):
+                if let remembered = answer.remembered {
+                    RememberedView(entry: entry, items: remembered, session: session)
+                }
+            case .restored(let text, let readers):
                 AnswerText(text, session: session).textSelection(.enabled)
+                if let readers { ReadersLine(text: readers) }
             case .stopped:
                 Text(AskPresentation.stopped).foregroundStyle(Palette.muted)
             case .failed(.unclear):
                 UnclearNote(session: session)
             case .failed(let failure):
-                ProblemNote(text: AskPresentation.message(for: failure), action: ("Try again", { session.ask.retry(entry.id) }))
+                ProblemNote(text: AskPresentation.message(for: failure), action: ("Retry", { session.ask.retry(entry.id) }))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -83,6 +95,7 @@ private struct AnswerView: View {
                     .foregroundStyle(Palette.waiting)
             }
             if AskPresentation.showsSearchDetails(of: answer) { sources }
+            if let readers = AskPresentation.readers(of: answer) { ReadersLine(text: readers) }
         }
         .foregroundStyle(Palette.ink)
     }
@@ -152,6 +165,15 @@ private struct AnswerView: View {
     }
 }
 
+/// Who read the owner's items for an answer: an AI outside eido, or the Mac alone.
+struct ReadersLine: View {
+    let text: String
+
+    var body: some View {
+        Text(text).font(.footnote).foregroundStyle(Palette.muted)
+    }
+}
+
 private struct SourceRow: View {
     let citation: AskAnswer.Citation
     let open: () -> Void
@@ -175,6 +197,44 @@ private struct SourceRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.press)
+    }
+}
+
+/// The changes to eido's own settings that an answer proposes. New rules of a connection are read and
+/// allowed on its card. Any other is confirmed in eido on the Mac, and the row says so.
+private struct SettingsProposalsView: View {
+    let proposals: [AskAnswer.SettingsProposal]
+    let session: Session
+
+    var body: some View {
+        if !proposals.isEmpty {
+            ThingRows {
+                ForEach(proposals.indices, id: \.self) { index in row(proposals[index]) }
+            }
+        }
+    }
+
+    private func row(_ proposal: AskAnswer.SettingsProposal) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                StateDot(state: .waiting)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: AskPresentation.title(of: proposal)).foregroundStyle(Palette.ink)
+                    if AskPresentation.connector(of: proposal) == nil {
+                        Text(AskPresentation.confirmedOnMac).font(.subheadline).foregroundStyle(Palette.muted)
+                    }
+                }
+            }
+            .accessibilityElement(children: .combine)
+            if let connector = AskPresentation.connector(of: proposal) {
+                Button("Review in Connections") {
+                    session.chat.show(ThingRef(.connections, ["connector": connector]))
+                }
+                .buttonStyle(.outline)
+            }
+        }
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

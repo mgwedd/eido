@@ -32,6 +32,8 @@ export function rfc822(fields: {
   from?: string
   to?: string
   date?: string
+  /** Header lines above the sender's own, as the receiving server writes them. */
+  above?: string[]
   attachment?: {
     filename: string
     mime: string
@@ -39,6 +41,7 @@ export function rfc822(fields: {
   }
 }): string {
   const head = [
+    ...(fields.above ?? []),
     `From: ${fields.from ?? "Ada Sender <ada@example.com>"}`,
     `To: ${fields.to ?? "owner@example.com"}`,
     `Subject: ${fields.subject}`,
@@ -78,6 +81,7 @@ export function createFakeGmail() {
   const messages: FakeMessage[] = []
   const history: HistoryRecord[] = []
   const requests: GmailRequest[] = []
+  const ownLabels: { id: string; name: string }[] = []
   let historyId = 1000
   /** History ids at or below this one are too old to replay (Gmail answers 404). */
   let oldestHistoryId = 0
@@ -168,10 +172,33 @@ export function createFakeGmail() {
         ...(next === undefined ? {} : { nextPageToken: next }),
       })
     }
+    if (path === "/labels")
+      return json(200, {
+        labels: [
+          { id: "INBOX", name: "INBOX", type: "system" },
+          ...ownLabels.map((label) => ({ ...label, type: "user" })),
+        ],
+      })
     const message = /^\/messages\/([^/]+)$/.exec(path)
     if (message !== null) {
       const found = messages.find((m) => m.id === message[1])
       if (found === undefined) return json(404, { error: { code: 404 } })
+      if (url.searchParams.get("format") === "metadata") {
+        const wanted = url.searchParams.getAll("metadataHeaders")
+        return json(200, {
+          id: found.id,
+          payload: {
+            headers: wanted.flatMap((name) => {
+              const value = new RegExp(`^${name}: (.*)$`, "im").exec(
+                found.raw
+              )?.[1]
+              return value === undefined
+                ? []
+                : [{ name, value: value.trimEnd() }]
+            }),
+          },
+        })
+      }
       return json(200, {
         id: found.id,
         threadId: found.threadId,
@@ -243,6 +270,10 @@ export function createFakeGmail() {
     addLabel,
     removeLabel,
     remove,
+    /** Makes one of the owner's own labels; messages carry its id. */
+    addOwnLabel: (id: string, name: string) => {
+      ownLabels.push({ id, name })
+    },
     /** Makes every history id up to now too old to replay. */
     expireHistory: () => {
       oldestHistoryId = historyId

@@ -51,6 +51,7 @@ describe("buildAskPack", () => {
     const build = async () =>
       expectPack(
         await buildAskPack(db, {
+          timezone: "Etc/UTC",
           hits: [sha("long-invoice")],
           budgetTokens: 500,
           focus: focusOn("invoice"),
@@ -80,6 +81,7 @@ describe("buildAskPack", () => {
   test("a short document is sent whole, without an excerpt", async () => {
     const pack = expectPack(
       await buildAskPack(db, {
+        timezone: "Etc/UTC",
         hits: [sha("solo-a")],
         budgetTokens: 500,
         focus: focusOn("alpha"),
@@ -109,6 +111,7 @@ describe("buildAskPack", () => {
     const build = async (hits: string[], budgetTokens: number) =>
       expectPack(
         await buildAskPack(db, {
+          timezone: "Etc/UTC",
           hits,
           budgetTokens,
           focus: focusOn("invoice"),
@@ -134,6 +137,7 @@ describe("buildAskPack", () => {
 
   test("a focused pack whose best unit does not fit refuses", async () => {
     const result = await buildAskPack(db, {
+      timezone: "Etc/UTC",
       hits: [sha("solo-a")],
       budgetTokens: 5,
       focus: focusOn("alpha"),
@@ -145,9 +149,53 @@ describe("buildAskPack", () => {
     })
   })
 
+  test.each(["roof ", "屋根"])(
+    "the document a question is about is read from its start when it is long: %s",
+    async (word) => {
+      ingest(db, [
+        mail({
+          id: "long",
+          date: "2031-02-01T00:00:00Z",
+          body: word.repeat(10_000),
+        }),
+      ])
+      const pack = expectPack(
+        await buildAskPack(db, {
+          hits: [sha("long"), sha("solo-a")],
+          budgetTokens: 1000,
+          timezone: "Etc/UTC",
+          focus: { ...focusOn("alpha"), about: sha("long") },
+        })
+      )
+      expect(pack.members.map((m) => m.sha256)).toContain(sha("long"))
+      expect(pack.tokenCount).toBeLessThanOrEqual(1000)
+    }
+  )
+
+  test("one document that is too long leaves out only itself", async () => {
+    ingest(db, [
+      mail({
+        id: "wide",
+        date: "2031-02-01T00:00:00Z",
+        body: `Alpha ${"a".repeat(4000)}`,
+      }),
+    ])
+    const pack = expectPack(
+      await buildAskPack(db, {
+        hits: [sha("wide"), sha("solo-a")],
+        budgetTokens: 300,
+        timezone: "Etc/UTC",
+        focus: focusOn("alpha"),
+      })
+    )
+    expect(pack.members.map((m) => m.sha256)).toEqual([sha("solo-a")])
+    expect(pack.droppedMembers).toBe(1)
+  })
+
   test("seeds on the top hit with its thread, then appends hits not yet included", async () => {
     const pack = expectPack(
       await buildAskPack(db, {
+        timezone: "Etc/UTC",
         hits: [sha("t-1-m2"), sha("t-1-m0"), sha("solo-a"), sha("solo-b")],
         budgetTokens: 5000,
       })
@@ -185,14 +233,19 @@ describe("buildAskPack", () => {
       }),
     ])
     const base = expectPack(
-      await assembleContext(db, {
-        seed: sha("t-1-m2"),
-        task: "ask",
-        budgetTokens: 5000,
-      })
+      await assembleContext(
+        db,
+        {
+          seed: sha("t-1-m2"),
+          task: "ask",
+          budgetTokens: 5000,
+        },
+        { timezone: "Etc/UTC" }
+      )
     )
     const pack = expectPack(
       await buildAskPack(db, {
+        timezone: "Etc/UTC",
         hits: [sha("t-1-m2"), sha("solo-big"), sha("solo-a")],
         budgetTokens: base.tokenCount + 100,
       })
@@ -207,14 +260,19 @@ describe("buildAskPack", () => {
 
   test("with nothing to add, the pack is the seed's own pack", async () => {
     const base = expectPack(
-      await assembleContext(db, {
-        seed: sha("t-1-m2"),
-        task: "ask",
-        budgetTokens: 5000,
-      })
+      await assembleContext(
+        db,
+        {
+          seed: sha("t-1-m2"),
+          task: "ask",
+          budgetTokens: 5000,
+        },
+        { timezone: "Etc/UTC" }
+      )
     )
     const pack = expectPack(
       await buildAskPack(db, {
+        timezone: "Etc/UTC",
         hits: [sha("t-1-m2"), sha("t-1-m1")],
         budgetTokens: 5000,
       })
@@ -224,6 +282,7 @@ describe("buildAskPack", () => {
 
   test("an oversize seed returns the context refusal", async () => {
     const result = await buildAskPack(db, {
+      timezone: "Etc/UTC",
       hits: [sha("solo-a")],
       budgetTokens: 5,
     })
@@ -236,7 +295,7 @@ describe("buildAskPack", () => {
 
   test("needs at least one hit", async () => {
     await expect(
-      buildAskPack(db, { hits: [], budgetTokens: 100 })
+      buildAskPack(db, { timezone: "Etc/UTC", hits: [], budgetTokens: 100 })
     ).rejects.toThrow("an ask pack needs at least one hit")
   })
 
@@ -252,6 +311,7 @@ describe("buildAskPack", () => {
       client: {
         sync: () =>
           Promise.resolve({
+            choice: "a".repeat(64),
             conversations: [chat],
             messages: [
               {
@@ -269,7 +329,6 @@ describe("buildAskPack", () => {
             nextCursor: { rowid: 1, changedAt: "0" },
             more: false,
           }),
-        present: (req) => Promise.resolve({ present: [...req.guids] }),
       },
       entities: { getDefaultEntityId: () => Promise.resolve(null) },
     })
@@ -277,13 +336,14 @@ describe("buildAskPack", () => {
     if (hit === undefined) throw new Error("the message was not indexed")
     const pack = expectPack(
       await buildAskPack(db, {
+        timezone: "Etc/UTC",
         hits: [hit.sha256],
         budgetTokens: 500,
         focus: focusOn("moonbeam"),
       })
     )
     expect(packText(pack)).toContain(
-      '<material id="pack" source="message" part="excerpt" from="casey@example.invalid">\n | 2031-03-01T08:00:00Z\n'
+      '<material id="pack" source="message" part="excerpt" from="casey@example.invalid">\n | Sat, Mar 1, 2031, 8:00 AM\n'
     )
     expect(packText(pack)).toContain("The gate code is moonbeam.")
     expect(packText(pack)).not.toContain("Filler words here.")

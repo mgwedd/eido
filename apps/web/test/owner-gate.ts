@@ -14,13 +14,17 @@ function sorted(value: unknown): unknown {
   )
 }
 
+/** The hash of a setting as the gate makes it: what a change names as the one it replaces. */
+export const settingHash = (value: unknown): string =>
+  createHash("sha256")
+    .update(JSON.stringify(sorted(value)))
+    .digest("hex")
+
 const NONCE = "N".repeat(43)
 
 /** What the gate answers to `<path>/prepare` for `settings` on `target`. */
 export function preparedSettings(target: string, settings: unknown) {
-  const payloadHash = createHash("sha256")
-    .update(JSON.stringify(sorted(settings)))
-    .digest("hex")
+  const payloadHash = settingHash(settings)
   const challenge = createHash("sha256")
     .update(
       JSON.stringify([
@@ -46,6 +50,13 @@ export function preparedSettings(target: string, settings: unknown) {
 
 export type GateCall = { method: string; path: string; body: unknown }
 type Answer = Response | ((call: GateCall) => Response)
+
+/** One part of what was sent, for a prepare that answers with it. */
+export function sentPart(body: unknown, part: string): unknown {
+  if (typeof body !== "object" || body === null)
+    throw new Error("nothing was sent")
+  return Reflect.get(body, part)
+}
 
 export function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status })

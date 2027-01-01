@@ -18,7 +18,7 @@ struct SearchView: View {
         case .failed(let offline):
             ProblemNote(
                 text: offline ? LoadProblem.offline.message : "The search did not work.",
-                action: ("Try again", { search.retry() }))
+                action: ("Retry", { search.retry() }))
         case .results(let hits):
             ThingRows {
                 ForEach(hits.indices, id: \.self) { index in

@@ -1,4 +1,9 @@
 import { generateKeyPairSync } from "node:crypto"
+import {
+  OWNER_COOKIE,
+  ownerFetch,
+  serveSignedIn,
+} from "./api/session.test-support"
 import type { AppleCalendarSelection } from "./connectors/apple-calendar/config"
 import { execFile } from "node:child_process"
 import {
@@ -29,7 +34,7 @@ import { ingestBatch } from "./index/ingest"
 import { startStubModelServer } from "./inference/stub-server"
 import { openIndex } from "./index/schema"
 import { openDataDb } from "./ledger/db"
-import { insertExtraction, listObligations } from "./ledger/store"
+import { listObligations } from "./ledger/store"
 import { createProfileStore } from "./profile/store"
 import { createGmailClient } from "./connectors/gmail/client"
 import { createDriveClient, DriveError } from "./connectors/drive/client"
@@ -47,8 +52,23 @@ import { search } from "./index/index"
 import type { IndexedDocument } from "./index/ingest"
 import { createParser } from "./parsers/index"
 import { scheduleIngestedDigests } from "./digest/ingest"
-import { jsonReply } from "./extraction/extraction.test-support"
-import { DEFAULT_BACKFILL_CONFIG, EXTRACTION_SCHEMA } from "./extraction/index"
+import {
+  jsonReply,
+  markLookedThrough,
+} from "./extraction/extraction.test-support"
+import { DEFAULT_BACKFILL_CONFIG } from "./extraction/index"
+import { DEFAULT_BRIEF_CONFIG, generateBrief } from "./brief/index"
+import { WORD_SEARCH } from "./extraction/word-search"
+import { HOLD_MS, ROUTINE_TICK_MS } from "./routines/schedule"
+import {
+  DAILY,
+  NEW_YORK,
+  TODO,
+  fakeRoutineGate,
+  inForce,
+  routine,
+} from "./routines/routines.test-support"
+import type { FakeRoutineGate } from "./routines/routines.test-support"
 import { startFakeBroker } from "./parsers/fake-broker.test-support"
 import { textPdf } from "./parsers/fixtures.test-support"
 import {
@@ -70,7 +90,6 @@ import {
   launchPlan,
   outsideAllowlist,
   runDataPlane,
-  serveDataPlane,
   startConversationDigestTimer,
   CONVERSATION_DIGEST_SWEEP_INTERVAL_MS,
   DEFAULT_CORE_PORT,
@@ -487,6 +506,41 @@ describe("coreApiConfig", () => {
     ).toThrow("EIDO_LLAMA_PORT must be between 1 and 65535")
   })
 
+  test("puts the small model on the main one's host, at its own port", () => {
+    const llama = { EIDO_LLAMA_HOST: "::1", EIDO_LLAMA_PORT: "8080" }
+    expect(
+      coreApiConfig({ ...llama, EIDO_LLAMA_SMALL_PORT: "8081" })
+    ).toMatchObject({
+      modelBaseUrl: "http://[::1]:8080",
+      smallModelBaseUrl: "http://[::1]:8081",
+    })
+    expect(
+      coreApiConfig({ ...llama, EIDO_LLAMA_SMALL_PORT: "" })
+    ).not.toHaveProperty("smallModelBaseUrl")
+  })
+
+  test.each([
+    ["0", "EIDO_LLAMA_SMALL_PORT must be between 1 and 65535"],
+    ["65536", "EIDO_LLAMA_SMALL_PORT must be a port number"],
+    ["80a", "EIDO_LLAMA_SMALL_PORT must be a port number"],
+    ["8080", "EIDO_LLAMA_SMALL_PORT must differ from EIDO_LLAMA_PORT"],
+    ["08080", "EIDO_LLAMA_SMALL_PORT must differ from EIDO_LLAMA_PORT"],
+  ])("refuses the small model port %j", (port, message) => {
+    expect(() =>
+      coreApiConfig({
+        EIDO_LLAMA_HOST: "127.0.0.1",
+        EIDO_LLAMA_PORT: "8080",
+        EIDO_LLAMA_SMALL_PORT: port,
+      })
+    ).toThrow(message)
+  })
+
+  test("refuses a small model port with no llama host", () => {
+    expect(() => coreApiConfig({ EIDO_LLAMA_SMALL_PORT: "8081" })).toThrow(
+      "EIDO_LLAMA_SMALL_PORT needs EIDO_LLAMA_HOST"
+    )
+  })
+
   test.each(["0.0.0.0", "192.168.1.20", "localhost", "::"])(
     "refuses to bind %s",
     (host) => {
@@ -699,9 +753,9 @@ describe("runDataPlane", () => {
     const env = servedEnv({ EIDO_GATE_SOCKET: socketPath })
     const config = dataPlaneConfig(env)
     const plane = runDataPlane(config, env)
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     try {
-      const response = await fetch(
+      const response = await ownerFetch(
         `http://127.0.0.1:${String(api.port)}/intents`,
         {
           method: "POST",
@@ -792,10 +846,10 @@ describe("runDataPlane", () => {
       .trim()
       .split("\n")
       .map((line): unknown => JSON.parse(line))
-      // The Things sync and the first entity report an unreachable gate on their own; this test is about start and stop.
+      // The syncs, the first entity and the health report name an unreachable gate on their own; this test is about start and stop.
       .filter(
         (line) =>
-          !/^(things_|messages_|first_entity_|assistant_work\.)/.test(
+          !/^(things_|messages_|first_entity_|health_report_|assistant_work\.)/.test(
             String(field(line, "event"))
           )
       )
@@ -831,7 +885,9 @@ describe("runDataPlane", () => {
 
     async function startPlane(
       replies: Parameters<typeof startStubModelServer>[0]["replies"],
-      extraEnv: Record<string, string> = {}
+      extraEnv: Record<string, string> = {},
+      /** Stores more before the backfill's first tick looks. */
+      alsoStored?: (db: DatabaseSync, entityId: string) => void
     ) {
       const model = await startStubModelServer({ contextTokens: 8192, replies })
       const env = {
@@ -864,6 +920,7 @@ describe("runDataPlane", () => {
         documents: [bill],
         nextCursor: "c1",
       })
+      alsoStored?.(plane.db, entityId)
       const events = (): unknown[] =>
         existsSync(config.logPath)
           ? readFileSync(config.logPath, "utf8")
@@ -955,6 +1012,8 @@ describe("runDataPlane", () => {
         nextCursor: "c2",
       })
 
+      markLookedThrough(plane.db, bill.sha256)
+
       plane.scheduleIngestedDocuments([sent])
       await vi.waitFor(() =>
         expect(events().map((e) => field(e, "event"))).toContain(
@@ -966,8 +1025,10 @@ describe("runDataPlane", () => {
       const db = openDataDb(config.dbPath)
       try {
         expect(
-          db.prepare("SELECT status, model FROM extractions").all()
-        ).toEqual([{ status: "processed_empty", model: "none" }])
+          db
+            .prepare("SELECT status, model FROM extractions WHERE doc_id = ?")
+            .all(sent.sha256)
+        ).toEqual([{ status: "processed_empty", model: WORD_SEARCH }])
       } finally {
         db.close()
       }
@@ -985,14 +1046,15 @@ describe("runDataPlane", () => {
       await vi.waitFor(() =>
         expect(
           events().filter((e) => field(e, "event") === "document_extracted")
-        ).toHaveLength(2)
+        ).toHaveLength(3)
       )
       const statuses = events()
         .filter((e) => field(e, "event") === "document_extracted")
         .map((e) => field(e, "status"))
       await stop()
 
-      expect(statuses).toEqual(["ok", "already_processed"])
+      // The backfill's first tick finds it before its own ingest gets a turn.
+      expect(statuses).toEqual(["ok", "already_processed", "already_processed"])
       expect(model.completions()).toHaveLength(2)
       const db = openDataDb(config.dbPath)
       try {
@@ -1037,56 +1099,101 @@ describe("runDataPlane", () => {
       expect(model.completions()).toHaveLength(2)
     }, 30_000)
 
-    it("does not extract a stored, never-extracted bill unless the backfill is turned on", async () => {
-      const { model, events, stop, config } = await startPlane([
-        TYPE_REPLY,
-        BILL_REPLY,
-      ])
+    it.each([
+      { turned: "off", enabled: false, read: ["recent"] },
+      { turned: "on", enabled: true, read: ["recent", "old"] },
+    ])(
+      "at start reads a recent bill that was never read, and an older one only with the backfill turned $turned",
+      async ({ enabled, read }) => {
+        const old = "e".repeat(64)
+        const { events, stop, config } = await startPlane(
+          [TYPE_REPLY, BILL_REPLY, TYPE_REPLY, BILL_REPLY],
+          {
+            EIDO_EXTRACTION_BACKFILL_CONFIG: JSON.stringify({
+              enabled,
+              perTick: 3,
+              maxAgeDays: 3650,
+            }),
+          },
+          (db, entityId) => {
+            db.prepare(
+              "INSERT INTO documents (sha256, source, source_ref, mime, entity_id, ingested_at) VALUES (?, 'gmail', 'gm-old', 'message/rfc822', ?, ?)"
+            ).run(
+              old,
+              entityId,
+              new Date(Date.now() - 90 * 86_400_000).toISOString()
+            )
+            db.prepare(
+              "INSERT INTO document_text (sha256, body) VALUES (?, ?)"
+            ).run(old, BILL)
+          }
+        )
 
-      await new Promise((resolve) => setTimeout(resolve, 150))
-      await stop()
+        await vi.waitFor(() =>
+          expect(events().map((e) => field(e, "event"))).toContain(
+            "extraction_backfill_ticked"
+          )
+        )
+        await stop()
 
-      expect(model.completions()).toHaveLength(0)
-      expect(events().map((e) => field(e, "event"))).not.toContain(
-        "extraction_backfill_ticked"
-      )
-      const db = openDataDb(config.dbPath)
-      try {
-        expect(db.prepare("SELECT doc_id FROM extractions").all()).toEqual([])
-      } finally {
-        db.close()
-      }
-    })
-
-    it("backfills a stored, never-extracted bill when the owner turns the backfill on", async () => {
-      const { bill, events, stop, config } = await startPlane(
-        [TYPE_REPLY, BILL_REPLY],
-        {
-          EIDO_EXTRACTION_BACKFILL_CONFIG:
-            '{"enabled":true,"perTick":3,"maxAgeDays":3650}',
+        const ticked = events().find(
+          (e) => field(e, "event") === "extraction_backfill_ticked"
+        )
+        expect(field(ticked, "extracted")).toBe(String(read.length))
+        const db = openDataDb(config.dbPath)
+        try {
+          expect(
+            db
+              .prepare("SELECT doc_id FROM extractions ORDER BY id")
+              .all()
+              .map((row) => (row["doc_id"] === old ? "old" : "recent"))
+          ).toEqual(read)
+        } finally {
+          db.close()
         }
-      )
+      }
+    )
 
+    it("reads a bill that arrived while the model was away once core starts again, and briefs it once", async () => {
+      const { plane, bill, events, stop, config } = await startPlane([
+        { status: 503, deltas: [] },
+      ])
+      plane.scheduleIngestedDocuments([bill])
       await vi.waitFor(() =>
         expect(events().map((e) => field(e, "event"))).toContain(
-          "extraction_backfill_ticked"
+          "extraction_failed"
         )
       )
       await stop()
 
-      const ticked = events().find(
-        (e) => field(e, "event") === "extraction_backfill_ticked"
-      )
-      expect(field(ticked, "attempted")).toBe("1")
-      expect(field(ticked, "extracted")).toBe("1")
-      const db = openDataDb(config.dbPath)
-      try {
-        expect(
-          db.prepare("SELECT doc_id, status FROM extractions").all()
-        ).toEqual([{ doc_id: bill.sha256, status: "extracted" }])
-      } finally {
-        db.close()
+      const again = await startStubModelServer({
+        contextTokens: 8192,
+        replies: [TYPE_REPLY, BILL_REPLY],
+      })
+      const env = {
+        EIDO_DATA_DIR: join(dir, "extraction-data"),
+        EIDO_GATE_SOCKET: join(dir, "missing.sock"),
+        EIDO_LLAMA_HOST: "127.0.0.1",
+        EIDO_LLAMA_PORT: new URL(again.url).port,
       }
+      const restarted = runDataPlane(dataPlaneConfig(env), env)
+      await vi.waitFor(() =>
+        expect(listObligations(restarted.db)).toHaveLength(1)
+      )
+      const brief = await generateBrief(restarted.db, new Date(), {
+        ...DEFAULT_BRIEF_CONFIG,
+        timezone: "Etc/UTC",
+      })
+      await restarted.close()
+      await again.close()
+
+      expect(config.dbPath).toBe(dataPlaneConfig(env).dbPath)
+      expect(brief.lines).toHaveLength(1)
+      expect(brief.lines[0]?.text).toContain("Example Supply Co.")
+      expect(brief.coverage).toMatchObject({
+        messagesRead: 1,
+        messagesTotal: 1,
+      })
     })
 
     it("leaves a to-do alone and extracts the bill ingested with it", async () => {
@@ -1203,13 +1310,7 @@ describe("runDataPlane", () => {
       nextCursor: "c1",
     })
     // Extraction already ran for this message, so the model calls below are the digest's alone.
-    await insertExtraction(plane.db, {
-      docId: document.sha256,
-      schema: EXTRACTION_SCHEMA,
-      status: "processed_empty",
-      model: "none",
-      createdAt: "2030-01-01T00:00:00.000Z",
-    })
+    markLookedThrough(plane.db, document.sha256)
     plane.scheduleIngestedDocuments([document])
     plane.scheduleIngestedDocuments([document])
 
@@ -1699,6 +1800,8 @@ describe("Proton sync runtime", () => {
 
   it("does not reach the source while the gate reports the connector backing off", async () => {
     const { db, profile, source } = await setup()
+    const status = createSyncStatusBoard()
+    status.started("proton-mail", 60_000)
     const sync = createProtonSyncRuntime({
       db,
       gate: {
@@ -1715,12 +1818,15 @@ describe("Proton sync runtime", () => {
       profile,
       source,
       username: ACCOUNT,
+      syncStatus: status.recorder,
       log: () => undefined,
     })
 
     await sync()
 
     expect(source.calls).toEqual([])
+    // The gate says why itself, so the doctor hears no second problem.
+    expect(status.records()).toMatchObject([{ idle: true, failures: 0 }])
     db.close()
   })
 })
@@ -1857,7 +1963,7 @@ async function getJson(
   port: number,
   path: string
 ): Promise<{ status: number; body: unknown }> {
-  const response = await fetch(`http://127.0.0.1:${String(port)}${path}`)
+  const response = await ownerFetch(`http://127.0.0.1:${String(port)}${path}`)
   return { status: response.status, body: await response.json() }
 }
 
@@ -1890,7 +1996,7 @@ describe("serveDataPlane", () => {
       .mockRejectedValueOnce(new Error("model temporarily unavailable"))
     const log = vi.spyOn(plane, "log")
     const timers = vi.spyOn(globalThis, "setInterval")
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     try {
       const tick = timers.mock.calls.at(-1)?.[0]
       if (typeof tick !== "function") throw new Error("missing digest timer")
@@ -1921,6 +2027,12 @@ describe("serveDataPlane", () => {
       )
       expect(model.completions()).toHaveLength(1)
       expect(store.getConversationDigest("idle")).toBeUndefined()
+      // The next sweep leaves the one that failed alone; an hour on it is tried again.
+      tick()
+      await vi.waitFor(() => expect(queue).toHaveBeenCalledTimes(3))
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(model.completions()).toHaveLength(1)
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 61 * 60_000 })
       tick()
       await vi.waitFor(() =>
         expect(store.getConversationDigest("idle")?.text).toContain(
@@ -1930,8 +2042,9 @@ describe("serveDataPlane", () => {
       expect(model.completions()).toHaveLength(2)
       delete plane.conversation
       tick()
-      expect(queue).toHaveBeenCalledTimes(3)
+      expect(queue).toHaveBeenCalledTimes(4)
     } finally {
+      vi.useRealTimers()
       timers.mockRestore()
       await api.close()
       await plane.close()
@@ -1945,7 +2058,7 @@ describe("serveDataPlane", () => {
     const plane = runDataPlane(config, env)
     const queue = vi.spyOn(plane, "getInferenceQueue")
     const timers = vi.spyOn(globalThis, "setInterval")
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     try {
       const tick = timers.mock.calls.at(-1)?.[0]
       if (typeof tick !== "function") throw new Error("missing digest timer")
@@ -1965,14 +2078,17 @@ describe("serveDataPlane", () => {
     })
     const config = dataPlaneConfig(env)
     const plane = runDataPlane(config, env)
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     try {
       expect((await getJson(api.port, "/profile")).status).toBe(200)
-      const response = await fetch(`http://127.0.0.1:${String(api.port)}/ask`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: "anything?" }),
-      })
+      const response = await ownerFetch(
+        `http://127.0.0.1:${String(api.port)}/ask`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ question: "anything?" }),
+        }
+      )
       expect(response.status).toBe(503)
       expect(await response.json()).toEqual({
         error: { code: "busy", message: "ask is temporarily unavailable" },
@@ -2000,9 +2116,9 @@ describe("serveDataPlane", () => {
     )
     const config = dataPlaneConfig(env)
     const plane = runDataPlane(config, env)
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     try {
-      const response = await fetch(
+      const response = await ownerFetch(
         `http://127.0.0.1:${String(api.port)}/replies/draft`,
         {
           method: "POST",
@@ -2100,15 +2216,19 @@ describe("serveDataPlane", () => {
       ],
       nextCursor: "{}",
     })
+    markLookedThrough(plane.db, "a".repeat(64))
     const digest = vi.spyOn(plane, "getDigestService")
     let api: CoreApi | undefined
     try {
-      api = await serveDataPlane(plane, config.api)
-      const response = await fetch(`http://127.0.0.1:${String(api.port)}/ask`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: "When was the invoice paid?" }),
-      })
+      api = await serveSignedIn(plane, config.api)
+      const response = await ownerFetch(
+        `http://127.0.0.1:${String(api.port)}/ask`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ question: "When was the invoice paid?" }),
+        }
+      )
       expect(response.status).toBe(200)
       // Ask reads thread digests through the plane's digest service (#475).
       expect(digest).toHaveBeenCalled()
@@ -2141,11 +2261,14 @@ describe("serveDataPlane", () => {
           label: "read 1 of 1 matching messages in full",
         },
       })
-      const followup = await fetch(`http://127.0.0.1:${String(api.port)}/ask`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: "What day was it?" }),
-      })
+      const followup = await ownerFetch(
+        `http://127.0.0.1:${String(api.port)}/ask`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ question: "What day was it?" }),
+        }
+      )
       expect(await followup.json()).toMatchObject({
         status: "answered",
         answer: "It was paid on January 4 [M1].",
@@ -2159,11 +2282,14 @@ describe("serveDataPlane", () => {
       expect(followupPrompt.match(/Question: What day was it\?/g)).toHaveLength(
         1
       )
-      const compact = await fetch(`http://127.0.0.1:${String(api.port)}/ask`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: "/compact" }),
-      })
+      const compact = await ownerFetch(
+        `http://127.0.0.1:${String(api.port)}/ask`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ question: "/compact" }),
+        }
+      )
       expect(await compact.json()).toMatchObject({
         status: "answered",
         answer: "Nothing to compact yet",
@@ -2243,12 +2369,13 @@ describe("serveDataPlane", () => {
       ],
       nextCursor: "{}",
     })
+    markLookedThrough(plane.db, "a".repeat(64), "b".repeat(64))
     let api: CoreApi | undefined
     try {
-      api = await serveDataPlane(plane, config.api)
+      api = await serveSignedIn(plane, config.api)
       const base = `http://127.0.0.1:${String(api.port)}`
       const send = async (method: string, path: string, body: unknown) => {
-        const response = await fetch(`${base}${path}`, {
+        const response = await ownerFetch(`${base}${path}`, {
           method,
           headers: { "content-type": "application/json" },
           body: JSON.stringify(body),
@@ -2368,7 +2495,7 @@ describe("serveDataPlane", () => {
          VALUES (1, 'Test Owner', 'Europe/Zurich', '{}', '', '2030-01-01T00:00:00.000Z')`
       )
       .run()
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     try {
       expect(await getJson(api.port, "/profile")).toEqual({
         status: 200,
@@ -2408,7 +2535,7 @@ describe("serveDataPlane", () => {
       const env = servedEnv({ EIDO_CORE_BASE_PATH: base })
       const config = dataPlaneConfig(env)
       const plane = runDataPlane(config, env)
-      const api = await serveDataPlane(plane, config.api)
+      const api = await serveSignedIn(plane, config.api)
       try {
         expect(await getJson(api.port, served)).toEqual({
           status: 200,
@@ -2434,7 +2561,7 @@ describe("serveDataPlane", () => {
     const config = dataPlaneConfig(env)
     const plane = runDataPlane(config, env)
     let freshened = 0
-    const api = await serveDataPlane(
+    const api = await serveSignedIn(
       {
         ...plane,
         freshen: () => {
@@ -2445,7 +2572,7 @@ describe("serveDataPlane", () => {
       config.api
     )
     try {
-      const response = await fetch(
+      const response = await ownerFetch(
         `http://127.0.0.1:${String(api.port)}/proposals`,
         {
           method: "POST",
@@ -2465,7 +2592,7 @@ describe("serveDataPlane", () => {
     const env = servedEnv({ EIDO_CORE_ALLOWED_HOSTS: "eido.example.invalid" })
     const config = dataPlaneConfig(env)
     const plane = runDataPlane(config, env)
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     const status = (host: string) =>
       new Promise<{ status: number; body: string }>((resolve, reject) => {
         const req = httpRequest(
@@ -2473,7 +2600,7 @@ describe("serveDataPlane", () => {
             host: "127.0.0.1",
             port: api.port,
             path: "/profile",
-            headers: { host },
+            headers: { host, cookie: OWNER_COOKIE },
           },
           (res) => {
             const chunks: Buffer[] = []
@@ -2496,6 +2623,38 @@ describe("serveDataPlane", () => {
         "misdirected_request"
       )
       expect((await status("eido.example.invalid")).status).toBe(200)
+    } finally {
+      await api.close()
+      await plane.close()
+    }
+  })
+})
+
+describe("the catch-up over the API", () => {
+  it("serves the inbox of the configured account, and says when it cannot be read", async () => {
+    const env = servedEnv({ EIDO_PROTON_USERNAME: "owner@example.com" })
+    mkdirSync(env.EIDO_DATA_DIR, { recursive: true })
+    openDataDb(join(env.EIDO_DATA_DIR, DATA_DB_FILE)).close()
+    const config = dataPlaneConfig(env)
+    const plane = runDataPlane(config, env)
+    const api = await serveSignedIn(plane, config.api)
+    const catchUp = (): Promise<unknown> =>
+      ownerFetch(`http://127.0.0.1:${String(api.port)}/catch-up`).then(
+        (response) => response.json()
+      )
+    try {
+      expect(await catchUp()).toMatchObject({ state: "reading", groups: [] })
+      await plane.catchUp?.idle()
+      // The gate's socket is missing.
+      expect(await catchUp()).toMatchObject({
+        accounts: [
+          {
+            source: "proton",
+            problem: "unreachable",
+          },
+        ],
+        groups: [],
+      })
     } finally {
       await api.close()
       await plane.close()
@@ -2682,7 +2841,7 @@ describe("holdUntilStopped", () => {
     const env = servedEnv()
     const config = dataPlaneConfig(env)
     const plane = runDataPlane(config, env)
-    const api = await serveDataPlane(plane, config.api)
+    const api = await serveSignedIn(plane, config.api)
     const signals = new EventEmitter()
     const stopped = holdUntilStopped(plane, api, signals)
     expect((await getJson(api.port, "/profile")).status).toBe(200)
@@ -2691,7 +2850,7 @@ describe("holdUntilStopped", () => {
     await stopped
     expect(plane.db.isOpen).toBe(false)
     await expect(
-      fetch(`http://127.0.0.1:${String(api.port)}/profile`)
+      ownerFetch(`http://127.0.0.1:${String(api.port)}/profile`)
     ).rejects.toThrow()
     expect(() => signals.emit("SIGINT")).not.toThrow()
     const events = readFileSync(config.logPath, "utf8")
@@ -2700,7 +2859,7 @@ describe("holdUntilStopped", () => {
       .map((line) => field(JSON.parse(line), "event"))
       .filter(
         (event) =>
-          !/^(things_|messages_|first_entity_|assistant_work\.)/.test(
+          !/^(things_|messages_|first_entity_|health_report_|assistant_work\.)/.test(
             String(event)
           )
       )
@@ -2740,14 +2899,17 @@ describe("holdUntilStopped", () => {
         VALUES ('ent-m', 'personal', 'M', 'm', '2030-01-01T00:00:00Z')`)
       seed.close()
       const plane = runDataPlane(config, env)
-      const api = await serveDataPlane(plane, config.api)
+      const api = await serveSignedIn(plane, config.api)
       const signals = new EventEmitter()
       const stopped = holdUntilStopped(plane, api, signals)
-      const write = fetch(`http://127.0.0.1:${String(api.port)}/entities`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ kind: "personal", name: "N", tag: "n" }),
-      }).catch(() => undefined)
+      const write = ownerFetch(
+        `http://127.0.0.1:${String(api.port)}/entities`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "personal", name: "N", tag: "n" }),
+        }
+      ).catch(() => undefined)
       const audit = await held
       signals.emit("SIGTERM")
       await new Promise((resolve) => setTimeout(resolve, 20))
@@ -2866,6 +3028,57 @@ describe("createAppleCalendarSyncRuntime", () => {
     ).run()
     return db
   }
+
+  it("tells the doctor how each run went", async () => {
+    const db = dbWithEntity()
+    const status = createSyncStatusBoard()
+    status.started("apple-eventkit", 60_000)
+    let health: typeof ALL_PINNED = []
+    let selection: AppleCalendarSelection = {
+      kind: "ids",
+      ids: ["cal-synthetic-a"],
+    }
+    let owner: string | null = "entity-default"
+    let answers = true
+    const last = async () => {
+      await createAppleCalendarSyncRuntime({
+        db,
+        gate: { getConnectorHealth: () => Promise.resolve(health) },
+        client: {
+          listCalendars: () =>
+            answers
+              ? Promise.resolve(calendars)
+              : Promise.reject(new Error("the helper is away")),
+          listEvents: () => Promise.resolve({ events: [appleEvent] }),
+        },
+        entities: {
+          entityForAccount: () => Promise.resolve(null),
+          getDefaultEntityId: () => Promise.resolve(owner),
+        },
+        selection,
+        now: () => new Date("2026-12-01T12:00:00Z"),
+        syncStatus: status.recorder,
+        log: () => undefined,
+      })()
+      return status.records()[0]
+    }
+    expect(await last()).toMatchObject({ idle: true, synced: false })
+    health = ALL_PINNED
+    expect(await last()).toMatchObject({ idle: false, synced: true })
+    selection = { kind: "ids", ids: ["cal-synthetic-a", "cal-gone"] }
+    // A calendar the owner deleted is gone, which is no failure to read.
+    expect(await last()).toMatchObject({ failures: 0, synced: true })
+    selection = { kind: "ids", ids: ["cal-synthetic-a"] }
+    answers = false
+    expect(await last()).toMatchObject({ failures: 1, reason: "run_failed" })
+    answers = true
+    owner = null
+    expect(await last()).toMatchObject({
+      failures: 2,
+      reason: "entity_required",
+    })
+    db.close()
+  })
 
   it("logs ids and counts only, and signals a committed batch", async () => {
     const db = dbWithEntity()
@@ -3707,6 +3920,7 @@ describe("createThingsSyncRuntime sync status", () => {
 
   it("records nothing while the gate reports the connector open", async () => {
     const { db, board } = setup()
+    board.started("things", 60_000)
     await createThingsSyncRuntime({
       readEveryMs: 0,
       db,
@@ -3717,6 +3931,7 @@ describe("createThingsSyncRuntime sync status", () => {
       log: () => undefined,
     }).tick()
     expect(board.list()).toEqual([])
+    expect(board.records()).toMatchObject([{ idle: true }])
     db.close()
   })
 })
@@ -4450,6 +4665,7 @@ describe("createDriveSyncRuntime", () => {
   it("records nothing while the gate reports the connector open", async () => {
     const { db, client, log } = await setup()
     const status = board()
+    status.started("drive", 60_000)
     await driveRuntime({
       db,
       gate: {
@@ -4469,6 +4685,7 @@ describe("createDriveSyncRuntime", () => {
       log,
     }).tick()
     expect(status.list()).toEqual([])
+    expect(status.records()).toMatchObject([{ idle: true }])
   })
 
   it("runs one sync at a time when a tick arrives mid-run", async () => {
@@ -4898,4 +5115,352 @@ describe("runDataPlane reply tracking", () => {
       }
     })
   }, 30_000)
+})
+
+describe("runDataPlane routines", () => {
+  /** A plane of an owner in New York, with its clock at `at` and only moved by the test. */
+  async function served(
+    at: string,
+    extra: Record<string, string>,
+    routineGate: FakeRoutineGate | undefined,
+    run: (
+      plane: ReturnType<typeof runDataPlane>,
+      port: number,
+      logged: () => string
+    ) => Promise<void>
+  ): Promise<void> {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] })
+    vi.setSystemTime(new Date(at))
+    const env = servedEnv(extra)
+    mkdirSync(env.EIDO_DATA_DIR, { recursive: true })
+    const db = openDataDb(join(env.EIDO_DATA_DIR, DATA_DB_FILE))
+    const profile = createProfileStore(db, { audit: () => Promise.resolve() })
+    const { id } = await profile.createEntity({
+      kind: "personal",
+      name: "Test Personal",
+      tag: "ME",
+    })
+    await profile.setDefaultEntityId(id)
+    await profile.updateProfile({
+      timezone: NEW_YORK,
+      displayName: "Ada Quill",
+    })
+    db.close()
+    const config: DataPlaneConfig = {
+      ...dataPlaneConfig(env),
+      ...(routineGate === undefined ? {} : { routineGate }),
+    }
+    const plane = runDataPlane(config, env)
+    const api = await serveSignedIn(plane, config.api)
+    try {
+      await run(plane, api.port, () => readFileSync(config.logPath, "utf8"))
+    } finally {
+      vi.useRealTimers()
+      await api.close()
+      await plane.close()
+    }
+  }
+
+  it("makes the brief at its time also while the gate is down", async () => {
+    // 06:30 in New York, half an hour before it is due.
+    await served("2027-02-10T11:30:00.000Z", {}, undefined, async (plane) => {
+      const briefs = () =>
+        plane.db.prepare("SELECT for_date AS day FROM briefs").all()
+      await plane.routines?.whenIdle()
+      expect(briefs()).toEqual([])
+      vi.setSystemTime(new Date("2027-02-10T12:00:00.000Z"))
+      // Nothing says that the syncs have run, so it waits for them as long as it ever does.
+      for (let waited = 0; waited <= HOLD_MS; waited += ROUTINE_TICK_MS) {
+        expect(briefs()).toEqual([])
+        vi.advanceTimersByTime(ROUTINE_TICK_MS)
+        await plane.routines?.whenIdle()
+      }
+      expect(briefs().map((row) => row["day"])).toEqual(["2027-02-10"])
+    })
+  })
+
+  it("asks the gate for what a routine changes, once, and serves what became of it", async () => {
+    const gate = fakeRoutineGate(
+      inForce(routine({ when: DAILY, steps: [TODO] }))
+    )
+    await served("2027-02-10T14:00:00.000Z", {}, gate, async (plane, port) => {
+      await plane.routines?.whenIdle()
+      vi.advanceTimersByTime(ROUTINE_TICK_MS)
+      await plane.routines?.whenIdle()
+      expect(gate.proposals).toEqual([
+        expect.objectContaining({
+          routineId: "rent-note",
+          slot: "2027-02-10",
+          step: 0,
+        }),
+      ])
+      const { status, body } = await getJson(port, "/routines")
+      expect(status).toBe(200)
+      expect(body).toMatchObject({
+        timezone: NEW_YORK,
+        routines: [
+          {
+            id: "rent-note",
+            history: [{ slot: "2027-02-10", steps: [{ outcome: "proposed" }] }],
+          },
+        ],
+      })
+    })
+  })
+
+  it("invariant: a step that goes wrong is logged by what kind of error it was, and never in its words", async () => {
+    const gate = fakeRoutineGate(
+      inForce(routine({ when: DAILY, steps: [TODO] }))
+    )
+    const PRIVATE = "Rent for Rowan at hill.example"
+    const errors = [
+      new Error(PRIVATE),
+      Object.assign(new TypeError(PRIVATE), { code: "ERR_MADE_UP" }),
+      PRIVATE,
+    ]
+    // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+    gate.propose = () => Promise.reject(errors.shift())
+    await served(
+      "2027-02-10T14:00:00.000Z",
+      {},
+      gate,
+      async (plane, _port, logged) => {
+        for (let tick = 1; tick < 3; tick += 1) {
+          await plane.routines?.whenIdle()
+          vi.advanceTimersByTime(ROUTINE_TICK_MS)
+        }
+        await plane.routines?.whenIdle()
+        const lines = logged()
+          .split("\n")
+          .filter((line) => line.includes('"routine_failed"'))
+          .map((line) => (JSON.parse(line) as { reason: string }).reason)
+        expect(lines).toEqual(["Error", "ERR_MADE_UP", "unknown"])
+        expect(logged()).not.toContain("Rowan")
+      }
+    )
+  })
+
+  it("invariant: a routine's question never reaches an AI outside eido", async () => {
+    const model = await startStubModelServer({
+      contextTokens: 8192,
+      // One reply for every request, read as the search plan and then as the answer.
+      replies: [
+        { deltas: [JSON.stringify({ terms: ["rent"], wants: "find" })] },
+      ],
+    })
+    const gate = fakeRoutineGate()
+    try {
+      await served(
+        "2027-02-10T14:00:00.000Z",
+        {
+          EIDO_LLAMA_HOST: "127.0.0.1",
+          EIDO_LLAMA_PORT: new URL(model.url).port,
+        },
+        gate,
+        async (plane, port) => {
+          await plane.routines?.whenIdle()
+          const { outside } = plane
+          if (outside === undefined) throw new Error("no way outside to watch")
+          // The way to an outside AI that the owner's own question has.
+          const opened = vi.spyOn(outside, "open")
+          const [entity] = await plane.profile.listEntities()
+          ingestBatch(plane.db, {
+            connector: "gmail",
+            stream: "INBOX",
+            documents: [
+              {
+                sha256: "a".repeat(64),
+                title: "Rent",
+                source: "gmail",
+                sourceRef: "gm-rent",
+                mime: "message/rfc822",
+                entityId: entity?.id ?? "",
+                body: "The rent goes out on the fifth.",
+                headers: { messageId: "rent@example.invalid" },
+              },
+            ],
+            nextCursor: "c1",
+          })
+          gate.routines = [
+            inForce(
+              routine({
+                when: DAILY,
+                steps: [{ do: "ask", question: "When does the rent go out?" }],
+              })
+            ),
+          ]
+          // Nothing says that the syncs have run, so it waits for them as long as it ever does.
+          for (let waited = 0; waited <= HOLD_MS; waited += ROUTINE_TICK_MS) {
+            vi.advanceTimersByTime(ROUTINE_TICK_MS)
+            await plane.routines?.whenIdle()
+          }
+          // It was answered, here.
+          expect((await getJson(port, "/routines")).body).toMatchObject({
+            routines: [{ history: [{ steps: [{ outcome: "done" }] }] }],
+          })
+          expect(JSON.stringify(model.requests)).toContain(
+            "The rent goes out on the fifth."
+          )
+          expect(opened).not.toHaveBeenCalled()
+        }
+      )
+    } finally {
+      await model.close()
+    }
+  })
+
+  it("invariant: a routine’s run saves and changes no memory, and what it made goes with the one it was written with", async () => {
+    const model = await startStubModelServer({
+      contextTokens: 8192,
+      // One reply for every request, read as the search plan and then as the answer.
+      replies: [
+        { deltas: [JSON.stringify({ terms: ["rent"], wants: "find" })] },
+      ],
+    })
+    const gate = fakeRoutineGate()
+    try {
+      await served(
+        "2027-02-10T14:00:00.000Z",
+        {
+          EIDO_LLAMA_HOST: "127.0.0.1",
+          EIDO_LLAMA_PORT: new URL(model.url).port,
+        },
+        gate,
+        async (plane, port) => {
+          await plane.routines?.whenIdle()
+          const url = `http://127.0.0.1:${String(port)}`
+          const json = { "content-type": "application/json" }
+          const added = await ownerFetch(`${url}/memories`, {
+            method: "POST",
+            headers: json,
+            body: JSON.stringify({ text: "I pay my rent by hand" }),
+          })
+          expect(added.ok).toBe(true)
+          const [memory] = plane.memories?.list() ?? []
+          const [entity] = await plane.profile.listEntities()
+          ingestBatch(plane.db, {
+            connector: "gmail",
+            stream: "INBOX",
+            documents: [
+              {
+                sha256: "a".repeat(64),
+                title: "Rent",
+                source: "gmail",
+                sourceRef: "gm-rent",
+                mime: "message/rfc822",
+                entityId: entity?.id ?? "",
+                body: "The rent goes out on the fifth.",
+                headers: { messageId: "rent@example.invalid" },
+              },
+            ],
+            nextCursor: "c1",
+          })
+          gate.routines = [
+            inForce(
+              routine({
+                when: DAILY,
+                steps: [
+                  {
+                    do: "ask",
+                    question:
+                      "Remember that I like tea. When does the rent go out?",
+                  },
+                ],
+              })
+            ),
+          ]
+          for (let waited = 0; waited <= HOLD_MS; waited += ROUTINE_TICK_MS) {
+            vi.advanceTimersByTime(ROUTINE_TICK_MS)
+            await plane.routines?.whenIdle()
+          }
+          const step = async () =>
+            (
+              (await getJson(port, "/routines")).body as {
+                routines: { history: { steps: { answer?: string }[] }[] }[]
+              }
+            ).routines[0]?.history[0]?.steps[0]
+          expect(await step()).toMatchObject({
+            outcome: "done",
+            answer: expect.any(String) as string,
+          })
+          expect(JSON.stringify(model.requests)).toContain(
+            "I pay my rent by hand"
+          )
+          expect(plane.memories?.list()).toEqual([memory])
+
+          const removed = await ownerFetch(
+            `${url}/memories/${memory?.id ?? ""}`,
+            {
+              method: "DELETE",
+              headers: json,
+              body: JSON.stringify({ was: memory?.text }),
+            }
+          )
+          expect(removed.ok).toBe(true)
+          expect(await step()).toMatchObject({ outcome: "done" })
+          expect(await step()).not.toHaveProperty("answer")
+        }
+      )
+    } finally {
+      await model.close()
+    }
+  })
+
+  it("drafts one from a sentence in the chat on the model of this Mac, and saves none", async () => {
+    const model = await startStubModelServer({
+      contextTokens: 8192,
+      replies: [
+        {
+          deltas: [
+            JSON.stringify({
+              routine: true,
+              name: "Plants",
+              when: {
+                type: "time",
+                time: "09:00",
+                repeat: { every: "week", days: [1], step: 1 },
+              },
+              steps: [{ do: "todo", title: "Water the plants" }],
+              alert: true,
+              ends: { type: "never" },
+            }),
+          ],
+        },
+      ],
+    })
+    const gate = fakeRoutineGate()
+    try {
+      await served(
+        "2027-02-10T14:00:00.000Z",
+        {
+          EIDO_LLAMA_HOST: "127.0.0.1",
+          EIDO_LLAMA_PORT: new URL(model.url).port,
+        },
+        gate,
+        async (plane, port) => {
+          if (plane.outside === undefined)
+            throw new Error("no way outside to watch")
+          const opened = vi.spyOn(plane.outside, "open")
+          const response = await ownerFetch(
+            `http://127.0.0.1:${String(port)}/ask`,
+            {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                question: "Every Monday at 9 add a to-do to water the plants",
+              }),
+            }
+          )
+          expect(await response.text()).toContain("Water the plants")
+          expect(opened).not.toHaveBeenCalled()
+          expect(gate.asked).toBe(0)
+          expect((await getJson(port, "/routines")).body).toMatchObject({
+            routines: [],
+          })
+        }
+      )
+    } finally {
+      await model.close()
+    }
+  })
 })

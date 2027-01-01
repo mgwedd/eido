@@ -10,8 +10,9 @@ import {
   type BatchReason,
 } from "@/lib/approval/batch"
 import { signApproval } from "@/lib/approval/sign"
-import { loadQueue } from "@/lib/queue/api"
+import { forgetQueue, loadQueue } from "@/lib/queue/api"
 import { canJoin } from "@/lib/queue/batch"
+import type { LapsedIntent } from "@/lib/queue/lapsed"
 import type { PendingIntent } from "@/lib/today"
 
 /** Why one change stopped the others. */
@@ -26,7 +27,12 @@ export type Stop = {
 }
 
 /** What waits, as it was just read. `total`: how many in all, when that is more than are listed. */
-export type Waiting = { intents: PendingIntent[]; total?: number }
+export type Waiting = {
+  intents: PendingIntent[]
+  total?: number
+  /** What lapsed in the last few days. Absent when nothing did. */
+  lapsed?: LapsedIntent[]
+}
 
 /** "Garden plan changed, so nothing was approved yet." */
 export function stopText(name: string, why: StopReason): string {
@@ -61,6 +67,8 @@ export async function findStop(
   named: string | undefined,
   why: StopReason
 ): Promise<{ stop?: Stop; waiting?: Waiting }> {
+  // The gate just said that the list is not what it was.
+  forgetQueue()
   const load = await loadQueue()
   if (!load.ok) {
     if (named === undefined) return {}

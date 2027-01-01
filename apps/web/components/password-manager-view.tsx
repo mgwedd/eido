@@ -31,6 +31,7 @@ import {
   type Notice,
 } from "@/components/settings-parts"
 import { useUnsavedForm, useUnsavedWork } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { VENDOR_LABELS } from "@/lib/admin/inference"
 import {
@@ -38,7 +39,7 @@ import {
   outcomeMessage,
   type ToolLimitOutcome,
 } from "@/lib/ask-settings"
-import { changeStrength } from "@/lib/narrow"
+import { changeStrength, settingHash } from "@/lib/narrow"
 import { expiredUnlockUrl } from "@/lib/auth/unlock"
 import { connectionsChanged } from "@/lib/connections"
 import type { ViewLoad } from "@/lib/owner-settings"
@@ -134,15 +135,11 @@ function TokenCard({
           onSubmit={(event) => void submit(event)}
         >
           {tokenSet ? (
-            <p
-              className={
-                expiry.urgent
-                  ? "text-sm text-destructive"
-                  : "text-sm text-muted-foreground"
-              }
-            >
-              {expiry.text}
-            </p>
+            expiry.urgent ? (
+              <ProblemLine role={undefined}>{expiry.text}</ProblemLine>
+            ) : (
+              <p className="text-sm text-muted-foreground">{expiry.text}</p>
+            )
           ) : null}
           <Field data-invalid={problem !== null || undefined}>
             <SavedAs name={`eido ${words.name} token`} />
@@ -335,11 +332,7 @@ function ManagerCard({
             ))}
           </NativeSelect>
         </Field>
-        {problem === undefined ? null : (
-          <p role="alert" className="text-sm text-destructive">
-            {problem}
-          </p>
-        )}
+        {problem === undefined ? null : <ProblemLine>{problem}</ProblemLine>}
         {manager !== null && manager !== signed && view.tokenSet ? (
           <p role="status" className="text-sm">
             Saving a {MANAGERS[manager].name} token deletes the{" "}
@@ -422,10 +415,10 @@ function PasswordManagerScreen({
   return (
     <>
       {view.verified ? null : (
-        <p role="alert" className="text-sm text-destructive">
+        <ProblemLine>
           These settings could not be checked, so nothing is read from your
           password manager. Save them again.
-        </p>
+        </ProblemLine>
       )}
       <ManagerCard
         view={view}
@@ -508,15 +501,14 @@ function PasswordManagerScreen({
             {results === null ? null : (
               <ul role="status" className="flex flex-col gap-1 text-sm">
                 {results.map((result) => (
-                  <li
-                    key={result.vendor}
-                    className={
-                      result.status === "ok"
-                        ? "text-muted-foreground"
-                        : "text-destructive"
-                    }
-                  >
-                    {checkLine(manager, result)}
+                  <li key={result.vendor} className="text-muted-foreground">
+                    {result.status === "ok" ? (
+                      checkLine(manager, result)
+                    ) : (
+                      <ProblemLine role={undefined}>
+                        {checkLine(manager, result)}
+                      </ProblemLine>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -644,7 +636,7 @@ function usePasswordManager() {
       // Another token can see other items.
       setItems(null)
       await save(
-        () =>
+        async () =>
           signPass(
             {
               manager,
@@ -653,6 +645,7 @@ function usePasswordManager() {
               // Another manager's items mean nothing to this one.
               keys: manager === managerOf(settings) ? settings.keys : [],
             },
+            await settingHash(settings),
             readToken
           ),
         setTokenNotice
@@ -661,12 +654,12 @@ function usePasswordManager() {
     onRemoveToken: () => {
       setItems(null)
       void save(
-        () =>
-          closeSetting("proton-pass", {
-            manager: managerOf(settings),
-            token: "remove",
-            keys: [],
-          }),
+        async () =>
+          closeSetting(
+            "proton-pass",
+            { manager: managerOf(settings), token: "remove", keys: [] },
+            await settingHash(settings)
+          ),
         setTokenNotice,
         "Removing…"
       )
@@ -683,11 +676,15 @@ function usePasswordManager() {
     onSaveKeys: () =>
       void (keysStrength === "tap"
         ? save(
-            () => closeSetting("proton-pass", next),
+            async () =>
+              closeSetting("proton-pass", next, await settingHash(settings)),
             setKeysNotice,
             "Saving…"
           )
-        : save(() => signPass(next), setKeysNotice)),
+        : save(
+            async () => signPass(next, await settingHash(settings)),
+            setKeysNotice
+          )),
     onCheck: () =>
       void read(checkPass, (checked) => setResults(checked.results)),
     onRetry: () => {

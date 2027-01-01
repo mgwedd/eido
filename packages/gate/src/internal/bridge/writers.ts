@@ -6,8 +6,11 @@ import {
   bridgeDestinationFor,
   WriteRefusedError,
 } from "../executor"
-import { sentFromApproved } from "../mail-send"
+import { readsAsWritten } from "../mail-read-back"
+import type { WrittenMail } from "../mail-read-back"
+import { NothingSentError, sentFromApproved, threadHeaders } from "../mail-send"
 import { withAsciiDomain } from "../recipients"
+import { NOT_AS_WRITTEN_REASON } from "../settled-reasons"
 import type {
   UpstreamResult,
   UpstreamWriter,
@@ -21,7 +24,7 @@ import type {
   ProtonBridge,
 } from "./bridge"
 import { PROTON_CALENDAR_CONNECTOR, PROTON_CONNECTOR } from "./config"
-import { BridgeError } from "./errors"
+import { BridgeError, BridgeNotOpenedError } from "./errors"
 import { executeCalendarIntent, type ExecuteCalendarOptions } from "./calendar"
 
 // The executor's writers and transport for Proton Bridge (#195). Each approved (or auto-tier)
@@ -31,7 +34,8 @@ import { executeCalendarIntent, type ExecuteCalendarOptions } from "./calendar"
 //   email.draft                              append to Drafts (IMAP APPEND)
 //   email.send, email.reply, email.forward   send from the assistant identity (SMTP)
 //   email.send with draftId                 then move that draft to Trash (IMAP UID MOVE)
-//   email.trash                              move to Trash (IMAP UID MOVE)
+//   email.trash                              move to Trash (IMAP UID MOVE), unless several
+//                                            messages have the approved Message-ID
 // None has an inverse: sends cannot be recalled, and the executor refuses to undo a trash.
 // Calendar writes record none either (#416): a cancel or change notifies attendees, so reversing
 // one is a new proposal the owner signs, not an Undo.
@@ -180,11 +184,17 @@ async function original(
 function copies(args: {
   cc?: string[]
   bcc?: string[]
-}): Pick<OutgoingMail, "cc" | "bcc"> {
+}): Pick<typeof args, "cc" | "bcc"> {
   return {
     ...(args.cc === undefined ? {} : { cc: args.cc }),
     ...(args.bcc === undefined ? {} : { bcc: args.bcc }),
   }
+}
+
+/** Refuses, before anything is sent, a message that would not arrive as it was approved. */
+async function checkWritten(mail: WrittenMail): Promise<void> {
+  if (!(await readsAsWritten(mail)))
+    throw new WriteRefusedError(NOT_AS_WRITTEN_REASON)
 }
 
 async function draft(
@@ -196,6 +206,7 @@ async function draft(
     args.inReplyToMessageId === undefined
       ? {}
       : threading(await original(bridge, args.inReplyToMessageId))
+  await checkWritten({ ...args, text: args.body })
   const node = new MailComposer({
     from: bridge.identity,
     to: args.to,
@@ -218,8 +229,9 @@ async function draft(
 
 async function sent(
   bridge: ProtonBridge,
-  mail: OutgoingMail
+  mail: OutgoingMail & WrittenMail
 ): Promise<UpstreamResult> {
+  await checkWritten(mail)
   const { messageId } = await bridge.send(mail)
   return { upstreamRef: messageId, result: { messageId } }
 }
@@ -252,6 +264,7 @@ async function run(
         ...copies(args),
         subject: args.subject,
         text: args.body,
+        ...threadHeaders(intent.answers),
       })
       if (draftRef !== undefined) {
         const { moved } = await bridge.moveToTrash([draftRef])
@@ -304,7 +317,8 @@ async function run(
       })
     }
     case "email.trash": {
-      // Every message is found first, so a missing one moves nothing.
+      // Every message is found first, so one that is missing, or whose id several messages have,
+      // moves nothing.
       const refs = []
       for (const id of intent.args.messageIds) {
         const ref = await bridge.locate(id)
@@ -323,5 +337,30 @@ export function bridgeTransport(
   bridge: ProtonBridge,
   options?: ExecuteCalendarOptions
 ): WriteTransport {
-  return async (request) => run(bridge, bridgeIntent(request), options)
+  return async (request) => {
+    let wrote = false
+    const writing = async <R>(write: Promise<R>): Promise<R> => {
+      const result = await write
+      wrote = true
+      return result
+    }
+    try {
+      return await run(
+        {
+          ...bridge,
+          send: (mail) => writing(bridge.send(mail)),
+          appendDraft: (raw) => writing(bridge.appendDraft(raw)),
+          moveToTrash: (refs) => writing(bridge.moveToTrash(refs)),
+        },
+        bridgeIntent(request),
+        options
+      )
+    } catch (error) {
+      if (error instanceof BridgeError && error.code === "id_shared")
+        throw new WriteRefusedError("message_id_shared")
+      throw error instanceof BridgeNotOpenedError && !wrote
+        ? new NothingSentError(error)
+        : error
+    }
+  }
 }

@@ -7,6 +7,7 @@ import {
   parseRoute,
   routeContent,
 } from "../ask/route"
+import { todayLine } from "../context/owners-time"
 import { detectAreas } from "../context/tools"
 import type { Turn } from "../conversation/types"
 import type { InferenceRequest, ModelClient } from "../inference/types"
@@ -172,7 +173,13 @@ export function buildRouteRequest(message: string): InferenceRequest {
     kind: "ask.route",
     system: ROUTE_SYSTEM,
     messages: [
-      { role: "user", content: routeContent(ROUTE_EVAL_TODAY, message) },
+      {
+        role: "user",
+        content: routeContent(
+          todayLine(new Date(ROUTE_EVAL_TODAY), "Etc/UTC"),
+          message
+        ),
+      },
     ],
     jsonSchema: ROUTE_SCHEMA,
     temperature: 0,
@@ -313,6 +320,7 @@ export async function runRouteEval(options: {
       const result = await runChat(
         testCase.message,
         {
+          timezone: "Etc/UTC",
           leanings: { email: 0, calendar: 0, files: 0, things: 0 },
           conversation: testCase.prior,
           budgetTokens: CHAT_EVAL_BUDGET_TOKENS,

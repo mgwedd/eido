@@ -1,3 +1,4 @@
+import { getListening, stopListeningRoute } from "./assistant/listening-routes"
 import {
   closeAccessRoute,
   closeDropsRoute,
@@ -6,6 +7,7 @@ import {
   getAccess,
   narrowRoute,
   prepareAccessRoute,
+  switchedOnRoute,
 } from "./access/routes"
 import { getOutsideReaders } from "./access/outside-readers"
 import type { DatabaseSync } from "node:sqlite"
@@ -14,9 +16,9 @@ import { adminRoute } from "./admin-routes"
 import { apiError, NOT_FOUND } from "./http"
 import type { GateRequest, Handler, Reply } from "./http"
 import type { ExecutionResult } from "./executor"
-import { verifyChain } from "./audit"
 import { controlStatusRoute } from "./control-status-route"
 import { prepareEnrolmentCodeIssue } from "./enrolment"
+import { checkedChain } from "./health/seen"
 import { allowAttempt } from "./rate-limit"
 import type { RateState } from "./rate-limit"
 import { prepareSimpleFin, removeConnectorSecrets } from "./connector-secrets"
@@ -27,11 +29,11 @@ import {
 } from "./file-root-routes"
 import { approvedFileRoots } from "./files/file-roots"
 import {
-  completeInferenceRoutesRoute,
+  dismissInferenceEnded,
   getInferenceCapabilities,
-  getInferenceRoutes,
-  prepareInferenceRoutesRoute,
-} from "./inference/routes"
+  listInferenceModels,
+  setInferenceModel,
+} from "./inference/models"
 import {
   prepareVendorKey,
   removeVendorKey,
@@ -42,6 +44,11 @@ import {
   getMessagesConversations,
   prepareMessagesConversationsRoute,
 } from "./messages/routes"
+import {
+  askContactsRoute,
+  checkSendingRoute,
+  getMessagesSetup,
+} from "./messages/setup"
 import {
   listPushSubscriptions,
   removePushSubscription,
@@ -62,6 +69,7 @@ import { NO_STORE, jsonBody } from "./phone/shared"
 import {
   loginRoute,
   stepUpStatus,
+  webSessionStatus,
   logoutRoute,
   credentialStatus,
   stepUpRoute,
@@ -98,7 +106,9 @@ import { batchDecision, tapMany } from "./phone/batch"
 import { undo, undoRun } from "./phone/undo"
 import { backupStatusRoute, auditPage, passkeyList } from "./phone/pages"
 import { namedPendingIntents } from "./phone/pending"
-import { pendingCount } from "./intents"
+import { again } from "./phone/again"
+import { lapsedIntents } from "./phone/lapsed"
+import { expireAllLapsed, pendingCount } from "./intents"
 import {
   repinPrepare,
   repinDecision,
@@ -144,6 +154,16 @@ import {
   lookDriveRoute,
   prepareDriveRoute,
 } from "./proton-drive/routes"
+import { findStandInsRoute, resetStandInsRoute } from "./stand-ins/routes"
+import {
+  completeUpdateRoute,
+  lookForUpdateRoute,
+  offerUpdateAgainRoute,
+  prepareUpdateRoute,
+  updateRoute,
+  updateSeenRoute,
+} from "./phone/update"
+import { setupRoute } from "./phone/setup"
 import {
   cleanDeleteRoute,
   cleanFindRoute,
@@ -151,7 +171,19 @@ import {
   cleanSaveRoute,
   cleanSavedRoute,
 } from "./clean/routes"
+import {
+  sortIds,
+  sortSenders,
+  sortStatus,
+  sortStop,
+  sortUndo,
+} from "./mail-sort/routes"
 import type { PhoneState } from "./phone/types"
+import {
+  declineRoutineRoute,
+  getRoutines,
+  saveRoutinesRoute,
+} from "./routines/routes"
 
 // The phone listener (#85): what the PWA calls, through `tailscale serve`, to sign in with its
 // passkey and to list, prepare, edit and decide approvals. It answers only the Host headers it
@@ -159,7 +191,8 @@ import type { PhoneState } from "./phone/types"
 // 404 before any session check, so the control socket's routes (policy; #78) and the data
 // plane's routes do not exist here, signed in or not. Revoking a passkey here (#1229) is a signed
 // control change, and never revokes the last passkey: that stays on the control socket. The stack admin routes (`/admin/*`,
-// #659) relay the stack supervisor; see admin-routes.ts. Issuing an enrolment code from the web
+// #659) relay the stack supervisor; see admin-routes.ts. App updates (`/update/*`, ADR 0029) are offered and
+// installed by the supervisor, and only for the owner's signature. Issuing an enrolment code from the
 // web app (`/admin/enrolment-codes`, #660) is a signed control change. The one
 // exception is the allowed-folder list (`GET /file-roots`, #574), served beside the signed
 // ceremony that changes it; file reads (`POST /files`) stay on the data plane. Credential
@@ -194,6 +227,7 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/auth/login/options", tier: "public" },
   { method: "POST", path: "/auth/login", tier: "public" },
   { method: "GET", path: "/auth/jwt-key", tier: "public" },
+  { method: "GET", path: "/auth/web-session", tier: "public" },
   { method: "POST", path: "/auth/logout", tier: "public" },
   { method: "POST", path: "/auth/step-up/options", tier: "session" },
   { method: "POST", path: "/auth/step-up", tier: "session" },
@@ -230,6 +264,8 @@ export const PHONE_ROUTES = [
   // A tap approves only what `confirmFor` says a tap is enough for; anything else is refused.
   { method: "POST", path: "/intents/:id/tap", tier: "session" },
   { method: "POST", path: "/intents/tap", tier: "session" },
+  // Only proposes: what it answers with is approved through the routes above.
+  { method: "POST", path: "/approvals/:id/again", tier: "session" },
   { method: "POST", path: "/executions/:id/undo", tier: "session" },
   { method: "POST", path: "/executions/undo", tier: "session" },
   { method: "POST", path: "/executions/:id/retry", tier: "session" },
@@ -241,6 +277,11 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/executions/:id/altered/resend", tier: "session" },
   { method: "POST", path: "/executions/:id/altered/discard", tier: "session" },
   { method: "POST", path: "/executions/:id/discard-draft", tier: "session" },
+  { method: "GET", path: "/mail/sort", tier: "session" },
+  { method: "GET", path: "/mail/sort/:id", tier: "session" },
+  { method: "GET", path: "/mail/sort/:id/senders", tier: "session" },
+  { method: "POST", path: "/mail/sort/:id/stop", tier: "session" },
+  { method: "POST", path: "/mail/sort/:id/undo", tier: "session" },
   { method: "GET", path: "/push/key", tier: "session" },
   { method: "GET", path: "/push/subscriptions", tier: "session" },
   { method: "POST", path: "/push/prepare", tier: "session" },
@@ -256,26 +297,39 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/file-roots/prepare", tier: "session" },
   { method: "POST", path: "/file-roots/complete", tier: "signed" },
   { method: "GET", path: "/inference/capabilities", tier: "session" },
-  { method: "GET", path: "/inference/routes", tier: "session" },
-  { method: "POST", path: "/inference/routes/prepare", tier: "session" },
-  { method: "POST", path: "/inference/routes/complete", tier: "signed" },
+  { method: "POST", path: "/inference/models", tier: "session" },
+  { method: "POST", path: "/inference/model", tier: "session" },
+  { method: "POST", path: "/inference/ended/dismiss", tier: "session" },
   { method: "POST", path: "/inference/keys/prepare", tier: "session" },
   { method: "POST", path: "/inference/keys/set", tier: "signed" },
   { method: "POST", path: "/inference/keys/remove", tier: "session" },
   { method: "GET", path: "/messages/conversations", tier: "session" },
   { method: "POST", path: "/messages/conversations/prepare", tier: "session" },
   { method: "POST", path: "/messages/conversations/complete", tier: "signed" },
+  { method: "GET", path: "/messages/setup", tier: "session" },
+  { method: "POST", path: "/messages/setup/contacts", tier: "session" },
+  { method: "POST", path: "/messages/setup/sending", tier: "session" },
   { method: "GET", path: "/permissions/tools", tier: "session" },
   { method: "POST", path: "/permissions/tools/prepare", tier: "session" },
   { method: "POST", path: "/permissions/tools/complete", tier: "signed" },
   { method: "GET", path: "/access", tier: "session" },
   { method: "GET", path: "/access/outside", tier: "session" },
   { method: "POST", path: "/access/prepare", tier: "session" },
+  { method: "POST", path: "/access/prepare/tools", tier: "session" },
   { method: "POST", path: "/access/complete", tier: "signed" },
   { method: "POST", path: "/access/close", tier: "session" },
   { method: "POST", path: "/access/close/drops", tier: "session" },
   { method: "POST", path: "/access/suggestions/decline", tier: "session" },
+  { method: "GET", path: "/assistant/listening", tier: "session" },
+  // Ending what an assistant hears only takes access away.
+  { method: "POST", path: "/assistant/listening/stop", tier: "session" },
   { method: "POST", path: "/control/narrow", tier: "session" },
+  // A routine opens nothing, so "/routines/save" takes the session alone (ADR 0028).
+  { method: "GET", path: "/routines", tier: "session" },
+  { method: "POST", path: "/routines/save", tier: "session" },
+  { method: "POST", path: "/routines/suggestions/decline", tier: "session" },
+  { method: "POST", path: "/stand-ins/find", tier: "session" },
+  { method: "POST", path: "/stand-ins/reset", tier: "session" },
   { method: "GET", path: "/pass", tier: "session" },
   { method: "POST", path: "/pass/prepare", tier: "session" },
   { method: "POST", path: "/pass/complete", tier: "signed" },
@@ -285,13 +339,16 @@ export const PHONE_ROUTES = [
   { method: "POST", path: "/proton-drive/prepare", tier: "session" },
   { method: "POST", path: "/proton-drive/complete", tier: "signed" },
   { method: "POST", path: "/proton-drive/look", tier: "elevated" },
+  { method: "GET", path: "/setup", tier: "session" },
+  { method: "POST", path: "/setup/records", tier: "session" },
+  { method: "POST", path: "/setup/settings", tier: "elevated" },
+  { method: "POST", path: "/setup/repairs", tier: "elevated" },
   { method: "POST", path: "/clean/find", tier: "session" },
   { method: "GET", path: "/clean/saved", tier: "session" },
   { method: "POST", path: "/clean/save", tier: "session" },
   { method: "POST", path: "/clean/delete", tier: "session" },
   { method: "POST", path: "/clean/restore", tier: "session" },
   { method: "GET", path: "/admin/stack", tier: "session" },
-  { method: "GET", path: "/admin/doctor", tier: "session" },
   { method: "POST", path: "/admin/stack/start", tier: "elevated" },
   { method: "POST", path: "/admin/stack/stop", tier: "session" },
   { method: "POST", path: "/admin/stack/restart", tier: "elevated" },
@@ -301,6 +358,12 @@ export const PHONE_ROUTES = [
   { method: "GET", path: "/admin/login-item", tier: "session" },
   // Turning it off closes something; turning it on asks for a step-up in admin-routes.ts.
   { method: "POST", path: "/admin/login-item", tier: "session" },
+  { method: "GET", path: "/update", tier: "session" },
+  { method: "POST", path: "/update/look", tier: "session" },
+  { method: "POST", path: "/update/again", tier: "session" },
+  { method: "POST", path: "/update/seen", tier: "session" },
+  { method: "POST", path: "/update/prepare", tier: "session" },
+  { method: "POST", path: "/update/complete", tier: "signed" },
   { method: "POST", path: "/admin/enrolment-codes/prepare", tier: "session" },
   { method: "POST", path: "/admin/enrolment-codes", tier: "signed" },
   { method: "POST", path: "/admin/secrets/bridge/prepare", tier: "session" },
@@ -374,7 +437,7 @@ function route(
   elevations: Elevations,
   execute?: (id: string) => Promise<ExecutionResult>,
   executeUndo?: (id: string) => Promise<ExecutionResult>,
-  batchReplyMs?: number
+  replyMs?: number
 ): Reply | Promise<Reply> {
   const path: RoutePath = matched.route.path
   switch (path) {
@@ -389,6 +452,8 @@ function route(
         status: 200,
         body: { publicKey: getWebSessionPublicKey(state.db) },
       }
+    case "/auth/web-session":
+      return webSessionStatus(state, request, now)
     case "/auth/logout":
       return logoutRoute(state, request, elevations)
     case "/auth/step-up/options":
@@ -414,8 +479,11 @@ function route(
     case "/passkey/recover/cancel":
       return recoverCancelRoute(state, request, now)
     case "/approvals": {
+      const at = now().getTime()
+      expireAllLapsed(state.db, at)
       const list: GatePendingIntentList = {
         intents: namedPendingIntents(state.db),
+        lapsed: lapsedIntents(state.db, at),
         total: pendingCount(state.db),
       }
       return { status: 200, body: list }
@@ -423,7 +491,7 @@ function route(
     case "/audit":
       return auditPage(state, request)
     case "/audit/chain":
-      return { status: 200, body: verifyChain(state.db) }
+      return { status: 200, body: checkedChain(state.db, state.seen) }
     case "/audit/control":
       return controlStatusRoute(state.db)
     case "/connector-settings":
@@ -443,33 +511,47 @@ function route(
     case "/approvals/:id/history":
       return history(state, matched.id)
     case "/approvals/:id/nonce":
-      return prepare(state, matched.id)
+      return prepare(state, matched.id, now)
     case "/approvals/batch/decision":
-      return batchDecision(state, request, now, execute, batchReplyMs)
+      return batchDecision(state, request, now, execute, replyMs)
     case "/approvals/:id/decision":
-      return decision(state, request, matched.id, now, execute)
+      return decision(state, request, matched.id, now, execute, replyMs)
     case "/approvals/:id/edit":
-      return edit(state, request, matched.id)
+      return edit(state, request, matched.id, now)
     case "/intents/:id/tap":
       return tap(state, request, matched.id, now, execute)
     case "/intents/tap":
-      return tapMany(state, request, now, execute, batchReplyMs)
+      return tapMany(state, request, now, execute, replyMs)
+    case "/approvals/:id/again":
+      return again(state, request, matched.id, now)
     case "/executions/undo":
-      return undoRun(state, request, executeUndo, batchReplyMs)
+      return undoRun(state, request, executeUndo, replyMs)
     case "/executions/:id/undo":
-      return undo(state, request, matched.id, executeUndo)
+      return undo(state, request, matched.id, executeUndo, replyMs)
     case "/executions/:id/retry":
-      return retry(state, request, matched.id, execute)
+      return retry(state, request, matched.id, execute, replyMs)
     case "/executions/:id/resolve":
       return resolve(state, request, matched.id)
     case "/executions/:id/discard-draft":
       return discardDraft(state, request, matched.id)
+    // Clearing an inbox. Undo needs no new passkey, as for a change to a to-do: it only puts back
+    // what the signed batch moved.
+    case "/mail/sort":
+      return sortIds(state.mailSorts)
+    case "/mail/sort/:id":
+      return sortStatus(state.mailSorts, matched.id)
+    case "/mail/sort/:id/senders":
+      return sortSenders(state.mailSorts, request, matched.id)
+    case "/mail/sort/:id/stop":
+      return sortStop(state.mailSorts, request, matched.id)
+    case "/mail/sort/:id/undo":
+      return sortUndo(state.mailSorts, request, matched.id)
     case "/executions/not-run":
       return notRunList(state, now)
     case "/executions/:id/altered":
       return alteredView(state, matched.id)
     case "/executions/:id/altered/resend":
-      return resendAltered(state, request, matched.id)
+      return resendAltered(state, request, matched.id, now)
     case "/executions/:id/altered/discard":
       return discardAlteredRoute(state, request, matched.id)
     case "/push/key":
@@ -541,16 +623,15 @@ function route(
       return prepareFileRootsRoute(request, state)
     case "/file-roots/complete":
       return completeFileRootsRoute(request, state)
-    // The inference bucket list (#1055, ADR 0012): the same signed policy.set ceremony, with
-    // the whole list as the payload; the data plane serves core the approved list.
+    // Which model of each provider answers (ADR 0012). What it may read is in the access rules.
     case "/inference/capabilities":
       return getInferenceCapabilities(state)
-    case "/inference/routes":
-      return getInferenceRoutes(state.db)
-    case "/inference/routes/prepare":
-      return prepareInferenceRoutesRoute(request, state)
-    case "/inference/routes/complete":
-      return completeInferenceRoutesRoute(request, state)
+    case "/inference/models":
+      return listInferenceModels(request, state)
+    case "/inference/model":
+      return setInferenceModel(request, state)
+    case "/inference/ended/dismiss":
+      return dismissInferenceEnded(state)
     // The settings toolkit's limits (#1163, ADR 0015): the same signed policy.set ceremony, with
     // the whole table as the payload; the data plane serves core the approved table.
     case "/permissions/tools":
@@ -564,9 +645,11 @@ function route(
     case "/access":
       return getAccess(state, now)
     case "/access/outside":
-      return getOutsideReaders(state)
+      return getOutsideReaders(state, now())
     case "/access/prepare":
       return prepareAccessRoute(request, state)
+    case "/access/prepare/tools":
+      return switchedOnRoute(request, state)
     case "/access/complete":
       return completeAccessRoute(request, state, now)
     case "/access/close":
@@ -575,8 +658,24 @@ function route(
       return closeDropsRoute(request, state)
     case "/access/suggestions/decline":
       return declineSuggestionRoute(request, state, now)
+    // The emails whose replies a remote assistant hears (ADR 0026).
+    case "/assistant/listening":
+      return getListening(state, now)
+    case "/assistant/listening/stop":
+      return stopListeningRoute(request, state, now)
     case "/control/narrow":
       return narrowRoute(request, state)
+    case "/routines":
+      return getRoutines(state)
+    case "/routines/save":
+      return saveRoutinesRoute(request, state)
+    case "/routines/suggestions/decline":
+      return declineRoutineRoute(request, state)
+    // Who is hidden behind each stand-in (ADR 0025), and starting over.
+    case "/stand-ins/find":
+      return findStandInsRoute(request, state)
+    case "/stand-ins/reset":
+      return resetStandInsRoute(state)
     // The owner's password manager (ADR 0021): the signed list of vendor keys read from it and its access token.
     // Listing titles and testing a read reach Proton, so both ask for a fresh passkey step-up.
     case "/pass":
@@ -613,6 +712,18 @@ function route(
       return prepareMessagesConversationsRoute(request, state)
     case "/messages/conversations/complete":
       return completeMessagesConversationsRoute(request, state)
+    case "/setup":
+    case "/setup/records":
+    case "/setup/settings":
+    case "/setup/repairs":
+      return setupRoute(state, path, request)
+    // What texts need on the Mac; the POSTs only make macOS ask the owner for a permission.
+    case "/messages/setup":
+      return getMessagesSetup(state)
+    case "/messages/setup/contacts":
+      return askContactsRoute(request, state)
+    case "/messages/setup/sending":
+      return checkSendingRoute(request, state)
     // The text cleaner: finds a text's private details, and keeps the way back on this Mac.
     case "/clean/find":
       return cleanFindRoute(request, state)
@@ -625,7 +736,6 @@ function route(
     case "/clean/restore":
       return cleanRestoreRoute(request, state)
     case "/admin/stack":
-    case "/admin/doctor":
     case "/admin/stack/start":
     case "/admin/stack/stop":
     case "/admin/stack/restart":
@@ -649,6 +759,19 @@ function route(
             now
           )
       )
+    // App updates (ADR 0029): the supervisor's offer, and one signature that installs it.
+    case "/update":
+      return updateRoute(state)
+    case "/update/look":
+      return lookForUpdateRoute(state)
+    case "/update/again":
+      return offerUpdateAgainRoute(state)
+    case "/update/seen":
+      return updateSeenRoute(state)
+    case "/update/prepare":
+      return prepareUpdateRoute(state, request, now)
+    case "/update/complete":
+      return completeUpdateRoute(state, request, now)
   }
 }
 
@@ -660,9 +783,18 @@ export type PhoneOptions = {
   now: Clock
   execute?: (id: string) => Promise<ExecutionResult>
   undo?: (id: string) => Promise<ExecutionResult>
-  /** How long a batch reply waits for its writes; BATCH_REPLY_MS unless a test shortens it. */
+  /** How long a batch's or a sort's reply waits for it; REPLY_WAIT_MS unless a test shortens it. */
   batchReplyMs?: number
 }
+
+const SIGN_IN_AGAIN = apiError(
+  401,
+  "unauthenticated",
+  "sign in with your passkey"
+)
+
+/** Thrown by a body whose sender's session ended before the last of it came. */
+class SessionEnded extends Error {}
 
 /**
  * The reply that refuses a request for want of its route's tier, or undefined when the request
@@ -677,9 +809,7 @@ export function tierRefusal(
   now: Clock
 ): Reply | undefined {
   if (tier === "public") return undefined
-  if (sessionExpiry(db, token, now) === undefined) {
-    return apiError(401, "unauthenticated", "sign in with your passkey")
-  }
+  if (sessionExpiry(db, token, now) === undefined) return SIGN_IN_AGAIN
   if (tier === "elevated" && !useElevation(db, elevations, token, path, now)) {
     return apiError(403, "step_up_required", "confirm with your passkey")
   }
@@ -739,25 +869,43 @@ export function phoneHandler(options: PhoneOptions): Handler {
       return apiError(429, "busy", "too many attempts; try again shortly")
     }
     const state = options.gate()
+    const { tier } = matched.route
+    const token = sessionToken(request.headers.cookie)
     const refusal = tierRefusal(
-      matched.route.tier,
+      tier,
       matched.route.path,
       state.db,
       elevations,
-      sessionToken(request.headers.cookie),
+      token,
       options.now
     )
     if (refusal !== undefined) return refusal
-    return route(
-      state,
-      request,
-      matched,
-      options.now,
-      elevations,
-      options.execute,
-      options.undo,
-      options.batchReplyMs
-    )
+    // A body can take its time to arrive, so the session is looked at again once it is here.
+    const body: GateRequest["body"] = async (limit) => {
+      const read = await request.body(limit)
+      if (
+        tier !== "public" &&
+        sessionExpiry(state.db, token, options.now) === undefined
+      ) {
+        throw new SessionEnded()
+      }
+      return read
+    }
+    try {
+      return await route(
+        state,
+        { ...request, body },
+        matched,
+        options.now,
+        elevations,
+        options.execute,
+        options.undo,
+        options.batchReplyMs
+      )
+    } catch (error) {
+      if (error instanceof SessionEnded) return SIGN_IN_AGAIN
+      throw error
+    }
   }
   return async (request) => {
     const reply = await answer(request)

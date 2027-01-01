@@ -75,6 +75,29 @@ describe("raw transcript storage", () => {
     ])
   })
 
+  it("keeps who outside eido was sent items for a turn, and drops what it cannot read", async () => {
+    fixture = storeFixture()
+    const readBy = { party: "openai", model: "example-model", items: 3 }
+    const alsoAsked = [{ party: "apple", items: 2 }]
+    const turns = [
+      rawTurn(1, "any invoices?"),
+      rawTurn(2, "Two.", { readBy, alsoAsked }),
+      rawTurn(3, "Three.", { alsoAsked }),
+    ]
+    for (const turn of turns) await fixture.store.appendTurn("c1", turn)
+    expect(fixture.store.getTurns("c1")).toEqual(turns)
+
+    fixture.db
+      .prepare(
+        `INSERT INTO conversation_turns (id, conversation_id, seq, role, text, at, sources_json, read_by_json, also_asked_json)
+         VALUES ('odd', 'c1', 3, 'assistant', 'Odd.', '2030-01-01T00:00:00Z', '[]', '{"party":""}', '[{"party":"apple","items":2},4]')`
+      )
+      .run()
+    const odd = fixture.store.getTurns("c1").at(-1)
+    expect(odd).not.toHaveProperty("readBy")
+    expect(odd?.alsoAsked).toEqual(alsoAsked)
+  })
+
   it("loads a turn stored before routes existed, with no route", () => {
     fixture = storeFixture()
     fixture.db
@@ -322,7 +345,7 @@ describe("searchConversations", () => {
     const result = await compactConversation(
       [...turns, rawTurn(9, words(40))],
       { thresholdTokens: 30, keepRecentTokens: 5 },
-      { queue: model.queue }
+      { timezone: "Etc/UTC", queue: model.queue }
     )
     expect(result.compacted).toBe(true)
     expect(fixture.store.searchConversations("zebrafish")).toEqual(before)
@@ -410,7 +433,7 @@ describe("source tags", () => {
     await compactConversation(
       fixture.store.getTurns("c1"),
       { thresholdTokens: 10, keepRecentTokens: 20 },
-      { queue: summarizingModel("S").queue }
+      { timezone: "Etc/UTC", queue: summarizingModel("S").queue }
     )
     await fixture.store.putDigest(
       "c1",

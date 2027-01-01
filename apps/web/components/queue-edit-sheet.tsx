@@ -3,7 +3,6 @@
 import * as React from "react"
 
 import type { AccessConfirm } from "@eido/schemas"
-import { Alert, AlertDescription, AlertTitle } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { FieldGroup, FieldLegend, FieldSet } from "@eido/ui/components/field"
 import {
@@ -24,10 +23,11 @@ import {
   hasEdits,
 } from "@/lib/queue/edit"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
-import { TAP_EFFECT } from "@/lib/approval/sign"
+import { tapEffect } from "@/lib/approval/sign"
 import { actOf } from "@/lib/queue/acts"
 import { QueueEditField } from "@/components/queue-edit-fields"
 import { useUnsavedWork } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import { type ChoiceLoad, loadChoices } from "@/lib/queue/edit-choices"
 import { describeKind } from "@/lib/today"
 
@@ -63,6 +63,7 @@ function useChoices(fields: readonly EditField[]) {
 /** The editor's form: fields, what a tap does, the gate's refusal and the buttons. */
 export function QueueEditForm({
   intentId,
+  kind,
   payload,
   strength,
   why,
@@ -72,6 +73,7 @@ export function QueueEditForm({
   onCancel,
 }: {
   intentId: string
+  kind: string
   payload: string
   strength: AccessConfirm
   /** What the card says over its action: this one signs too, and covers the card. */
@@ -136,15 +138,15 @@ export function QueueEditForm({
           )}
         </FieldGroup>
         {strength === "tap" ? (
-          <p className="text-sm text-muted-foreground">{TAP_EFFECT}</p>
+          <p className="text-sm text-muted-foreground">{tapEffect([kind])}</p>
         ) : null}
         {refusal ? (
-          <Alert variant="destructive">
-            <AlertTitle>{refusal.message}</AlertTitle>
+          <ProblemLine>
+            {refusal.message}
             {refusal.detail ? (
-              <AlertDescription>{refusal.detail}</AlertDescription>
+              <span className="block"> {refusal.detail}</span>
             ) : null}
-          </Alert>
+          </ProblemLine>
         ) : null}
         {refusal?.retry ? (
           <Button
@@ -168,11 +170,11 @@ export function QueueEditForm({
         ) : null}
       </div>
       {why === undefined ? null : <div className="px-6 pt-4">{why}</div>}
-      <SheetFooter className="flex-row justify-end">
+      <SheetFooter className="flex-col-reverse sm:flex-row sm:justify-end">
         <Button
           type="button"
           variant="ghost"
-          className="min-h-11 flex-1 sm:flex-none"
+          className="min-h-11"
           disabled={busy}
           onClick={onCancel}
         >
@@ -182,7 +184,7 @@ export function QueueEditForm({
           type="submit"
           strength={strength}
           action={verb}
-          className="min-h-11 flex-[2] sm:flex-none"
+          className="min-h-11"
           busy={busy}
           disabled={!changed || locked}
         />
@@ -233,6 +235,7 @@ export function QueueEditSheet({
         </SheetHeader>
         <QueueEditForm
           intentId={intentId}
+          kind={kind}
           payload={payload}
           strength={strength}
           why={why}

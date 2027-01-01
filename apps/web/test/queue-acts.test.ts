@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest"
-import { actOf, askedText, waitsBecause, whoAsked } from "../lib/queue/acts"
+import {
+  actOf,
+  askedBriefly,
+  askedText,
+  waitsBecause,
+  whoAsked,
+} from "../lib/queue/acts"
 import { FULL_INTENTS } from "./fixtures/approvals"
 
 const act = (kind: string, rest: object) => {
@@ -15,19 +21,21 @@ describe("actOf", () => {
     Object.entries({
       "email.send": [
         "Send",
-        "dana@yard.example.invalid and 1 more",
+        // To, Cc and Bcc.
+        "4 people",
         "Sent",
         true,
       ],
-      "email.reply": ["Send", "office@yard.example.invalid", "Sent", true],
+      "email.reply": ["Send", "2 people", "Sent", true],
       "email.forward": ["Forward", "books@example.invalid", "Forwarded", true],
       "email.draft": ["Save draft", "Drafts", "Saved in Drafts", false],
       "email.label": ["Label", "Gmail", "Labelled", false],
       "email.archive": ["Archive", "Gmail", "Archived", false],
       "email.markRead": ["Mark unread", "Gmail", "Marked unread", false],
+      "email.sort": ["Clear", "Gmail", "Cleared", false],
       "email.trash": ["Move to trash", "Gmail", "Moved to trash", false],
       "email.untrash": ["Restore", "Gmail", "Restored", false],
-      "messages.send": ["Send", "+15550100", "Sent", true],
+      "messages.send": ["Send", "Sam Rivera", "Sent", true],
       "calendar.create": [
         "Add and invite",
         "guest@yard.example.invalid",
@@ -80,6 +88,19 @@ describe("actOf", () => {
   test("words follow the payload where it leaves something out", () => {
     expect(act("email.archive", { args: {} })[1]).toBe("Your mailbox")
     expect(act("email.markRead", { args: { read: true } })[0]).toBe("Mark read")
+    // Mail that only gets a label or is marked read stays where it is.
+    expect(
+      act("email.sort", {
+        connector: "gmail",
+        args: {
+          listSha256: "ab".repeat(32),
+          count: 3,
+          groups: [
+            { name: "Later", count: 3, change: { to: "stay", read: true } },
+          ],
+        },
+      })
+    ).toEqual(["Update", "Gmail", "Updated", false])
     expect(act("calendar.create", { args: { guests: [] } })).toEqual([
       "Add",
       "Your calendar",
@@ -88,6 +109,18 @@ describe("actOf", () => {
     ])
     expect(act("calendar.edit", { args: {} })[1]).toBe("Your calendar")
     expect(act("file.delete", { args: {} })[1]).toBe("Your folder")
+  })
+
+  test("the line counts each person once, and names one who is alone", () => {
+    const to = (args: object, kind = "email.send") => act(kind, { args })[1]
+    expect(to({ to: ["a@x.invalid"], cc: ["a@x.invalid"] })).toBe("a@x.invalid")
+    expect(to({ to: ["a@x.invalid"], bcc: ["b@x.invalid"] })).toBe("2 people")
+    expect(to({ to: "a@x.invalid" }, "messages.send")).toBe("a@x.invalid")
+    const guests = ["a@x.invalid", "b@x.invalid", "c@x.invalid"]
+    expect(act("calendar.create", { args: { guests } }).slice(1, 3)).toEqual([
+      "3 people",
+      "Invited a@x.invalid and 2 more",
+    ])
   })
 
   test("a kind this version does not know is approved by its own name", () => {
@@ -109,6 +142,17 @@ test("who asked comes from what the gate says about the proposal", () => {
   expect(whoAsked({ origin: "reactive" })).toBe("You asked")
   expect(whoAsked({ origin: "proactive" })).toBe("eido suggests it")
   expect(whoAsked({ origin: "task" })).toBe("eido suggests it")
+  expect(
+    whoAsked({ origin: "task", routine: { id: "note", name: "Note" } })
+  ).toBe("Your routine asked")
+})
+
+test("a row says when only for what was asked before today", () => {
+  const now = new Date("2026-10-18T12:00:00")
+  const at = (createdAt: string) =>
+    askedBriefly({ origin: "reactive", createdAt }, now)
+  expect(at("2026-10-18T09:04:00")).toBe("You asked")
+  expect(at("2026-10-17T09:04:00")).toMatch(/^You asked, yesterday, 9:04\sAM$/)
 })
 
 test("each kind says why it waits, and one without a reason of its own that the owner approves it", () => {
@@ -119,6 +163,7 @@ test("each kind says why it waits, and one without a reason of its own that the 
   expect(waitsBecause("calendar.delete")).toBe(
     "Guests may be told that it is cancelled."
   )
+  expect(waitsBecause("email.sort")).toBe("It changes many emails at once.")
   expect(waitsBecause("things.add_todo")).toBe(
     "You approve this kind of change yourself."
   )

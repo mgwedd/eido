@@ -1,39 +1,36 @@
 // @vitest-environment happy-dom
+import type { GateMessagesConversations } from "@eido/schemas"
 import { vi } from "vitest"
 import {
-  MessagesPickerBody,
+  MessagesPicker,
   MessagesPickerView,
-  type PickerState,
 } from "../components/messages-picker-view"
 import { clearMessagesDraft, saveMessagesDraft } from "@/lib/messages-draft"
-import { entries, now, pendingDraft, signedList } from "./fixtures/messages"
+import {
+  data,
+  many,
+  now,
+  pendingDraft,
+  ruleDraft,
+  signedList,
+} from "./fixtures/messages"
 import { describeStates } from "./render-states"
 import { waitUntil } from "./wait-until"
 
 const noop = () => undefined
 
-const body =
-  (state: PickerState, compact = false) =>
+const picker =
+  (over: Partial<React.ComponentProps<typeof MessagesPicker>> = {}) =>
   () => (
-    <MessagesPickerBody
-      state={state}
-      compact={compact}
+    <MessagesPicker
+      data={data}
       now={now}
-      onToggle={noop}
-      onRetry={noop}
+      onDraft={noop}
+      onNames={noop}
       onReview={noop}
+      {...over}
     />
   )
-
-const ready = (over: Partial<Extract<PickerState, { status: "ready" }>> = {}) =>
-  ({
-    status: "ready",
-    entries: entries.conversations,
-    selected: new Set(signedList.conversations),
-    pending: false,
-    saved: false,
-    ...over,
-  }) satisfies PickerState
 
 /** The page against a reader that answers `response`; the row waits until the list left loading. */
 function reader(response: () => Response) {
@@ -50,7 +47,11 @@ const loaded = (container: HTMLElement) =>
     "the picker never left loading"
   )
 
-describeStates("Messages conversation picker", [
+const CHANGES = '[data-region="messages-changes"]'
+const everyone = many(1500)
+const unnamed: GateMessagesConversations = { ...data, contacts: "not_asked" }
+
+describeStates("Messages picker", [
   {
     state: "loading",
     render: () => <MessagesPickerView />,
@@ -60,7 +61,7 @@ describeStates("Messages conversation picker", [
   },
   {
     state: "empty",
-    render: () => reader(() => Response.json({ conversations: [] })),
+    render: () => reader(() => Response.json({ ...data, conversations: [] })),
     settle: loaded,
     role: "status",
     message: "No conversations on this Mac.",
@@ -77,7 +78,7 @@ describeStates("Messages conversation picker", [
     settle: loaded,
     role: "alert",
     message:
-      "The Messages reader has no Full Disk Access. Turn it on in System Settings › Privacy & Security on the Mac.",
+      "Full Disk Access is missing. Turn on eido-messages-reader on the Mac, in System Settings › Privacy & Security.",
   },
   {
     state: "reader unreachable",
@@ -91,64 +92,79 @@ describeStates("Messages conversation picker", [
   },
   {
     state: "populated, nothing changed",
-    render: body(ready()),
+    render: picker(),
     role: "status",
-    selector: '[data-region="messages-changes"]',
+    selector: CHANGES,
     message: "No changes",
   },
   {
     state: "populated, with changes",
-    render: body(
-      ready({ selected: new Set(["chat-0001", "chat-0002", "chat-0006"]) })
-    ),
+    render: picker({ draft: pendingDraft }),
     role: "status",
-    selector: '[data-region="messages-changes"]',
-    message: "2 to add · 1 to remove",
+    selector: CHANGES,
+    message: "2 to open · 1 to close",
   },
   {
-    state: "populated on a phone",
-    render: body(ready({ selected: new Set(["chat-0001"]) }), true),
+    state: "the rule turned on",
+    render: picker({ draft: ruleDraft }),
     role: "status",
-    selector: '[data-region="messages-changes"]',
-    message: "0 to add · 1 to remove",
+    selector: CHANGES,
+    message: "3 to open · 1 to close",
   },
   {
-    state: "pending",
-    render: body(
-      ready({ selected: new Set(pendingDraft.conversations), pending: true })
-    ),
+    state: "only the rule changes",
+    render: picker({
+      data: {
+        ...data,
+        allowlist: { conversations: ["chat-friend"] },
+        conversations: data.conversations.filter(
+          (entry) => entry.conversation.guid === "chat-friend"
+        ),
+      },
+      draft: { conversations: [], everyoneWrittenTo: true },
+    }),
     role: "status",
-    selector: '[data-slot="alert-title"]',
-    message: "Not saved yet",
+    selector: CHANGES,
+    message: "Only the rule changes",
   },
   {
-    state: "pending change summary",
-    render: body(
-      ready({ selected: new Set(pendingDraft.conversations), pending: true })
-    ),
+    state: "more people than eido reads at once",
+    render: picker({
+      data: everyone,
+      draft: { conversations: [], everyoneWrittenTo: true },
+    }),
     role: "status",
-    selector: '[data-slot="alert-description"]',
-    message: "2 to add · 1 to remove",
+    selector: CHANGES,
+    message: "1000 to open",
   },
   {
-    state: "pending from the kept draft",
+    state: "names could not be asked for",
+    render: picker({ data: unnamed, names: "failed" }),
+    role: "alert",
+    message: "Could not ask for names. Try again.",
+  },
+  {
+    state: "a kept edit after a reload",
     render: () => {
       saveMessagesDraft(pendingDraft)
-      return reader(() => Response.json(entries))
+      return reader(() => Response.json(data))
     },
     settle: async (container) => {
       await loaded(container)
       clearMessagesDraft()
     },
     role: "status",
-    selector: '[data-slot="alert-description"]',
-    message: "2 to add · 1 to remove",
+    selector: CHANGES,
+    message: "2 to open · 1 to close",
   },
   {
-    state: "saved",
-    render: body(ready({ saved: true })),
+    state: "nothing chosen yet",
+    render: picker({
+      data: { ...data, allowlist: { conversations: [] } },
+      draft: signedList,
+    }),
     role: "status",
-    selector: '[data-region="messages-saved"]',
-    message: "Saved.",
+    selector: CHANGES,
+    message: "2 to open",
   },
 ])

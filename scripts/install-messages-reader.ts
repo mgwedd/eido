@@ -1,8 +1,10 @@
 // Builds the Messages reader (apps/helper), installs it under the stack directory, loads its
 // LaunchAgent (com.eido.messages.reader) and walks the owner through the Full Disk Access grant
-// (#1381, ADR 0017, "Amendment: the login stack"; infra/connectors.md, "Messages").
+// and the optional Contacts one (#1381, ADR 0017, "Amendment: the login stack"; infra/connectors.md,
+// "Messages").
 // Usage: pnpm install:messages-reader (which loads infra/ts-hooks.ts, so @eido/schemas resolves)
-// macOS ties the grant to the exact binary, so an unchanged build leaves the installed copy alone.
+// macOS ties the grant to the exact binary, so an unchanged build leaves the installed copy alone, and
+// a reader that already runs it is not restarted.
 // The stack finds the installed reader by itself: nothing goes into stack.env.
 import { execFile, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -20,21 +22,24 @@ import {
 import { homedir, userInfo } from "node:os"
 import path from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
-import { parseEnv } from "node:util"
-import { agentLayout } from "../infra/stack/agent.ts"
 import { loginReaderBinary, loginReaderSocket } from "../infra/stack/config.ts"
 import type { EventKitAgentDeps } from "../infra/stack/eventkit-helper-agent.ts"
 import {
   kickstartReaderArgs,
   loadMessagesReaderAgent,
   readerAccess,
+  readerAgentIsCurrent,
+  readerContacts,
   type ReaderAccess,
 } from "../infra/stack/messages-reader-agent.ts"
 import {
+  askReaderContacts,
   queryReaderDoctor,
   type ReaderReply,
 } from "../infra/stack/messages-reader-client.ts"
-import { escapeXml } from "../infra/llama/launchd.ts"
+import { recordHelperSource } from "../infra/stack/helper-source.ts"
+import { stackEffects } from "../infra/stack/effects.ts"
+import { isPlaneSplit, sourceRoot, stackCommand } from "./helper-install.ts"
 
 export const FULL_DISK_ACCESS_PANE =
   "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
@@ -46,6 +51,8 @@ export const GRANT_POLL_MS = 15_000
 /** How long a freshly started reader has to open its socket. */
 const START_TRIES = 10
 const START_POLL_MS = 500
+/** Each try waits up to 20 seconds in the reader for the owner to answer the prompt. */
+const CONTACTS_TRIES = 3
 /** `connect messages` needs the gate, which a restarted stack starts in the background. */
 const CONNECT_TRIES = 5
 const CONNECT_POLL_MS = 3_000
@@ -80,12 +87,16 @@ export function installReaderBinary(
 export type InstallDeps = {
   agent: EventKitAgentDeps
   env: Readonly<Record<string, string | undefined>>
-  repoRoot: string
+  /** Whether the plane runs the gate; throws when the stack's settings cannot be read. */
+  split: () => boolean
   /** Builds the reader and returns the built binary's path. */
   build: () => string
   doctor: (socketPath: string) => Promise<ReaderReply>
+  askContacts: (socketPath: string) => Promise<ReaderReply>
   /** Runs `infra/stack/bin.ts` with these arguments and returns its exit code. */
   stack: (args: readonly string[]) => number
+  /** Records which sources the installed binary was built from (helper-source.ts). */
+  record: (binary: string) => void
   out: (line: string) => void
 }
 
@@ -129,19 +140,43 @@ async function grant(
   return access
 }
 
-/** Restarts the login agent's stack when it runs this checkout, so the gate learns of the reader. */
-function restartStack(deps: InstallDeps): void {
-  const plist = deps.agent.files.read(agentLayout(deps.agent.home).plistPath)
-  const entry = escapeXml(`${deps.repoRoot}/infra/stack/supervisor-main.ts`)
-  if (plist?.includes(entry) !== true) {
-    deps.out("Run pnpm stack:restart so the gate picks the reader up.")
-    return
+/** Offers names from Contacts. Whatever the owner answers, texts work without them. */
+async function offerNames(
+  deps: InstallDeps,
+  socketPath: string
+): Promise<void> {
+  let contacts = readerContacts(await deps.doctor(socketPath))
+  if (contacts === "not_asked") {
+    deps.out(
+      "macOS now asks for Contacts, so Eido can show names beside numbers. This is optional."
+    )
+    for (
+      let tries = 0;
+      contacts === "not_asked" && tries < CONTACTS_TRIES;
+      tries++
+    )
+      contacts = readerContacts(await deps.askContacts(socketPath))
   }
-  if (deps.stack(["restart"]) !== 0)
-    deps.out("The restart failed. Run pnpm stack:restart before going on.")
+  if (contacts === "not_asked")
+    deps.out("No names for now. You can still answer the macOS question.")
+  else if (contacts !== "granted")
+    deps.out(
+      "No names. To add them, turn on eido-messages-reader in System Settings > Privacy & Security > Contacts."
+    )
 }
 
-async function connect(deps: InstallDeps): Promise<boolean> {
+/** The stack finds the reader by its place, so the gate only has to start again. */
+function reloadStack(deps: InstallDeps): void {
+  if (deps.stack(["reload"]) !== 0)
+    deps.out("eido did not start again. Run pnpm stack:doctor before going on.")
+}
+
+/** `running`: the stack was not restarted, so a gate that does not know the reader yet still must be. */
+async function connect(deps: InstallDeps, running: boolean): Promise<boolean> {
+  if (running) {
+    if (deps.stack(["gate", "connect", "messages"]) === 0) return true
+    reloadStack(deps)
+  }
   for (let tries = 1; ; tries++) {
     if (deps.stack(["gate", "connect", "messages"]) === 0) return true
     if (tries >= CONNECT_TRIES) return false
@@ -159,28 +194,34 @@ export async function installMessagesReader(
   const stackDir =
     env.EIDO_STACK_DIR ??
     path.join(agent.home, "Library/Application Support/eido-dev")
-  const settings = parseEnv(
-    agent.files.read(path.join(stackDir, "stack.env")) ?? ""
-  )
-  if ((env.EIDO_STACK_PLANE ?? settings.EIDO_STACK_PLANE) === "split")
+  if (deps.split())
     throw new Error(
       "EIDO_STACK_PLANE=split: the plane installs the reader (infra/plane-split.md, --messages-reader)"
     )
+  const binary = loginReaderBinary(stackDir)
+  if (existsSync(binary))
+    out("If the reader changed, macOS needs Full Disk Access for it again.")
   const source = deps.build()
   // Before the binary exists, so a gate that restarts meanwhile can check the socket's directory.
   agent.files.ensurePrivateDir(path.join(stackDir, "run"))
   agent.files.ensurePrivateDir(path.join(stackDir, "run", "messages-reader"))
-  const binary = loginReaderBinary(stackDir)
   const result = installReaderBinary(source, binary)
+  deps.record(binary)
   out(`${result}: ${binary}`)
   if (result === "replaced")
     out(
-      "The build changed, so macOS drops the old Full Disk Access grant. If the switch still shows on, remove the entry and add it again."
+      "The reader changed. If its Full Disk Access switch still shows on, remove the entry and add it again."
     )
-  await loadMessagesReaderAgent(agent, stackDir)
-  restartStack(deps)
-
   const socketPath = loginReaderSocket(path.join(stackDir, "run"))
+  const running =
+    result === "unchanged" &&
+    readerAgentIsCurrent(agent, stackDir) &&
+    readerAccess(await deps.doctor(socketPath)) !== "unreachable"
+  if (!running) {
+    await loadMessagesReaderAgent(agent, stackDir)
+    reloadStack(deps)
+  }
+
   let access = await askReader(deps, socketPath)
   if (access === "no_full_disk_access")
     access = await grant(deps, binary, socketPath)
@@ -199,7 +240,8 @@ export async function installMessagesReader(
     return 1
   }
   out("The reader can read Messages.")
-  if (!(await connect(deps))) {
+  await offerNames(deps, socketPath)
+  if (!(await connect(deps, running))) {
     out("Then run: pnpm stack:gate connect messages")
     return 1
   }
@@ -207,7 +249,9 @@ export async function installMessagesReader(
   return 0
 }
 
-function installDeps(repoRoot: string): InstallDeps {
+function installDeps(checkout: string): InstallDeps {
+  const stack = stackEffects()
+  const repoRoot = sourceRoot(checkout, stack)
   const pkg = path.join(repoRoot, "apps/helper")
   return {
     agent: {
@@ -242,7 +286,7 @@ function installDeps(repoRoot: string): InstallDeps {
       },
     },
     env: process.env,
-    repoRoot,
+    split: () => isPlaneSplit(stack),
     build: () => {
       const build = spawnSync(
         "swift",
@@ -261,16 +305,10 @@ function installDeps(repoRoot: string): InstallDeps {
       return path.join(pkg, ".build/release/eido-messages-reader")
     },
     doctor: (socketPath) => queryReaderDoctor(socketPath),
-    stack: (args) =>
-      spawnSync(
-        process.execPath,
-        [
-          "--disable-warning=ExperimentalWarning",
-          path.join(repoRoot, "infra/stack/bin.ts"),
-          ...args,
-        ],
-        { cwd: repoRoot, stdio: "inherit" }
-      ).status ?? 1,
+    askContacts: askReaderContacts,
+    stack: stackCommand(checkout),
+    record: (binary) =>
+      recordHelperSource(binary, repoRoot, "eido-messages-reader"),
     out: (line) => console.log(line),
   }
 }

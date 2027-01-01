@@ -33,6 +33,11 @@ enum UpdateWords {
         }
     }
 
+    /// What it cost, where the Mac's own words for it are not there. Nil when nothing was lost.
+    static func cost(_ last: EidoUpdate.Last) -> String? {
+        last.lost == true ? "What you asked, added or changed in the app while the new version ran was not kept." : nil
+    }
+
     static func mark(_ result: String) -> SetupMark {
         switch result {
         case "installed", "nothing_changed": .so
@@ -56,6 +61,13 @@ enum UpdateWords {
     /// `updates.last/went-back`.
     static func problem(_ check: String, _ code: String, in problems: [SetupProblem]) -> SetupProblem? {
         problems.first { $0.check == check && $0.code == code.replacingOccurrences(of: "_", with: "-") }
+    }
+
+    /// That this very version did not work here before. Nil when it did not.
+    static func lastTime(_ update: EidoUpdate) -> String? {
+        guard let offer = update.offer else { return nil }
+        let known = update.last.map { $0.commit == offer.commit && $0.result == "went_back" } ?? false
+        return known || update.wentBackFrom == offer.commit ? "eido went back from this version last time." : nil
     }
 
     /// The news in its three groups, without the empty ones. A kind this app does not know comes last.
@@ -86,6 +98,7 @@ enum UpdateWords {
             "Your Mac prepared something other than what was shown, so nothing was signed. Check what is shown now, then try again."
         case .cancelled: "Not approved. Nothing was installed."
         case .refused("not_found"): "Your Mac no longer offers this version. Look again."
+        case .refused("stale"): "The approval waited too long, or another one was asked for. Nothing was installed. Try again."
         case .refused("busy"): "An update or a restart is already running on your Mac."
         case .refused("unsupported_platform"): "eido can't update itself from here on this Mac."
         case .refused("supervisor_unavailable"):

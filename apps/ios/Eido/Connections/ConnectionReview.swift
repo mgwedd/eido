@@ -49,52 +49,38 @@ struct ConnectionReview: Equatable, Sendable {
     let kept: [ChangeLine]
     let new: [ChangeLine]
     let gone: [ChangeLine]
-    /// Where a paused connection may go and what it signs in for, listed from the rules themselves
-    /// where the gate named only the tools that changed. Empty when it listed all that differs.
-    let places: [ChangeLine]
-    /// The gate listed all that differs. Otherwise only the names of the tools are known.
-    let isWhole: Bool
 
-    /// The change the gate reports for a connection, as the owner sees it.
+    /// The change the gate reports for a connection: every line that differs, and the hash of the
+    /// rules those lines are true of.
     struct Change: Equatable, Sendable {
-        let added: [String]
-        let removed: [String]
-        /// The rules that the lists describe, when they hold every line that differs. Not set when a
-        /// paused connection's lists are only the names of its tools.
-        let payloadHash: String?
+        let update: Connector.Update
         let isPaused: Bool
 
+        /// Nil when nothing changed, and when the Mac has no new rules that fit yet.
         init?(_ connector: Connector) {
+            guard let update = connector.difference else { return nil }
+            self.update = update
             isPaused = connector.pausedByChange != nil
-            if let update = connector.difference {
-                let lines = ManifestFacts.changes(added: update.added, removed: update.removed)
-                added = lines.added
-                removed = lines.removed
-                payloadHash = update.manifestHash
-            } else if let drift = connector.pausedByChange {
-                added = drift.added
-                removed = drift.removed
-                payloadHash = nil
-            } else {
-                return nil
-            }
         }
 
         /// True when `rules` are this connection's, hold everything that is new, and nothing that is gone.
         func describes(_ rules: JSONValue, of connector: String) -> Bool {
-            guard rules["name"]?.string == connector, let facts = ManifestFacts.of(rules),
-                  let allowed = payloadHash == nil ? ConnectionReview.tools(rules) : facts
-            else { return false }
-            return added.allSatisfy { allowed.contains($0) } && !removed.contains { allowed.contains($0) }
+            guard rules["name"]?.string == connector, let facts = ManifestFacts.of(rules) else { return false }
+            return update.added.allSatisfy { facts.contains($0) } && !update.removed.contains { facts.contains($0) }
         }
     }
 
-    /// Said when neither list has a line. Only a gate that listed all that differs can say that
-    /// nothing it may do does.
-    var unchanged: String {
-        isWhole
-            ? "Nothing it can do changed, only its version or its description."
-            : "The names of its tools are the same. Your Mac doesn't say what else changed, so read all of it below."
+    /// Said when neither list has a line.
+    static let unchanged = "Nothing it may do changes, only its version."
+
+    /// Said of a paused connection whose new rules the Mac does not have, which leaves nothing to allow.
+    static let noSetUp = "eido has no set-up that fits this yet, so there is nothing to allow."
+
+    /// What is known of such a connection: the names of its tools.
+    static func named(_ drift: Connector.Drift) -> [String] {
+        [("New tools", drift.added), ("Tools that are gone", drift.removed)].compactMap { title, tools in
+            tools.isEmpty ? nil : "\(title): \(tools.map(tool).joined(separator: ", "))"
+        }
     }
 
     static func path(_ connector: String) -> String {
@@ -103,7 +89,7 @@ struct ConnectionReview: Equatable, Sendable {
 
     static func expected(_ change: Change, of connector: String) -> ExpectedControl {
         ExpectedControl(
-            purpose: "manifest.pin", target: connector, payloadHash: change.payloadHash,
+            purpose: "manifest.pin", target: connector, payloadHash: change.update.manifestHash,
             allows: { change.describes($0, of: connector) })
     }
 
@@ -111,28 +97,17 @@ struct ConnectionReview: Equatable, Sendable {
         self.connector = connector
         self.control = control
         isPaused = change.isPaused
-        isWhole = change.payloadHash != nil
         let operations = control.payload["operations"]?.items ?? []
-        let isNew = Set(change.added)
+        let isNew = Set(change.update.added)
         // What stays is signed too, so what it does and when eido asks is shown with it.
         kept = operations.compactMap { operation in
             guard let name = operation["name"]?.string, !isNew.contains(name) else { return nil }
             return Self.line(name, operation: operation)
         }
-        new = change.added.map { line in
+        new = change.update.added.map { line in
             Self.line(line, operation: operations.first { $0["name"]?.string == line })
         }
-        gone = change.removed.map { Self.line($0, operation: nil) }
-        var listed: Set<String> = []
-        places = (isWhole ? [] : ManifestFacts.places(control.payload) ?? [])
-            .filter { listed.insert($0).inserted }.map { Self.line($0, operation: nil) }
-    }
-
-    /// The names of the tools in a connection's rules. Nil when they are not rules.
-    static func tools(_ rules: JSONValue) -> Set<String>? {
-        guard let operations = rules["operations"]?.items else { return nil }
-        let names = operations.compactMap { $0["name"]?.string }
-        return names.count == operations.count ? Set(names) : nil
+        gone = change.update.removed.map { Self.line($0, operation: nil) }
     }
 
     private static func line(_ line: String, operation: JSONValue?) -> ChangeLine {
@@ -162,6 +137,10 @@ struct ConnectionReview: Equatable, Sendable {
     }
 }
 
+/// Body of `POST /api/gate/connector-settings/:connector/repin` (`GateRepinPrepare`): the rules whose
+/// changes are listed. The gate puts no others up to be signed.
+private struct RepinAsk: Encodable, Sendable { let manifestHash: String }
+
 /// `{connector, manifestHash}`: the rules that now hold.
 struct RepinAnswer: Decodable, Equatable, Sendable {
     let connector: String
@@ -169,11 +148,12 @@ struct RepinAnswer: Decodable, Equatable, Sendable {
 }
 
 extension ControlApproval {
-    /// Prepares the new rules and checks that they are exactly the change on screen.
+    /// Prepares the new rules and checks here that they are exactly the change that was listed: their
+    /// text hashes to what the list named, and holds every line of it.
     func review(_ connector: Connector) async throws -> ConnectionReview {
         guard let change = ConnectionReview.Change(connector) else { throw ControlProblem.refused("not_found") }
         let control = try await prepare(
-            ConnectionReview.path(connector.name),
+            ConnectionReview.path(connector.name), body: RepinAsk(manifestHash: change.update.manifestHash),
             expected: ConnectionReview.expected(change, of: connector.name))
         return ConnectionReview(connector: connector.name, change: change, control: control)
     }

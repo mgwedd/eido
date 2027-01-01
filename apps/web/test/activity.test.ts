@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
 import {
+  actorWords,
   chainBrokenMessage,
   entryConnector,
   entryTitle,
@@ -8,6 +9,7 @@ import {
   groupByDay,
   intentHref,
   intentIdOf,
+  latestDeeds,
   loadAudit,
   loadChain,
   loadHistory,
@@ -67,6 +69,25 @@ describe("row view-model", () => {
     expect(formatAction("some_new.thing_done")).toBe("Some new thing done")
   })
 
+  test.each([
+    ["routines.changed", "You changed your routines", "normal"],
+    ["routine.proposed", "A routine suggested a change", "normal"],
+    [
+      "routine.refused.rules",
+      "A step of a routine did not run: your rules do not let it be done",
+      "refused",
+    ],
+    ["routine.suggested", "Claude suggested a routine", "normal"],
+    [
+      "routine.suggestion_declined",
+      "You turned down a routine Claude suggested",
+      "normal",
+    ],
+  ])("%s reads in plain words", (action, words, kind) => {
+    expect(formatAction(action)).toBe(words)
+    expect(rowKind(action)).toBe(kind)
+  })
+
   test("entryTitle prefers the gate's sentence to the action's label", () => {
     const row = entry(5, { action: "execute" })
     expect(entryTitle(row)).toBe("Did what was approved or allowed")
@@ -79,9 +100,35 @@ describe("row view-model", () => {
     const of = (action: string, target: string) =>
       entryConnector(entry(5, { action, target }))
     expect(of("connector.disabled_auth_failed", "gmail")).toBe("Gmail")
-    expect(of("egress_allowed.failed.503", "simplefin")).toBe("SimpleFIN")
+    expect(of("egress_allowed.failed.503", "simplefin")).toBe("Bank")
     expect(of("things.read.lists", "things")).toBeNull()
     expect(of("execute", INTENT_ID)).toBeNull()
+  })
+
+  test("invariant: an AI outside eido asked, or refused, for the owner's question is never something eido did on its own", () => {
+    for (const displayActor of ["you", "auto", "gate"] as const) {
+      const asked = entry(5, {
+        action: "inference.remote",
+        displayActor,
+        description: "Did not ask an outside AI",
+      })
+      expect(actorWords(asked)).toBe("for your question")
+      expect(latestDeeds([asked], "auto")).toEqual([])
+      expect(latestDeeds([asked], "you")).toEqual([asked])
+    }
+    expect(actorWords(entry(6, { displayActor: "auto" }))).toBe(
+      "eido on its own"
+    )
+  })
+
+  test("entryConnector names the model outside eido that was asked", () => {
+    const asked = (target: string) =>
+      entryConnector(entry(5, { action: "inference.remote", target }))
+    expect(asked("anthropic")).toBe("Anthropic")
+    expect(asked("apple")).toBe("Apple’s model")
+    // Rows from before the rules hold the kind of work, which is nobody's name.
+    expect(asked("ask.plan")).toBeNull()
+    expect(asked("claude")).toBeNull()
   })
 
   test("formatDayTime says the day in words when it is near, and the year when it is another", () => {

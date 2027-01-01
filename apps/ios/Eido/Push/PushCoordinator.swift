@@ -200,6 +200,7 @@ final class PushCoordinator {
         case .recoveryStarted: open(ThingRef(.recovery))
         case .executionNotRun: open(ThingRef(.done))
         case .connectorStopped: open(ThingRef(.connections))
+        case .routineResult, .routineNotRun: open(ThingRef(.routines))
         case .manyChanges: open(ThingRef(.done, ["run": event.id]))
         case .approvalWaiting: await openApproval(event)
         }

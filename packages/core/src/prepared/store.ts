@@ -8,6 +8,10 @@ import { writeQueueFor } from "../db/write-queue"
 import { sha256Hex } from "../digest/fingerprint"
 import { INJECTION_REASONS } from "../inference/fence"
 import type { InjectionReason } from "../inference/fence"
+import { stillKnown } from "../memory/known"
+import type { KnownMemories } from "../memory/types"
+import { parseBrief } from "./brief"
+import type { ConversationBrief } from "./brief"
 import { REPLY_PREPARATION_VERSION } from "./prompt"
 
 export type FailureReason = NonNullable<
@@ -31,7 +35,14 @@ export interface StoredPreparation {
   injectionReasons: InjectionReason[]
   /** The thread content it was written for. */
   fingerprint: string
-  /** `preparationKey` of the content, prompt version and model that made it. */
+  /** `preparationKey` of the content, prompt version, model and memories that made it. */
+  key: string
+}
+
+/** What a conversation without an owed reply is about, in the place of a preparation. */
+export interface StoredBrief {
+  brief: ConversationBrief
+  fingerprint: string
   key: string
 }
 
@@ -46,22 +57,45 @@ export interface StoredFailure {
 
 export interface PreparationRow {
   stored?: StoredPreparation
+  brief?: StoredBrief
   failure?: StoredFailure
 }
 
-export const preparationKey = (fingerprint: string, modelId: string): string =>
-  sha256Hex(JSON.stringify([fingerprint, REPLY_PREPARATION_VERSION, modelId]))
+type Memories = KnownMemories["memories"]
 
-function parseResult(
-  value: unknown
-): Pick<StoredPreparation, "preparation" | "injectionReasons"> | undefined {
+/** Without memories the key is what it was before there were any. */
+export const preparationKey = (
+  fingerprint: string,
+  modelId: string,
+  memories: Memories = []
+): string =>
+  sha256Hex(
+    JSON.stringify([
+      fingerprint,
+      REPLY_PREPARATION_VERSION,
+      modelId,
+      ...(memories.length === 0 ? [] : [memories.map(memorySource)]),
+    ])
+  )
+
+const MEMORY_SOURCE = "memory:"
+
+/** A memory in `sources_json`: named with its words, so a changed one is another source. */
+const memorySource = ({ id, text }: Memories[number]): string =>
+  `${MEMORY_SOURCE}${id}:${sha256Hex(text)}`
+
+function parseJson(value: unknown): unknown {
   if (typeof value !== "string") return undefined
-  let parsed: unknown
   try {
-    parsed = JSON.parse(value)
+    return JSON.parse(value)
   } catch {
     return undefined
   }
+}
+
+function parseResult(
+  parsed: unknown
+): Pick<StoredPreparation, "preparation" | "injectionReasons"> | undefined {
   if (
     typeof parsed !== "object" ||
     parsed === null ||
@@ -90,20 +124,22 @@ export function readPreparation(
     .prepare("SELECT * FROM reply_preparations WHERE thread_ref = ?")
     .get(threadRef)
   if (row === undefined) return {}
-  const result = parseResult(row["result_json"])
+  const parsed = parseJson(row["result_json"])
+  const result = parseResult(parsed)
+  const brief =
+    typeof parsed === "object" && parsed !== null && "brief" in parsed
+      ? parseBrief(parsed.brief)
+      : undefined
+  const made = {
+    fingerprint: String(row["fingerprint"]),
+    key: String(row["prepared_key"]),
+  }
   const reason = FAILURE_REASONS.find(
     (known) => known === row["failure_reason"]
   )
   return {
-    ...(result === undefined
-      ? {}
-      : {
-          stored: {
-            ...result,
-            fingerprint: String(row["fingerprint"]),
-            key: String(row["prepared_key"]),
-          },
-        }),
+    ...(result === undefined ? {} : { stored: { ...result, ...made } }),
+    ...(brief === undefined ? {} : { brief: { brief, ...made } }),
     ...(reason === undefined
       ? {}
       : {
@@ -121,16 +157,22 @@ export function readPreparation(
 
 /**
  * Stores a preparation over the thread's row and clears its failure. `sources` are the documents it
- * was written from. False, with nothing stored, when the text of one was purged while the model
- * worked: the preparation would outlive it.
+ * was written from, and `memories` what the owner told eido that shaped it. False, with nothing
+ * stored, when the text of one was purged, or a memory changed or deleted, while the model worked:
+ * the preparation would outlive it.
  */
 export function writePreparation(
   db: DatabaseSync,
   threadRef: string,
-  stored: StoredPreparation,
-  sources: readonly string[]
+  stored: StoredPreparation | StoredBrief,
+  sources: readonly string[],
+  memories: { used: Memories; known: () => KnownMemories } = {
+    used: [],
+    known: () => ({ memories: [] }),
+  }
 ): Promise<boolean> {
   return writeQueueFor(db).run(() => {
+    if (!stillKnown(memories.used, memories.known())) return false
     // Only messages are ever purged; a mail may have no text of its own.
     const purged = db
       .prepare(
@@ -148,11 +190,15 @@ export function writePreparation(
       threadRef,
       stored.fingerprint,
       stored.key,
-      JSON.stringify({
-        preparation: stored.preparation,
-        injectionReasons: stored.injectionReasons,
-      }),
-      JSON.stringify(sources)
+      JSON.stringify(
+        "brief" in stored
+          ? { brief: stored.brief }
+          : {
+              preparation: stored.preparation,
+              injectionReasons: stored.injectionReasons,
+            }
+      ),
+      JSON.stringify([...sources, ...memories.used.map(memorySource)])
     )
     return true
   })
@@ -191,14 +237,33 @@ export function writeFailure(
   })
 }
 
-/** Drops the rows of threads with no open owed reply: answered, dismissed or gone. */
+/** Drops the rows of threads that wait for nothing: answered, dismissed, cleared or gone. */
 export function prunePreparations(
   db: DatabaseSync,
-  owedRefs: readonly string[]
+  waitingRefs: readonly string[]
 ): Promise<void> {
   return writeQueueFor(db).run(() => {
     db.prepare(
       "DELETE FROM reply_preparations WHERE thread_ref NOT IN (SELECT value FROM json_each(?))"
-    ).run(JSON.stringify(owedRefs))
+    ).run(JSON.stringify(waitingRefs))
+  })
+}
+
+/**
+ * Drops every preparation written with a memory that is not in `known` as it was: it was changed
+ * or deleted, and what it shaped goes with it. The thread is then prepared again. Call it when a
+ * memory changes; a run does it first as well, in case eido stopped in between.
+ */
+export function dropStalePreparations(
+  db: DatabaseSync,
+  known: KnownMemories
+): Promise<void> {
+  return writeQueueFor(db).run(() => {
+    db.prepare(
+      `DELETE FROM reply_preparations WHERE EXISTS (
+         SELECT 1 FROM json_each(sources_json)
+         WHERE substr(value, 1, ${String(MEMORY_SOURCE.length)}) = '${MEMORY_SOURCE}'
+           AND value NOT IN (SELECT value FROM json_each(?)))`
+    ).run(JSON.stringify(known.memories.map(memorySource)))
   })
 }

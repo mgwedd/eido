@@ -198,6 +198,7 @@ export async function runEval(options: EvalOptions): Promise<EvalReport> {
     const proposalResult = await proposeIntents(
       { id: testCase.id, text: testCase.request, seed },
       {
+        timezone: "Etc/UTC",
         db,
         queue: createInferenceQueue(client),
         gate: {

@@ -15,8 +15,8 @@ final class ApprovalScriptGate: @unchecked Sendable {
         var confirm: String?
         /// What the gate says beside the payload, as JSON.
         var about: String?
-        /// The sentence of the gate's that warns.
-        var warning: String?
+        /// The sentences of the gate's that warn.
+        var warnings: [String]?
     }
 
     static func mail(_ to: String) -> String {
@@ -39,6 +39,16 @@ final class ApprovalScriptGate: @unchecked Sendable {
     private var original: (status: Int, body: String) = (503, "{}")
     private var waiting: String?
     private var _nonces = 0
+    private var sort: (status: Int, body: String) = (503, "{}")
+    private var senderPage = ""
+
+    /// What the gate reads from the list of an `email.sort`, and the next page of its senders.
+    func answerSort(_ status: Int, _ body: String, next: String = "") {
+        lock.withLock {
+            sort = (status, body)
+            senderPage = next
+        }
+    }
 
     /// What the list answers with, each as its id and the id it was edited from. Unset, it can't be read.
     func waits(_ items: [(id: String, editedFrom: String?)]) {
@@ -76,6 +86,8 @@ final class ApprovalScriptGate: @unchecked Sendable {
             return (decision.status, Data(decision.body.utf8))
         }
         if parts == ["api", "gate", "approvals"], let waiting { return (200, Data(waiting.utf8)) }
+        if parts.last == "senders" { return (200, Data(senderPage.utf8)) }
+        if parts.dropLast() == ["api", "gate", "mail", "sort"] { return (sort.status, Data(sort.body.utf8)) }
         if parts.last == "thread" { return (original.status, Data(original.body.utf8)) }
         guard parts.last == "nonce", parts.count == 5 else { return (404, Data()) }
         if let failure = prepareFails {
@@ -89,7 +101,7 @@ final class ApprovalScriptGate: @unchecked Sendable {
         ]
         if item.injected { body["injection"] = ["reasons": ["hidden-characters"]] }
         if let confirm = item.confirm { body["confirm"] = confirm }
-        if let warning = item.warning { body["warning"] = warning }
+        if let warnings = item.warnings { body["warnings"] = warnings }
         if let about = item.about { body["about"] = try JSONSerialization.jsonObject(with: Data(about.utf8)) }
         return (200, try JSONSerialization.data(withJSONObject: body))
     }
@@ -114,6 +126,8 @@ struct ApprovalModelTests {
         model = ApprovalModel(
             intentId: "intent-1", approver: approver, changed: { changes.increment() }, refused: { false },
             original: { id in try await ApprovalReads.original(id, core: CoreClient(api: api)) },
+            sort: { id in try await ApprovalReads.sort(id, gate: api) },
+            senders: { id, group, offset in try await ApprovalReads.senders(id, group: group, offset: offset, gate: api) },
             clock: { ApprovalFixture.clock }, pause: pause)
     }
 
@@ -127,6 +141,18 @@ struct ApprovalModelTests {
         #expect(t.gate.count("nonce") == 1)
         #expect(t.model.canApprove)
         #expect(t.model.content?.message?.people.first?.address == "a@example.com")
+    }
+
+    @Test("a field card that can't be read is still turned down from the foot")
+    func unreadableField() async throws {
+        let t = try Self()
+        t.gate.put(ApprovalScriptGate.Prepared(
+            kind: "confirm.field", payload: #"{"args":{"field":"party"},"kind":"confirm.field"}"#))
+        await t.model.open()
+        #expect(t.model.step == .ready)
+        #expect(t.model.isUnreadableField)
+        #expect(t.model.canTurnDown)
+        #expect(t.model.isPressable)
     }
 
     @Test("approving signs once and says how it ended")
@@ -384,6 +410,60 @@ struct ApprovalModelTests {
         #expect(t.model.canApprove)
     }
 
+    static let sorting =
+        #"{"args":{"count":3,"groups":[{"change":{"read":true,"to":"archive"},"count":3,"name":"News"}],"listSha256":"x"},"connector":"gmail","kind":"email.sort"}"#
+
+    nonisolated static func sorted(name: String = "News", connector: String = "gmail", senders: String? = nil) -> String {
+        let listed = senders ?? #"[{"address":"a@example.com","count":2}]"#
+        return #"{"intentId":"intent-1","connector":"\#(connector)","groups":[{"name":"\#(name)","count":3,"change":{"to":"archive","read":true},"senders":\#(listed),"senderCount":2,"starred":1}]}"#
+    }
+
+    @Test("clearing an inbox can be approved only once it says who the mail is from")
+    func sortWaitsForSenders() async throws {
+        let t = try Self()
+        t.gate.put(ApprovalScriptGate.Prepared(kind: "email.sort", payload: Self.sorting))
+        await t.model.open()
+        await t.model.sort?.refresh()
+        #expect(t.model.sort?.problem == .failed)
+        #expect(!t.model.canApprove)
+        await t.model.approve()
+        #expect(t.signer.signCount == 0)
+        #expect(t.model.canTurnDown)
+
+        t.gate.answerSort(200, Self.sorted())
+        await t.model.sort?.refresh()
+        #expect(t.model.canApprove)
+        #expect(t.model.sort?.value?.groups.first?.senders.map(\.address) == ["a@example.com"])
+    }
+
+    @Test("senders of a list other than the one on screen never open Approve", arguments: [
+        ApprovalModelTests.sorted(name: "Receipts"), ApprovalModelTests.sorted(connector: "proton"),
+        ApprovalModelTests.sorted(senders: "[]"),
+    ])
+    func sortAboutSomethingElse(answer: String) async throws {
+        let t = try Self()
+        t.gate.put(ApprovalScriptGate.Prepared(kind: "email.sort", payload: Self.sorting))
+        t.gate.answerSort(200, answer)
+        await t.model.open()
+        await t.model.sort?.refresh()
+        #expect(t.model.sort?.value == nil)
+        #expect(!t.model.canApprove)
+    }
+
+    @Test("more senders are added under those on screen")
+    func moreSenders() async throws {
+        let t = try Self()
+        t.gate.put(ApprovalScriptGate.Prepared(kind: "email.sort", payload: Self.sorting))
+        t.gate.answerSort(200, Self.sorted(), next: #"{"senders":[{"address":"","count":1}],"next":null}"#)
+        await t.model.open()
+        await t.model.sort?.refresh()
+        await t.model.moreSenders(group: 0)
+        let group = try #require(t.model.sort?.value?.groups.first)
+        #expect(group.senders.map(ApprovalSort.line) == ["a@example.com \u{00B7} 2 emails", "No sender \u{00B7} 1 email"])
+        let asked = t.gate.transport.requests.last?.url?.query
+        #expect(asked == "group=0&offset=1")
+    }
+
     @Test("the email a forward passes on has to be on screen for a moment before it can go")
     func forwardPause() async throws {
         let t = try Self(pause: .milliseconds(300))
@@ -448,7 +528,13 @@ struct ApprovalModelTests {
         await t.model.approve()
         #expect(t.signer.signCount == 0)
         #expect(t.gate.count("decision") == 0)
-        #expect(t.model.canTurnDown)
+        // Every button under it takes no press yet, Turn down and Edit too.
+        #expect(!t.model.isPressable)
+    }
+
+    @Test("what comes up by itself stands for a second before it takes a press")
+    func aSecond() {
+        #expect(ApprovalPause.usual == .seconds(1))
     }
 
     @Test("approving opens by itself after the pause, and closes again when another payload comes")

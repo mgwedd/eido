@@ -21,6 +21,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@eido/ui/components/tooltip"
+import { NOTHING, ToldLine, type Told } from "@/components/clean/clean-told"
 import { deleteSaved, problem, restoreAnswer } from "@/lib/clean/api"
 import { dayOf, titleOf } from "@/lib/clean/text"
 
@@ -137,7 +138,7 @@ export function CleanAnswer({
   const [restored, setRestored] = React.useState<
     { answer: string; value: GateCleanRestored } | undefined
   >(undefined)
-  const [said, setSaid] = React.useState("")
+  const [told, setTold] = React.useState<Told>(NOTHING)
 
   React.useEffect(() => {
     if (answer.trim() === "") return
@@ -156,8 +157,8 @@ export function CleanAnswer({
           if (controller.signal.aborted) return
           if (outcome.kind === "ok") {
             setRestored({ answer, value: outcome.value })
-            setSaid("")
-          } else setSaid(problem(outcome))
+            setTold(NOTHING)
+          } else setTold({ text: problem(outcome), failed: true })
         },
         () => undefined
       )
@@ -174,7 +175,7 @@ export function CleanAnswer({
   const remove = async (letters: string) => {
     const outcome = await deleteSaved(letters)
     if (outcome.kind === "ok") onShares(outcome.value.shares)
-    else setSaid(problem(outcome))
+    else setTold({ text: problem(outcome), failed: true })
   }
 
   return (
@@ -233,10 +234,13 @@ export function CleanAnswer({
               onClick={() => {
                 navigator.clipboard.writeText(plainAnswer(current.pieces)).then(
                   () => {
-                    setSaid("Copied with your real details in it.")
+                    setTold({ text: "Copied with your real details in it." })
                   },
                   () => {
-                    setSaid("Your browser didn’t allow copying. Try again.")
+                    setTold({
+                      text: "Your browser didn’t allow copying. Try again.",
+                      failed: true,
+                    })
                   }
                 )
               }}
@@ -246,9 +250,13 @@ export function CleanAnswer({
           )}
         </>
       )}
-      <p role="status" className="text-sm empty:hidden">
-        {current?.pick === true ? "Which text was it? Pick it below." : said}
-      </p>
+      <ToldLine
+        told={
+          current?.pick === true && told.failed !== true
+            ? { text: "Which text was it? Pick it below." }
+            : told
+        }
+      />
       {shares !== undefined && shares.length > 0 && (
         <ul aria-label="Saved" className="flex flex-col gap-1">
           {shares.map((share) => (

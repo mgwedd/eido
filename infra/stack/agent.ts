@@ -35,12 +35,22 @@ export function agentLayout(home: string): AgentLayout {
  */
 export const AGENT_ENV_KEYS = ["PATH", "EIDO_STACK_DIR"] as const
 
+/**
+ * PATH without the commands of a package's own packages. pnpm puts those of the checkout first when
+ * it runs a script, and what eido runs must not depend on a checkout that changes under it.
+ */
+export const ownPath = (path: string | undefined): string | undefined =>
+  path
+    ?.split(":")
+    .filter((entry) => !/\/node_modules\/\.bin\/?$/.test(entry))
+    .join(":")
+
 export function agentEnv(
   env: Readonly<Record<string, string | undefined>>
 ): Record<string, string> {
   const picked: Record<string, string> = {}
   for (const key of AGENT_ENV_KEYS) {
-    const value = env[key]
+    const value = key === "PATH" ? ownPath(env[key]) : env[key]
     if (value !== undefined && value !== "") picked[key] = value
   }
   return picked

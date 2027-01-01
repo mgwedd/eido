@@ -16,7 +16,6 @@ export type {
 } from "./pipeline"
 export {
   DEFAULT_MAX_PASSAGES,
-  DEFAULT_PHRASES,
   DEFAULT_WINDOW_CHARS,
   selectCandidatePassages,
 } from "./prefilter"

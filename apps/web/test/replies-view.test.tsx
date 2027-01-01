@@ -9,6 +9,7 @@ import { clearTextDrafts, saveTextDraft } from "../lib/text-draft"
 import { gmail } from "./fixtures/connectors"
 import { NOW, PROPERTY } from "./fixtures/ledger"
 import {
+  ARCHIVE_12,
   archiveIntent,
   boatyard,
   DOCS,
@@ -57,6 +58,7 @@ import {
   waits,
   type Routes,
 } from "./replies-server"
+import { stood } from "./stood"
 import { cardPage, NETWORK_DOWN, refusal, type Asked } from "./thing-harness"
 import { WAITING_TEST_TIMEOUT_MS, waitUntil } from "./wait-until"
 
@@ -147,7 +149,7 @@ describe("who waits", () => {
     expect(page.title()).toBe("3 people wait for a reply")
     expect(names()).toEqual([
       "Kai MercerDinner on Sundayby email, 12 days",
-      "Harbor MarinaWinter storage form, answer by tomorrow, unreadby email, 1 day",
+      "Harbor Marina, unreadanswer by tomorrow, Winter storage formby email, 1 day",
       "Avery QuinnAre you home tonight?by text, today",
     ])
     expect(
@@ -254,7 +256,8 @@ describe("one conversation in the card", () => {
     const server = await card()
     await openRow("Kai Mercer")
     expect(isOpen("Kai Mercer")).toBe("true")
-    expect(line()).toBe("waits")
+    // The row says who. A line is drawn once the reply is sent or stopped.
+    expect(line()).toBeUndefined()
     expect(messages()).toContain("Did you see this?")
     expect(messages()).not.toContain("First hello")
     expect(page.text()).toContain(`To ${KAI}`)
@@ -389,6 +392,9 @@ describe(SEND, () => {
       nonce: "N".repeat(43),
     })
     expect(line()).toBe("so")
+    expect(
+      page.el().querySelector(".motion-safe\\:animate-line-gone")
+    ).not.toBeNull()
     expect(row("Kai Mercer").textContent).toContain("sent")
     expect(page.title()).toBe("2 people wait for a reply")
     expect(page.find(SEND)).toHaveLength(0)
@@ -441,8 +447,12 @@ describe(SEND, () => {
     expect(page.text()).not.toContain(`To ${KAI}`)
     expect(passkey).not.toHaveBeenCalled()
     expect(server.to(DECIDE)).toEqual([])
-    expect(line()).toBe("waits")
+    expect(line()).toBeUndefined()
 
+    // The second half of a double press does not send what only just came up.
+    await page.press(SEND)
+    expect(server.to(DECIDE)).toEqual([])
+    await stood()
     await page.press(SEND)
     await shows(`Sent to ${other}.`)
     expect(server.to(PROPOSE)).toHaveLength(1)
@@ -478,6 +488,7 @@ describe(SEND, () => {
     await shows("Nothing was sent. This goes out from Proton Mail.")
     expect(facts()).toContainEqual(["From", "Proton Mail"])
     expect(passkey).not.toHaveBeenCalled()
+    await stood()
     await page.press(SEND)
     await shows(`Sent to ${KAI}.`)
     expect(server.to(PROPOSE)).toHaveLength(1)
@@ -570,6 +581,9 @@ describe(SEND, () => {
       { intentId: "i-1", decision: "rejected" },
     ])
     expect(field().value).toBe(YES)
+    // It stands where Discard was, so a second press there does nothing yet.
+    expect(isOff(SEND)).toBe(true)
+    await stood()
     expect(isOff(SEND)).toBe(false)
   })
 
@@ -698,7 +712,7 @@ describe(SEND, () => {
       })
     )
     await openRow("Avery Quinn")
-    expect(page.text()).toContain(`To ${TEXT}`)
+    expect(page.text()).toContain(`To Avery Quinn ${TEXT}`)
     await page.press(SEND)
     await shows(`Sent to ${TEXT}.`)
     expect(server.to(PROPOSE)[0]?.body).toMatchObject({ obligationId: 31 })
@@ -714,7 +728,7 @@ describe(SEND, () => {
     })
     await openRow("Kai Mercer")
     expect(page.find(SEND)).toHaveLength(0)
-    expect(page.href("Enroll this device")).toBe(
+    expect(page.href("Set up this device")).toBe(
       `/enroll?next=${encodeURIComponent(`/?open=replies&doc=${DOCS.kai}`)}`
     )
   })
@@ -790,6 +804,31 @@ describe("a reply the gate already holds", () => {
       () => page.el().querySelector("textarea") !== null,
       "never back to writing"
     )
+  })
+
+  test("one that lapsed says why and is the owner's to write again", async () => {
+    await card({
+      ...held("pending"),
+      [NONCE]: Response.json(
+        { code: "lapsed", message: "The conversation moved on." },
+        { status: 409 }
+      ),
+      [HISTORY]: {
+        intentId: "i-1",
+        entries: [
+          {
+            at: "2026-10-18T09:00:00.000Z",
+            from: "pending",
+            to: "rejected",
+            actor: "system",
+            reason: "lapsed_moved_on",
+          },
+        ],
+      },
+    })
+    await openRow("Kai Mercer")
+    await shows("Lapsed. The conversation moved on. Nothing was done.")
+    expect(field().value).not.toBe("")
   })
 
   test("a saved draft says so and leads to it", async () => {
@@ -878,6 +917,10 @@ describe("with nothing prepared", () => {
     act(() => page.find("Retry").at(-1)?.click())
     await page.settle()
     expect(field().value).toBe(YES)
+    // The text came after the press, and is not read yet.
+    expect(isOff(SEND)).toBe(true)
+    await stood()
+    expect(isOff(SEND)).toBe(false)
   })
 
   test("messages that are gone say so", async () => {
@@ -993,6 +1036,7 @@ describe("full size", () => {
     expect(messages()).toContain("First hello")
     // A name is whatever the sender wrote, so its address stands beside it.
     expect(messages()).toContain(`Kai Mercer ${KAI}`)
+    expect(line()).toBe("waits")
     expect(page.text()).toContain("Kai invites you to dinner.")
     expect(page.text()).toContain("Wants A yes or a no, by Friday")
     expect(page.text()).toContain("Dinner last monthsame person, Sep 12")
@@ -1005,6 +1049,42 @@ describe("full size", () => {
     expect(isOpen("Kai Mercer")).toBe("true")
     await openRow("Harbor Marina")
     expect(isOpen("Kai Mercer")).toBe("false")
+  })
+
+  test("the next one comes up after Done, and a second press does not close it too", async () => {
+    await fullSize()
+    await waitUntil(() => !isOff("Done"), "Done never worked")
+    await page.press("Done")
+    await page.settle()
+    expect(isOpen("Harbor Marina")).toBe("true")
+    expect([isOff("Done"), isOff(SEND), isOff("Save as draft")]).toEqual([
+      true,
+      true,
+      true,
+    ])
+    await stood()
+    expect([isOff("Done"), isOff(SEND), isOff("Save as draft")]).toEqual([
+      false,
+      false,
+      false,
+    ])
+  })
+
+  test("nor does a second press on Send send the next one, which comes up once it is sent", async () => {
+    const passkey = signs()
+    const server = await fullSize({
+      [PROPOSE]: proposed(),
+      [NONCE]: waits(replyIntent(YES)),
+      [DECIDE]: decided("executed"),
+    })
+    await page.press(SEND)
+    await waitUntil(() => isOpen("Harbor Marina") === "true", "no next one")
+    await waitUntil(() => page.find(SEND).length === 1, "nothing to send")
+    await page.press(SEND)
+    expect(server.to(PROPOSE)).toHaveLength(1)
+    expect(passkey).toHaveBeenCalledTimes(1)
+    await stood()
+    expect(isOff(SEND)).toBe(false)
   })
 
   test("saves the text as a draft, which no list calls sent", async () => {
@@ -1029,9 +1109,14 @@ describe("full size", () => {
     })
     await page.press("Save as draft")
     await shows("Not saved yet: it waits for you.")
+    // eido cannot take a draft out of the mailbox, so it does not offer to.
+    expect(page.text()).toContain(
+      "Takes effect at once. The draft stays until you delete it in your mail."
+    )
+    await stood()
     await page.press("Save as draft")
     await shows("Saved as a draft in your mailbox.")
-    // eido can undo a draft and nobody is told, so a tap is enough.
+    // Nobody is told of a draft, so a tap is enough.
     expect(passkey).not.toHaveBeenCalled()
   })
 
@@ -1049,7 +1134,7 @@ describe("full size", () => {
     for (const name of groups) await page.press(name)
     expect(names().slice(3)).toEqual([
       "BoatyardQuote for the keel2 days",
-      "Robin ValePhotos from the weekend, unreadby email, 3 days",
+      "Robin Vale, unreadPhotos from the weekendby email, 3 days",
       "Policy renewsExample InsuranceNov 4",
       "Example ShopFrom Example Shop, 3 unreadby email, 18 messages",
       "Example NewsFrom Example Newsby email, 18 messages",
@@ -1174,13 +1259,69 @@ describe("mail of one sender", () => {
   })
 
   test("another number in the payload signs nothing and needs a new press", async () => {
+    let lists = 0
     const server = await openShop(
-      archiving({ [NONCE]: waits(archiveIntent(12)) })
+      archiving({
+        [LIST]: () =>
+          listOf({
+            others: [
+              // Six of them were archived somewhere else since the list was read.
+              lists++ === 0
+                ? shop
+                : { ...shop, archivable: 12, archive: ARCHIVE_12 },
+            ],
+          }),
+        [NONCE]: waits(archiveIntent(12)),
+      })
     )
     await page.press(BUTTON)
     await shows("Nothing was archived. This takes 12 messages, not 18.")
     expect(server.to(TAP)).toEqual([])
+    // The second half of a double press does not take the others.
     await page.press("Archive 12")
+    expect(server.to(NONCE)).toHaveLength(1)
+    await stood()
+    await page.press("Archive 12")
+    await shows("Archived 12 messages from Example Shop.")
+  })
+
+  test("as many messages of somebody else are never archived, however often it is pressed", async () => {
+    const server = await openShop(
+      archiving({ [NONCE]: waits(archiveIntent(18, "other")) })
+    )
+    for (let presses = 0; presses < 2; presses += 1) {
+      await page.press(BUTTON)
+      await shows(
+        "Nothing was archived. These are other messages than the list had."
+      )
+      await stood()
+    }
+    expect(server.to(NONCE)).toHaveLength(2)
+    expect(server.to(TAP)).toEqual([])
+    expect(page.find("Discard")).toHaveLength(1)
+  })
+
+  test("the same messages in another order are the same archive", async () => {
+    const { args, ...rest } = archiveIntent(18)
+    const messageIds = "messageIds" in args ? args.messageIds : []
+    await openShop(
+      archiving({
+        [NONCE]: waits({
+          ...rest,
+          args: { messageIds: [...messageIds].reverse() },
+        } as ReturnType<typeof archiveIntent>),
+      })
+    )
+    await page.press(BUTTON)
+    await shows("Archived 18 messages from Example Shop.")
+  })
+
+  test("two accounts: the button says how many of them one archive takes", async () => {
+    await openShop(archiving({ [NONCE]: waits(archiveIntent(12)) }), {
+      ...shop,
+      archive: ARCHIVE_12,
+    })
+    await page.press("Archive 12 of 18")
     await shows("Archived 12 messages from Example Shop.")
   })
 
@@ -1420,6 +1561,17 @@ describe("keys", () => {
     ).toEqual(["/api/core/obligations/21/resolve"])
   })
 
+  test("a second m leaves the row alone that the keyboard went on to", async () => {
+    const { asked } = await card()
+    const changes = () => asked.filter(({ method }) => method === "POST")
+    act(() => row("Harbor Marina").focus())
+    await page.key("m")
+    expect(changes()).toEqual([])
+    await stood()
+    await page.key("m")
+    expect(changes()).toHaveLength(1)
+  })
+
   test("only the card the keys are for answers", async () => {
     serve()
     await page.show(
@@ -1577,12 +1729,15 @@ describe("a reply that is half written", () => {
   })
 
   test("what is stored reads as nothing when it is not a reply", async () => {
-    saveTextDraft("replies", '{"12":{"edits":{"0":7}},"13":4}')
+    saveTextDraft("replies", {
+      text: '{"12":{"edits":{"0":7}},"13":4}',
+      typed: false,
+    })
     await card()
     await openRow("Kai Mercer")
     expect(field().value).toBe(YES)
     await page.show(null)
-    saveTextDraft("replies", "{")
+    saveTextDraft("replies", { text: "{", typed: false })
     await openAgain()
     expect(field().value).toBe(YES)
   })

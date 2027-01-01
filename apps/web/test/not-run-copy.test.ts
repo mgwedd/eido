@@ -48,8 +48,31 @@ describe("notRunCopy", () => {
     )
   })
 
+  test("one that lapsed after it was approved says why, in the words every screen uses", () => {
+    expect(failed("lapsed_moved_on")).toEqual({
+      label: "Lapsed before it ran",
+      text: "Lapsed. The conversation moved on. Nothing was done.",
+      canSettle: false,
+    })
+  })
+
   test("says in a few words how it ended", () => {
-    expect(refused("some_new_code").label).toBe("Not allowed to run")
+    for (const code of [
+      "closed",
+      "asks_now",
+      "root_not_allowed",
+      "missing_approval",
+    ])
+      expect(refused(code).label).toBe("Not allowed to run")
+    // Merely off, signed out or not set up: nothing forbade it.
+    for (const code of [
+      "connector_unavailable",
+      "connector_misconfigured",
+      "session_unavailable",
+      "file_helper_unavailable",
+      "some_new_code",
+    ])
+      expect(refused(code).label).toBe("Did not run")
     expect(failed("some_new_code").label).toBe("Did not go through")
     expect(failed("hash_mismatch").label).toBe("Blocked, it had been altered")
   })
@@ -129,6 +152,16 @@ describe("notRunCopy", () => {
     )
   })
 
+  test("an id that several emails share says that none was moved", () => {
+    expect(failed("message_id_shared").text).toContain("Nothing changed.")
+  })
+
+  test("an email that would read otherwise than approved says nothing was sent", () => {
+    expect(failed("not_as_written").text).toBe(
+      "The email would not have read the way you approved it, so nothing was sent. Ask for it again in plainer words."
+    )
+  })
+
   test("a sending account that changed says nothing was sent", () => {
     expect(failed("sender_changed").text).toBe(
       "The account it sends from changed since you approved it, so nothing was sent. Ask for it again."
@@ -173,6 +206,7 @@ describe("the gate's codes", () => {
     "closed",
     "asks_now",
     "already_again",
+    "restored",
     "session_unavailable",
     "connector_unavailable",
     "connector_misconfigured",

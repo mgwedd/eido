@@ -139,6 +139,27 @@ export function namesEventCreation(text: string): boolean {
   return EVENT_CREATION.test(text.replace(FIELD_ADD, ""))
 }
 
+const CLAUSE_END = /[,.;\n]|\b(?:and|then)\b/i
+
+/**
+ * Whether a request asks for something on the calendar in a part of its own, not only in what a
+ * reminder or a to-do is about: "add lunch to my calendar and remind me to call Cleo" does, "remind
+ * me to book the dentist" and "schedule the passport to-do" do not.
+ */
+export function asksForEvent(text: string): boolean {
+  return text
+    .split(CLAUSE_END)
+    .some(
+      (part) =>
+        !REMINDER_WORDS.test(part) &&
+        !AREA_KEYWORDS.things.test(part) &&
+        (/\bcalendars?\b/i.test(part) ||
+          (namesEventCreation(part) &&
+            AREA_KEYWORDS.calendar.test(part) &&
+            !AREA_KEYWORDS.email.test(part)))
+    )
+}
+
 /** Money movement and permanent deletes are never offered, whatever the catalog holds. */
 const FORBIDDEN_SEGMENT =
   /^(pay|payment|payments|transfer|wire|refund|purchase|buy|charge|withdraw|deposit|expunge|purge|destroy|wipe|erase|shred)$|permanent/i

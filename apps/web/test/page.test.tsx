@@ -15,11 +15,15 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }))
-vi.mock("../components/things", () => ({
-  THING_COMPONENTS: {
-    day: function Facts() {
-      return <p data-testid="facts">{JSON.stringify(useServerFacts())}</p>
-    },
+vi.mock("../components/things", async () => ({
+  THING_CODE: {
+    ...(await import("./fake-things")).THING_CODE,
+    day: () =>
+      Promise.resolve({
+        default: function Facts() {
+          return <p data-testid="facts">{JSON.stringify(useServerFacts())}</p>
+        },
+      }),
   },
 }))
 

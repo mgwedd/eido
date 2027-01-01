@@ -123,7 +123,7 @@ enum DemoLibrary {
                         Booked by Ada Moreau
                         """, linked: ["demo-mail-workshop"]),
                 Document(
-                    id: "demo-doc-insurance", name: "Boat insurance.pdf", source: "google-drive",
+                    id: "demo-doc-insurance", name: "Boat insurance.pdf", source: "drive",
                     mime: "application/pdf", type: "Insurance policy", at: ago(19), text: """
                         GALE MUTUAL
                         Policy for one sailboat, hull and liability

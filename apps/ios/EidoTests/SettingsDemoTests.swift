@@ -35,6 +35,18 @@ struct SettingsDemoTests {
         #expect(model.notice?.text == "Things is connected.")
     }
 
+    @Test("the demo puts Drive's new rules up only for the change that was listed, as the real gate does")
+    func repinNamesTheRules() async throws {
+        let t = try Self()
+        let api = t.session.gate.api, path = ConnectionReview.path("drive")
+        await #expect(throws: APIError.http(status: 400, code: "invalid_request")) {
+            let _: PreparedControl = try await api.post(path, body: NoFields())
+        }
+        await #expect(throws: APIError.http(status: 409, code: "stale")) {
+            let _: PreparedControl = try await api.post(path, body: ["manifestHash": String(repeating: "a", count: 64)])
+        }
+    }
+
     @Test("the owner's card names the account that sends")
     func sendsFrom() async throws {
         let t = try Self()

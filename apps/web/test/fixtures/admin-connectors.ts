@@ -60,6 +60,11 @@ export const simplefinDrifted: Connector = {
   ...simplefin,
   enabled: false,
   drift: { added: ["simplefin.listAccounts"], removed: [] },
+  update: {
+    manifestHash: "e".repeat(64),
+    added: ["simplefin.listAccounts"],
+    removed: [],
+  },
 }
 
 /** A 64-hex certificate pin, and a second one for a change. */

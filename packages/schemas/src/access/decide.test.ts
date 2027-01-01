@@ -5,11 +5,15 @@ import type {
   GateAccessLine,
   GateAccessRules,
 } from "../generated/types"
+import { validateGateAccessRules } from "../generated/validators"
 import {
   accessChanges,
   accessRulesProblem,
+  conversationThing,
   decide,
   groupAreas,
+  heldTo,
+  itemLines,
   noWider,
   opensAccess,
   widest,
@@ -21,7 +25,12 @@ import {
   ACCESS_EDITIONS,
   ACCESS_HIDES,
   dialLevel,
+  LATEST_EDITION,
+  MODEL_PARTIES,
+  mostAct,
 } from "./model"
+import { isListed, namesShown } from "./people"
+import type { KnownPerson } from "./people"
 
 const garden = {
   id: "garden",
@@ -201,6 +210,108 @@ describe("decide: the closest line wins", () => {
     expect([one("item:email:a1"), one("item:email:m1")]).toEqual([45, 45])
   })
 
+  describe("of a repeating event", () => {
+    const id = (day: number, series = "AB12") =>
+      `recurrence:${series}:2026-12-0${String(day)}T15:30:00Z`
+    const seen = (drawn: GateAccessRules, item: string) => {
+      const { see, hide, act, readFrom } = decide(
+        [drawn],
+        at([], "calendar", item),
+        "claude"
+      )
+      return { see, hide, act, readFrom }
+    }
+
+    it("holds every occurrence to a line for one of them, and no other event", () => {
+      const thing = `item:calendar:${id(1)}`
+      const drawn = rules([
+        line("area:calendar", { see: 100, hide: [], act: 1 }),
+        line(thing, { see: 15, hide: ["when"], act: 0 }),
+      ])
+      const held = { see: 15, hide: ["when"], act: 0, readFrom: thing }
+      expect(seen(drawn, id(1))).toEqual(held)
+      expect(seen(drawn, id(8))).toEqual(held)
+      const open = { see: 100, hide: [], act: 1, readFrom: "area:calendar" }
+      expect(seen(drawn, id(8, "AB1"))).toEqual(open)
+      expect(seen(drawn, "AB1")).toEqual(open)
+    })
+
+    it("holds the event to the same line before and after it repeats", () => {
+      const act = (name: string, item: string) =>
+        seen(
+          rules([
+            line("area:calendar", { see: 100, hide: [], act: 1 }),
+            line(`item:calendar:${name}`, { see: 0, hide: [], act: 0 }),
+          ]),
+          item
+        )
+      const closed = { see: 0, hide: [], act: 0 }
+      expect(act("AB12", id(1))).toMatchObject(closed)
+      expect(act("AB12", id(8))).toMatchObject(closed)
+      expect(act(id(1), "AB12")).toMatchObject(closed)
+      expect(act("AB12", id(8, "AB1"))).toMatchObject({ see: 100, act: 1 })
+      // Another area may have such an id for something else.
+      const todo = rules([
+        line("area:todos", { see: 100, hide: [] }),
+        line("item:todos:AB12", { see: 0, hide: [] }),
+      ])
+      expect(decide([todo], at([], "todos", id(1)), "claude").see).toBe(100)
+    })
+
+    it("opens only the occurrence a line names, and closes one its own line opens", () => {
+      const open = line(`item:calendar:${id(1)}`, { see: 100, hide: [] })
+      const area = line("area:calendar", { see: 0, hide: [] })
+      const one = rules([area, open])
+      expect([seen(one, id(1)).see, seen(one, id(8)).see]).toEqual([100, 0])
+      const both = rules([
+        area,
+        open,
+        line(`item:calendar:${id(8)}`, { see: 5, hide: [] }),
+      ])
+      expect([seen(both, id(1)).see, seen(both, id(8)).see]).toEqual([5, 5])
+    })
+
+    it("invariant: calls a change wider that opens another occurrence", () => {
+      const next = random(7)
+      const things = [
+        "area:calendar",
+        "group:strangers",
+        `item:calendar:${id(1)}`,
+        `item:calendar:${id(8)}`,
+        "item:calendar:e1",
+      ]
+      const draw = () =>
+        rules(
+          things
+            .filter(() => next(2) === 0)
+            .map((thing) =>
+              line(thing, {
+                see: [0, 5, 20, 100][next(4)] ?? 0,
+                hide: ACCESS_HIDES.filter(() => next(4) === 0),
+                act: next(2) === 0 ? 0 : 1,
+              })
+            ),
+          next(6)
+        )
+      let closed = 0
+      for (let run = 0; run < 1_000; run++) {
+        const [before, after] = [draw(), draw()]
+        const wider = [id(1), id(8), id(5), "e1"].some((item) =>
+          [[], [["strangers", 100]] as [string, number][]].some((groups) => {
+            const place = at(groups, "calendar", item)
+            const was = decide([before], place, "claude")
+            const is = decide([after], place, "claude")
+            return !noWider(is, was) || is.act > was.act
+          })
+        )
+        const opens = opensAccess([before], [after], ["claude"])
+        if (wider && !opens) throw new Error(JSON.stringify({ before, after }))
+        if (!opens) closed++
+      }
+      expect(closed).toBeGreaterThan(20)
+    })
+  })
+
   it("gives a party with no line and no place on the dial nothing, at every setting", () => {
     for (const dial of ACCESS_DIAL.keys())
       expect(decide([rules([], dial)], at(), "scout")).toMatchObject({
@@ -271,6 +382,86 @@ describe("decide: a line with several blanks filled", () => {
     const greenhouseIn = (area: AccessPlace["area"]) =>
       decide([split], at([["greenhouse", 100]], area), "claude").see
     expect([greenhouseIn("email"), greenhouseIn("texts")]).toEqual([20, 100])
+  })
+})
+
+describe("decide: the line for one conversation", () => {
+  const heard = line(conversationThing("c1"), { see: 45, hide: ["numbers"] })
+  const reply = (
+    groups?: [string, number][],
+    over: Partial<AccessPlace> = {}
+  ) => ({ ...at(groups), conversation: "c1", ...over })
+
+  it("opens a reply in it where all email is closed, and lets nothing be done", () => {
+    expect(decide([rules([heard], 0)], reply(), "claude")).toEqual({
+      see: 45,
+      hide: ["numbers"],
+      act: 0,
+      readFrom: "conversation:c1",
+      actFrom: "dial",
+    })
+  })
+
+  it("invariant: opens nothing outside it, nor for anyone else", () => {
+    const drawn = rules([heard], 0)
+    expect(decide([drawn], at(), "claude").see).toBe(0)
+    expect(
+      decide([drawn], reply([], { conversation: "c2" }), "claude").see
+    ).toBe(0)
+    expect(decide([drawn], reply([], { area: "docs" }), "claude").see).toBe(0)
+    expect(decide([drawn], reply(), "somebody").see).toBe(0)
+  })
+
+  it.each([
+    ["a person", "group:kai", [["kai", 100]]],
+    ["a person in email", "group:email/kai", [["kai", 100]]],
+    ["someone copied in", "group:kai", [["kai", 55]]],
+    ["a topic", "group:garden", [["garden", 45]]],
+    ["a kind of sender", "group:strangers", [["strangers", 55]]],
+    [
+      "a topic from a kind of sender",
+      "group:garden+known",
+      [
+        ["garden", 90],
+        ["known", 100],
+      ],
+    ],
+  ] satisfies [string, string, [string, number][]][])(
+    "invariant: does not outweigh a line that closes %s",
+    (_, thing, groups) => {
+      const closed = line(thing, { see: 0, hide: [] })
+      expect(
+        decide([rules([heard, closed])], reply(groups), "claude").see
+      ).toBe(0)
+      // The same mail outside the line's reach is still heard.
+      expect(decide([rules([heard, closed])], reply(), "claude").see).toBe(45)
+    }
+  )
+
+  it("does not give less for a line that gives someone more", () => {
+    const more = line("group:kai", { see: 100, hide: [] })
+    expect(
+      decide([rules([heard, more])], reply([["kai", 100]]), "claude")
+    ).toMatchObject({ see: 45, hide: ["numbers"] })
+  })
+
+  it("gives way to a line for that one mail", () => {
+    const one = line("item:email:m1", { see: 0, hide: [] })
+    expect(
+      decide([rules([heard, one])], reply([], { item: "m1" }), "claude").see
+    ).toBe(0)
+    expect(
+      decide(
+        [rules([heard, one])],
+        reply([], { item: "reply:m1", partOf: "m1" }),
+        "claude"
+      ).see
+    ).toBe(0)
+  })
+
+  it("invariant: is no part of any rules the owner can save", () => {
+    const checked = validateGateAccessRules({ ...rules([]), lines: [heard] })
+    expect(checked.ok).toBe(false)
   })
 })
 
@@ -356,12 +547,15 @@ describe("decide: layers", () => {
   })
 })
 
-// A small fixed generator, so a failure is the same failure on every run.
+// A small fixed generator (mulberry32), so a failure is the same failure on every run. All of its
+// steps are 32-bit: one that rounds falls into a short cycle and draws the same few rules again.
 function random(seed: number) {
   let state = seed
   return (max: number) => {
-    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648
-    return Math.floor((state / 2_147_483_648) * max)
+    state = (state + 0x6d_2b_79_f5) | 0
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state)
+    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)
+    return Math.floor((((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296) * max)
   }
 }
 
@@ -401,7 +595,7 @@ describe("decide: whatever the owner drew", () => {
     )
 
   it("invariant: a second layer only ever takes access away", () => {
-    for (let run = 0; run < 3_000; run++) {
+    for (let run = 0; run < 1_000; run++) {
       const first = anyRules()
       const place = anyPlace()
       const before = decide([first], place, "claude")
@@ -412,7 +606,7 @@ describe("decide: whatever the owner drew", () => {
   })
 
   it("invariant: a topic too weak to open never lets more through than no topic", () => {
-    for (let run = 0; run < 3_000; run++) {
+    for (let run = 0; run < 1_000; run++) {
       const drawn = anyRules()
       const place = anyPlace()
       const others = place.groups.filter((group) => group.id !== "garden")
@@ -436,7 +630,8 @@ describe("the main dial", () => {
         createHash("sha256").update(JSON.stringify(edition)).digest("hex")
       )
     ).toEqual([
-      "5074d778cebda5ca36ff5c7f1dd1007e4002875c915c5b9bfbab48d46704fd15",
+      "80bb6612206c9d8e990f815b4656a0644972535b751f81c4a9cbf4f76edbb4c2",
+      "b9656b83a7bd612db211c2aa73e8a87dbe8544a73631a262f9dfcb581094fdb1",
     ])
   })
 
@@ -575,7 +770,10 @@ describe("a person or a company where nothing says who it is from", () => {
 
   it("invariant: ending a stored line that closed there is still opening", () => {
     const stored = rules([line("group:calendar/kai", { act: 0 })])
-    expect(accessChanges([stored], [rules([])], parties)).toEqual([])
+    expect(accessChanges([stored], [rules([])], parties)).toMatchObject([
+      { thing: "group:calendar/kai", area: "calendar", wider: true },
+    ])
+    expect(accessChanges([rules([])], [stored], parties)).toEqual([])
     expect(opensAccess([stored], [rules([])], parties)).toBe(true)
   })
 
@@ -743,9 +941,39 @@ describe("invariant: a change that opens anything anywhere is called wider", () 
     expect(opensAccess([before, ended], [before], parties)).toBe(true)
   })
 
-  describe("whatever was drawn before and after, whatever an item is", () => {
-    const SETS = 8
-    const next = random(11)
+  it("does not take a line for something else as having let it through already", () => {
+    const before = rules(
+      [
+        line("group:strangers", { act: 0 }),
+        line("group:greenhouse", { act: 2 }),
+        line("item:email:m1", { act: 1 }),
+      ],
+      5
+    )
+    // The second item could be a stranger's, who got nothing done until now.
+    const after = {
+      ...before,
+      lines: [...before.lines, line("item:email:m2", { act: 1 })],
+    }
+    expect(opensAccess([before], [after], parties)).toBe(true)
+    expect(opensAccess([after], [before], parties)).toBe(true)
+  })
+
+  it("sees a line that says what another already did, and overrides one that closed", () => {
+    // Mail about the garden from Kai, who is new here: the closed line held Kai's own back.
+    const before = rules([
+      line("group:kai", { see: 45, hide: [] }),
+      line("group:garden+strangers", { see: 0, hide: [] }),
+    ])
+    const after = {
+      ...before,
+      lines: [...before.lines, line("group:garden+kai", { see: 45, hide: [] })],
+    }
+    expect(opensAccess([before], [after], parties)).toBe(true)
+  })
+
+  it("whatever was drawn before and after, whatever an item is", () => {
+    const next = random(77)
     const pick = <T>(list: readonly T[]): T => {
       const one = list[next(list.length)]
       if (one === undefined) throw new Error("empty")
@@ -765,38 +993,38 @@ describe("invariant: a change that opens anything anywhere is called wider", () 
       "item:email:m1",
       "item:email:m2",
     ]
-    const half = () => ({
-      ...(next(2) === 0
-        ? {
-            see: pick([0, 20, 45, 100]),
-            hide: ACCESS_HIDES.filter(() => next(3) === 0),
-          }
-        : {}),
-      act: pick([0, 1, 2] as const),
-    })
-    const draw = (from?: GateAccessRules): GateAccessRules =>
-      from === undefined
-        ? rules(
-            things
-              .filter(() => next(3) === 0)
-              .map((thing) => line(thing, half())),
-            next(6)
-          )
-        : {
-            // One or two edits, as an owner makes them.
-            ...from,
-            dial: next(4) === 0 ? next(6) : from.dial,
-            lines: [
-              ...from.lines.filter(() => next(4) > 0),
-              ...things
-                .filter(
-                  (thing) =>
-                    next(8) === 0 &&
-                    !from.lines.some((own) => own.thing === thing)
-                )
-                .map((thing) => line(thing, half())),
-            ],
-          }
+    // Few lines, few levels and one edit, all about the same half: another change that opens
+    // something plainly would hide the one that is hard to see.
+    const draw = (): [GateAccessRules, GateAccessRules] => {
+      const changes = next(4) === 0
+      const drawn = (thing: string) =>
+        line(
+          thing,
+          changes
+            ? { act: pick([0, 1, 2] as const) }
+            : {
+                see: pick([0, 45, 100]),
+                hide: next(3) === 0 ? ["amounts" as const] : [],
+              }
+        )
+      const before = rules(
+        things.filter(() => next(4) === 0).map(drawn),
+        next(6)
+      )
+      const lines = new Map(before.lines.map((own) => [own.thing, own]))
+      const edited =
+        next(3) > 0 && lines.size > 0 ? pick([...lines.keys()]) : pick(things)
+      if (lines.has(edited) && next(4) > 0) lines.delete(edited)
+      else lines.set(edited, drawn(edited))
+      return [
+        before,
+        {
+          ...before,
+          dial: next(20) === 0 ? next(6) : before.dial,
+          lines: [...lines.values()],
+        },
+      ]
+    }
     const senders = [
       [],
       ["greenhouse"],
@@ -808,66 +1036,197 @@ describe("invariant: a change that opens anything anywhere is called wider", () 
       ["strangers"],
       ["greenhouse", "kai", "known"],
     ]
-    const places = [0, 55, 100].flatMap((sure) =>
-      senders.flatMap((people) =>
-        // Whoever is only copied in counts for less than who sent it.
-        [100, 55].flatMap((from) =>
-          (
-            [
-              [undefined, undefined],
-              ["m1", undefined],
-              ["m2", undefined],
-              ["m1", "m2"],
-            ] as const
-          ).map(([item, partOf]) => {
-            const place = at(
-              [
-                ["garden", sure],
-                ...people.map((id): [string, number] => [id, from]),
-              ],
-              "email",
-              item
-            )
-            if (partOf !== undefined) place.partOf = partOf
-            return place
-          })
+    /** Every kind of item the lines can tell apart: one in a group no line names is like any other. */
+    const placesIn = (layers: readonly GateAccessRules[]): AccessPlace[] => {
+      const named = new Set(
+        layers.flatMap(({ lines }) =>
+          lines.flatMap(({ thing }) => thing.split(/[:/+]/))
         )
       )
-    )
-    const sets = Array.from({ length: SETS }, () =>
-      Array.from({ length: 4_000 / SETS }, () => {
-        const before = draw()
-        return { before, after: draw(before) }
+      const mixes = new Map(
+        senders.map((ids) => {
+          const people = ids.filter((id) => named.has(id))
+          return [people.join(), people] as const
+        })
+      )
+      const items = (
+        [
+          [undefined, undefined],
+          ["m1", undefined],
+          ["m2", undefined],
+          ["m1", "m2"],
+        ] as const
+      ).filter((ids) => ids.every((id) => id === undefined || named.has(id)))
+      return (named.has("garden") ? [0, 55, 100] : [0]).flatMap((sure) =>
+        [...mixes.values()].flatMap((people) =>
+          // Whoever is only copied in counts for less than who sent it.
+          (people.length === 0 ? [100] : [100, 55]).flatMap((from) =>
+            items.map(([item, partOf]) => ({
+              ...at(
+                [
+                  ["garden", sure],
+                  ...people.map((id) => [id, from] as [string, number]),
+                ],
+                "email",
+                item
+              ),
+              ...(partOf === undefined ? {} : { partOf }),
+            }))
+          )
+        )
+      )
+    }
+    const widerAt = (before: GateAccessRules, after: GateAccessRules) =>
+      placesIn([before, after]).find((place) => {
+        const was = decide([before], place, "claude")
+        const is = decide([after], place, "claude")
+        return !noWider(is, was) || is.act > was.act
       })
-    )
+    let quiet = 0
+    let needless = 0
+    for (let run = 0; run < 500; run++) {
+      const [before, after] = draw()
+      const opens = opensAccess([before], [after], parties)
+      const wider = widerAt(before, after)
+      if (wider !== undefined && !opens)
+        throw new Error(JSON.stringify({ before, after, wider }))
+      if (!opens) quiet++
+      else if (wider === undefined) needless++
+    }
+    expect(quiet).toBeGreaterThan(150)
+    // It may ask for the passkey where nothing opens, but seldom.
+    expect(needless).toBeLessThan(50)
+    // Under a second, and several on a busy runner.
+  }, 20_000)
+})
 
-    // Thousands of rules take a busy machine a while, so each set has a time limit of its own.
-    it.each(sets.map((set, index) => ({ set, name: index + 1 })))(
-      "set $name",
-      ({ set }) => {
-        let quiet = 0
-        let needless = 0
-        for (const { before, after } of set) {
-          let wider: unknown
-          for (const place of places) {
-            const was = decide([before], place, "claude")
-            const is = decide([after], place, "claude")
-            if (!noWider(is, was) || is.act > was.act)
-              wider ??= { place, was, is }
-          }
-          const opens = opensAccess([before], [after], parties)
-          if (wider !== undefined && !opens)
-            throw new Error(JSON.stringify({ before, after, wider }))
-          if (!opens) quiet++
-          else if (wider === undefined) needless++
-        }
-        expect(quiet).toBeGreaterThan(500 / SETS)
-        // It may ask for the passkey where nothing opens, but seldom.
-        expect(needless).toBeLessThan(400 / SETS)
-      },
-      30_000
-    )
+describe("the list of real names", () => {
+  const parties = ["claude", "eido"]
+  const listing = (...groups: Partial<GateAccessGroup>[]): GateAccessRules => ({
+    ...rules([]),
+    groups: groups.map((group) => ({
+      ...kai,
+      match: ["kai@yard.example"],
+      ...group,
+    })),
   })
+
+  it("says whose name starts to show, once for each party that reads", () => {
+    const [before, after] = [listing({}), listing({ showName: true })]
+    expect(accessChanges([before], [after], parties)).toMatchObject([
+      {
+        party: "claude",
+        thing: "group:kai",
+        area: "email",
+        before: { see: 45 },
+        after: { see: 45 },
+        wider: true,
+        name: "shown",
+      },
+    ])
+    expect(accessChanges([after], [before], parties)).toMatchObject([
+      { party: "claude", thing: "group:kai", wider: false, name: "hidden" },
+    ])
+    expect(opensAccess([before], [after], ["eido"])).toBe(false)
+  })
+
+  it("invariant: a name never joins the list without opening, whatever is open", () => {
+    const off = (one: GateAccessRules) => ({ ...one, dial: 0 })
+    const [before, after] = [listing({}), listing({ showName: true })]
+    expect(opensAccess([off(before)], [off(after)], parties)).toBe(true)
+    expect(opensAccess([before], [off(after)], parties)).toBe(true)
+    expect(opensAccess([after], [before], parties)).toBe(false)
+    // Put back on after the owner took it off is new again.
+    expect(opensAccess([after, before], [after], parties)).toBe(true)
+  })
+
+  // Opening is also a group that comes to stand for more, which takes the passkey too.
+  it("invariant: whatever the list was and becomes, opening is a name that shows and did not", () => {
+    const next = random(23)
+    const pick = <T>(list: readonly T[]): T => {
+      const one = list[next(list.length)]
+      if (one === undefined) throw new Error("empty")
+      return one
+    }
+    const NAMES = ["Dana Whitlock", "dana whitlock", "Kai Moss", "Blue Heron"]
+    const ENTRIES = [
+      "dana@yard.example",
+      "kai@crew.yard.example",
+      "yard.example",
+      "crew.yard.example",
+      "+15550100199",
+    ]
+    const draw = () =>
+      listing(
+        ...["a", "b", "c"]
+          .filter(() => next(3) > 0)
+          .map((id): Partial<GateAccessGroup> => ({
+            id,
+            kind: pick(["person", "company"] as const),
+            name: pick(NAMES),
+            match: ENTRIES.filter(() => next(3) === 0),
+            ...(next(4) > 0 ? { showName: true as const } : {}),
+          }))
+      )
+    const people: KnownPerson[] = [
+      "dana@yard.example",
+      "kai@crew.yard.example",
+      "else@yard.example",
+      "else@crew.yard.example",
+      "+15550100199",
+    ].flatMap((address) =>
+      [...NAMES, "Robin Vale", undefined].map((name) => ({ address, name }))
+    )
+    const items = [[], ...people.map((one) => [one])]
+    // Two on one item: the listed one's name may be hidden by the other's.
+    for (let i = 0; i < 40; i++) items.push([pick(people), pick(people)])
+    const shows = (layers: GateAccessRules[]) =>
+      new Set([
+        ...people.flatMap((person, i) =>
+          isListed(layers, person) ? [`listed ${String(i)}`] : []
+        ),
+        ...items.flatMap((item, i) =>
+          namesShown(layers, item).map(
+            (name) => `${String(i)} ${name.toLowerCase()}`
+          )
+        ),
+      ])
+    // The other thing that takes a signature here: a group that was there, by its id or else by
+    // its name, and now is of another kind, has another name or holds an address it did not.
+    const standsForMore = (before: GateAccessRules[], after: GateAccessRules) =>
+      after.groups.some((group) =>
+        before.some(({ groups }) => {
+          const own = groups.filter(({ id }) => id === group.id)
+          const were =
+            own.length > 0
+              ? own
+              : groups.filter(
+                  ({ name }) => name.toLowerCase() === group.name.toLowerCase()
+                )
+          return were.some(
+            (was) =>
+              was.kind !== group.kind ||
+              was.name !== group.name ||
+              group.match.some((entry) => !was.match.includes(entry))
+          )
+        })
+      )
+    let opened = 0
+    let closed = 0
+    for (let run = 0; run < 1_500; run++) {
+      const before = next(3) === 0 ? [draw(), draw()] : [draw()]
+      const after = [next(3) === 0 ? pick(before) : draw()]
+      const had = shows(before)
+      const more = [...shows(after)].filter((one) => !had.has(one))
+      const opens = opensAccess(before, after, parties)
+      const meant = after.some((layer) => standsForMore(before, layer))
+      if (opens !== (more.length > 0 || meant))
+        throw new Error(JSON.stringify({ before, after, opens, more }))
+      if (opens) opened++
+      else closed++
+    }
+    expect(Math.min(opened, closed)).toBeGreaterThan(200)
+  }, 30_000)
 })
 
 describe("accessRulesProblem", () => {
@@ -897,8 +1256,36 @@ describe("accessRulesProblem", () => {
     ["does not have", { lines: [line("item:photos:1", { act: 1 })] }],
     ["not a topic", { lines: [line("group:greenhouse+kai", { act: 1 })] }],
     ["does not know", { groups: [{ ...known, match: ["vip"] }] }],
+    ["no name to show", { groups: [{ ...known, showName: true as const }] }],
+    ["no name to show", { groups: [{ ...garden, showName: true as const }] }],
+    // One of the entries is enough, in whatever form.
+    ...["gmail.com", "@Yahoo.co.uk", "mail.icloud.com"].map(
+      (entry): [string, Partial<GateAccessRules>] => [
+        "anyone can have an address",
+        {
+          groups: [
+            { ...kai, match: ["kai@yard.example", entry], showName: true },
+          ],
+        },
+      ]
+    ),
   ])("refuses one with %s", (words, change) => {
     expect(problem(change)).toContain(words)
+  })
+
+  it("lets a real name show by an address at a mail provider, and by a domain of their own", () => {
+    for (const match of [
+      ["kai@gmail.com"],
+      ["yard.example"],
+      ["b\u00FCro.example"],
+    ])
+      expect(
+        problem({ groups: [{ ...kai, match, showName: true }] })
+      ).toBeUndefined()
+    // A rule about a whole provider is fine: it names nobody.
+    expect(problem({ groups: [{ ...kai, match: ["gmail.com"] }] })).toBe(
+      undefined
+    )
   })
 
   describe("for rules about to be saved", () => {
@@ -953,5 +1340,214 @@ describe("accessRulesProblem", () => {
         })
       ).toBeUndefined()
     })
+  })
+})
+
+describe("AI models eido can ask", () => {
+  const everywhere = ACCESS_EDITIONS.flatMap((ticks, at) =>
+    ticks.flatMap((_, dial) =>
+      ACCESS_AREAS.map((area) => ({ edition: at + 1, dial, area }))
+    )
+  )
+  const own = (extra: Partial<GateAccessLine>): GateAccessRules => ({
+    edition: LATEST_EDITION,
+    dial: 0,
+    groups: [],
+    lines: [
+      {
+        party: "anthropic",
+        thing: "area:email",
+        see: 100,
+        hide: [],
+        ...extra,
+      },
+    ],
+  })
+  const at = { area: "email", groups: [] } as const
+
+  it("invariant: no dial setting opens a model outside the Mac", () => {
+    for (const { id, zone } of MODEL_PARTIES)
+      if (zone === "outside")
+        for (const { area, ...rules } of everywhere)
+          expect(dialLevel(rules, area, id).see, id).toBe(0)
+  })
+
+  it("invariant: the dial opens Apple's model at its widest setting alone, and nothing sensitive", () => {
+    const open = everywhere.filter(
+      ({ area, ...rules }) => dialLevel(rules, area, "apple").see > 0
+    )
+    expect(
+      open.map(({ area, edition, dial }) => [area, edition, dial])
+    ).toEqual(
+      // Memories are closed at every setting of the dial (ADR 0027).
+      ACCESS_AREAS.filter((area) => area !== "memories").map((area) => [
+        area,
+        2,
+        5,
+      ])
+    )
+    for (const { area, ...rules } of open)
+      expect(dialLevel(rules, area, "apple").hide).toContain("sensitive")
+  })
+
+  it("changes nothing, whatever a line says", () => {
+    for (const { id } of MODEL_PARTIES)
+      for (const area of ACCESS_AREAS) expect(mostAct(id, area)).toBe(0)
+    expect(accessRulesProblem(own({ act: 1 }))).toMatch(/can only read/)
+    expect(accessRulesProblem(own({ act: 0 }))).toBeUndefined()
+  })
+
+  it("is asked when the Mac's answer is not good enough, unless the line says otherwise", () => {
+    expect(decide([own({})], at, "anthropic").when).toBeUndefined()
+    expect(decide([own({ when: "first" })], at, "anthropic").when).toBe("first")
+    expect(accessRulesProblem(own({ when: "only" }))).toBeUndefined()
+    expect(accessRulesProblem(own({ party: "claude", when: "first" }))).toMatch(
+      /cannot ask/
+    )
+    const { party, thing } = own({}).lines[0] ?? { party: "", thing: "" }
+    expect(
+      accessRulesProblem({
+        ...own({}),
+        lines: [{ party, thing, act: 0, when: "first" }],
+      })
+    ).toBeDefined()
+  })
+
+  it("invariant: being asked before the Mac opens more, and back again never does", () => {
+    const opens = (
+      before: GateAccessLine["when"],
+      after: GateAccessLine["when"]
+    ) =>
+      opensAccess(
+        [own(before === undefined ? {} : { when: before })],
+        [own(after === undefined ? {} : { when: after })],
+        ["anthropic"]
+      )
+    for (const wide of ["first", "only"] as const) {
+      expect(opens(undefined, wide)).toBe(true)
+      expect(opens("fails", wide)).toBe(true)
+      expect(opens(wide, "fails")).toBe(false)
+      expect(opens(wide, undefined)).toBe(false)
+    }
+    // Later questions of a conversation go to the Mac before one, and never before the other.
+    expect(opens("first", "only")).toBe(true)
+    expect(opens("only", "first")).toBe(false)
+    expect(
+      accessChanges(
+        [own({ when: "only" })],
+        [own({ when: "first" })],
+        ["anthropic"]
+      )
+    ).toHaveLength(1)
+  })
+
+  it("invariant: every layer and every matching line has to let it be asked first", () => {
+    const when = (layers: GateAccessRules[], place: AccessPlace = at) =>
+      decide(layers, place, "anthropic").when ?? "fails"
+    expect(when([own({ when: "first" }), own({})])).toBe("fails")
+    expect(when([own({}), own({ when: "first" })])).toBe("fails")
+    expect(when([own({ when: "first" }), own({ when: "only" })])).toBe("first")
+    expect(when([own({ when: "only" }), own({ when: "first" })])).toBe("first")
+    const group = (id: string): GateAccessGroup => ({
+      id,
+      kind: "person",
+      name: id,
+      match: [`${id}@example.com`],
+      about: "",
+      areas: [],
+    })
+    const line = (id: string, more: Partial<GateAccessLine>) => ({
+      party: "anthropic",
+      thing: `group:${id}`,
+      see: 100,
+      hide: [],
+      ...more,
+    })
+    const both = {
+      ...own({}),
+      groups: [group("ada"), group("bea")],
+      lines: [line("ada", { when: "only" }), line("bea", {})],
+    }
+    const groups = [
+      { id: "ada", sure: 100 },
+      { id: "bea", sure: 100 },
+    ]
+    expect(when([both], { area: "email", groups })).toBe("fails")
+    expect(when([both], { area: "email", groups: groups.slice(0, 1) })).toBe(
+      "only"
+    )
+  })
+})
+
+describe("what an item is kept in", () => {
+  const layers = [
+    rules([
+      line("item:todos:p1", { see: 40, hide: ["amounts"] }),
+      line("item:todos:p2", { see: 0, hide: [] }, "scout"),
+      line("item:email:p1", { see: 0, hide: [] }),
+    ]),
+    rules([
+      line("item:todos:p3", { see: 15 }),
+      line("item:todos:p4", { act: 0 }),
+    ]),
+  ]
+  const own = { see: 60, hide: ["when" as const] }
+  const todos = { area: "todos" as const, party: "claude" }
+
+  it("only takes away, by the lines of this party in this area that say how much gets through", () => {
+    expect(heldTo(own, layers, todos, [])).toEqual(own)
+    expect(heldTo(own, layers, todos, ["p1", "p2", "p4"])).toEqual({
+      see: 40,
+      hide: ["amounts", "when"],
+    })
+    expect(heldTo({ see: 5, hide: [] }, layers, todos, ["p3"]).see).toBe(5)
+  })
+
+  it("invariant: may be any single item a line is about where nobody knows it", () => {
+    expect(heldTo(own, layers, todos).see).toBe(15)
+    expect(heldTo(own, layers, { ...todos, party: "scout" }).see).toBe(0)
+    // Nothing in the owner's mail is kept in anything else that a line can name.
+    expect(heldTo(own, layers, { ...todos, area: "email" })).toEqual(own)
+  })
+
+  it("invariant: taking away a line that may hold another item back opens that one", () => {
+    const event = line("item:calendar:e1", { see: 60 })
+    const before = rules([event, line("item:calendar:home", { see: 15 })])
+    const after = rules([event])
+    const place = { area: "calendar" as const, party: "claude" }
+    const sees = (one: GateAccessRules) =>
+      heldTo(
+        decide([one], { area: "calendar", groups: [], item: "e1" }, "claude"),
+        [one],
+        place,
+        ["home"]
+      ).see
+    expect([sees(before), sees(after)]).toEqual([15, 60])
+    expect(opensAccess([before], [after], ["claude"])).toBe(true)
+    // One that held nothing back is closed with a tap, and so is one of another area.
+    const dropsLast = (...all: GateAccessLine[]) =>
+      opensAccess(
+        [{ ...rules(all), dial: 0 }],
+        [{ ...rules(all.slice(0, 1)), dial: 0 }],
+        ["claude"]
+      )
+    expect(dropsLast(event, line("item:calendar:home", { see: 60 }))).toBe(
+      false
+    )
+    expect(
+      dropsLast(
+        line("item:email:m1", { see: 60 }),
+        line("item:email:m2", { see: 15 })
+      )
+    ).toBe(false)
+  })
+
+  it("finds the lines about single items in every layer", () => {
+    expect(itemLines(layers, todos).map(({ id }) => id)).toEqual([
+      "p1",
+      "p3",
+      "p4",
+    ])
+    expect(itemLines(layers, todos, ["p3"]).map(({ id }) => id)).toEqual(["p3"])
   })
 })

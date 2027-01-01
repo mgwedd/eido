@@ -1,5 +1,5 @@
 import {
-  INTENT_KINDS,
+  MODEL_INTENT_KINDS,
   REVIEWED_MANIFESTS,
   validateConnectorManifest,
 } from "@eido/schemas"
@@ -8,6 +8,7 @@ import type { ToolDef } from "../inference/types"
 import {
   ID_DEPENDENT_THINGS_KINDS,
   detectAreas,
+  asksForEvent,
   namesEventCreation,
   namesReminderCompletion,
   namesReminderCreation,
@@ -21,7 +22,7 @@ const tool = (name: string): ToolDef => ({
 
 // The intent verbs from the schemas, plus read verbs a caller adds for lookups.
 const READS = ["index.search", "email.read", "calendar.list"]
-const CATALOG: ToolDef[] = [...INTENT_KINDS, ...READS].map(tool)
+const CATALOG: ToolDef[] = [...MODEL_INTENT_KINDS, ...READS].map(tool)
 const names = (tools: ToolDef[]) => tools.map((t) => t.function.name)
 
 describe("selectTools", () => {
@@ -285,7 +286,7 @@ describe("selectTools", () => {
     expect(offered("add a todo to call the dentist")).toEqual([])
     expect(offered("cancel the meeting with Ana")).toEqual([])
     expect(offered("cancel my passport todo", "ask")).toEqual([])
-    expect(INTENT_KINDS).toEqual(
+    expect(MODEL_INTENT_KINDS).toEqual(
       expect.arrayContaining([...ID_DEPENDENT_THINGS_KINDS])
     )
   })
@@ -299,6 +300,27 @@ describe("selectTools", () => {
     const reversed = names(selectTools(request, [...CATALOG].reverse()))
     expect(reversed).toEqual(forward)
     expect(forward).toEqual([...forward].sort())
+  })
+})
+
+describe("asksForEvent", () => {
+  test.each([
+    ["add lunch with Cleo to my calendar and remind me to call her", true],
+    ["remind me to call Cleo and put lunch on my calendar", true],
+    ["create a reminder to call Cleo, then schedule lunch", true],
+    ["schedule lunch with Cleo", true],
+    ["remind me about the meeting", false],
+    ["remind me to book the dentist appointment", false],
+    ["add a new reminder to check my calendar", false],
+    ["email Cleo about the meeting", false],
+    ["email Cleo about the new meeting", false],
+    ["remind me about the meeting and email Cleo the new agenda", false],
+    ["remind me about the meeting and make copies of the slides", false],
+    ["schedule the passport to-do for Friday", false],
+    ["add a to-do to plan the meeting", false],
+    ["schedule lunch with Cleo and complete the passport to-do", true],
+  ])("%s: %s", (text, asks) => {
+    expect(asksForEvent(text)).toBe(asks)
   })
 })
 

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { fact, type Fact } from "@eido/schemas"
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
@@ -32,6 +33,8 @@ import {
   sharedBridgeOpen,
   thingsRunFailed,
 } from "./fixtures/connectors"
+import { data as conversations } from "./fixtures/messages"
+import { setup, told } from "./fixtures/setup"
 import { stubIphone } from "./platform"
 
 vi.mock("../lib/connector-repin", () => ({ repinConnector: vi.fn() }))
@@ -68,6 +71,8 @@ afterEach(() => {
 })
 
 const SETTINGS = "/api/gate/connector-settings"
+const SETUP = "/api/gate/setup"
+const CONVERSATIONS = "/api/gate/messages/conversations"
 const SYNC = "/api/core/connectors/sync-status"
 const roots = (...ids: string[]) => ({
   roots: ids.map((id) => ({
@@ -80,6 +85,10 @@ const roots = (...ids: string[]) => ({
     },
   })),
 })
+
+/** What the Mac says is wrong, for these facts. */
+const said = (...facts: Fact[]) => setup({ problems: told(...facts) })
+const WHY = '[data-slot="connection-why"]'
 
 type Answers = Record<string, unknown>
 type Write = { method: string; url: string; body: unknown }
@@ -198,7 +207,7 @@ describe("the graph", () => {
       "Bank Paused",
       "Folders Not connected",
       "Things Waits for you",
-      "Calendar at",
+      "Apple Calendar at",
       "Messages Not connected",
       "Password manager Not connected",
       "Proton Drive Not connected",
@@ -221,12 +230,12 @@ describe("the graph", () => {
   })
 
   test("opens at what needs the owner, and shows another when it is chosen", async () => {
-    serve([connector("gmail"), signedOut("drive")])
+    serve([connector("gmail"), signedOut("drive")], {
+      [SETUP]: said(fact("google-drive.connection", "refused")),
+    })
     await render()
     expect(chosen()).toBe("Google Drive Stopped")
-    expect(panel().textContent).toContain(
-      "Google refused eido's access. Sign in again."
-    )
+    expect(panel().querySelector(WHY)?.textContent).toMatch(/^Google /)
     await click(nodes().find((text) => text?.startsWith("Gmail")) ?? "")
     expect(panel().getAttribute("aria-label")).toBe("Gmail")
     expect(panel().textContent).toContain("Gmail is working")
@@ -337,10 +346,19 @@ describe("reading", () => {
 
 describe("one connection", () => {
   test("a closed Bridge says so once, with what waits", async () => {
-    serve([...sharedBridgeOpen])
+    serve([...sharedBridgeOpen], {
+      [SETUP]: said(
+        fact("proton-mail.connection", "not-answering"),
+        fact("proton-calendar.connection", "not-answering")
+      ),
+    })
     await render()
     expect(chosen()).toBe("Proton Mail Stopped")
-    expect(panel().textContent).toContain("Open Proton Mail Bridge on the Mac.")
+    expect(panel().querySelector(WHY)?.textContent).toMatch(
+      /^Bridge is not answering\./
+    )
+    // The command that brings it back is right there.
+    expect(panel().textContent).toContain("Restart Bridge")
     expect(panel().textContent).toContain(
       "Invitations are sent once Bridge recovers."
     )
@@ -350,7 +368,7 @@ describe("one connection", () => {
     serve([...sharedBridgeOpen], { [SYNC]: { connectors: [gmailSynced] } })
     await render({ connector: "proton-mail" }, "full")
     expect(panel().textContent).not.toContain("handshake_failed")
-    await click("Proton Mail (Bridge) details")
+    await click("Proton Mail details")
     for (const fact of [
       "Last error: handshake_failed",
       "Failures3",
@@ -367,24 +385,6 @@ describe("one connection", () => {
       "mail.read",
     ])
       expect(panel().textContent).toContain(fact)
-  })
-
-  test("a card leads to all settings of the connection it shows", async () => {
-    serve([connector("things")])
-    await render()
-    expect(container.textContent).not.toContain("details")
-    await click("All settings")
-    expect(open).toHaveBeenCalledWith(
-      "connections",
-      { connector: "things" },
-      { full: true }
-    )
-  })
-
-  test("a card with nothing more to say of a connection offers no more", async () => {
-    serve([])
-    await render({ connector: "things" })
-    expect(() => button("All settings")).toThrow()
   })
 
   test("Google without a client leads to its steps", async () => {
@@ -407,17 +407,24 @@ describe("one connection", () => {
     const things = connector("things")
     const { answers } = serve([things], {
       [SYNC]: { connectors: [thingsRunFailed] },
+      [SETUP]: said(fact("things.sync", "failing")),
     })
     await render()
-    expect(panel().textContent).toContain("The last sync failed.")
+    expect(panel().textContent).toContain("Restart the reader")
     answers[SETTINGS] = {
       connectors: [{ ...things, unavailable: "session_unavailable" }],
     }
+    answers[SETUP] = said(
+      fact("things.connection", "signed-out"),
+      fact("things.sync", "failing")
+    )
     act(connectionsChanged)
     await settle()
     await settle()
-    expect(panel().textContent).toContain("Your Mac is signed out.")
-    expect(panel().textContent).not.toContain("The last sync failed.")
+    expect(panel().textContent).toContain(
+      "only while you are signed in on the Mac."
+    )
+    expect(panel().textContent).not.toContain("Restart the reader")
   })
 })
 
@@ -442,55 +449,36 @@ describe("folders, conversations, keys and shared folders", () => {
     expect(open).toHaveBeenLastCalledWith("folders", {}, { full: true })
   })
 
-  test("Messages lists who eido may read, a group by its name", async () => {
-    const conversation = (
-      guid: string,
-      displayName: string | null,
-      approved: boolean
-    ) => ({
-      approved,
-      conversation: {
-        guid,
-        service: "iMessage",
-        style: displayName === null ? "direct" : "group",
-        displayName,
-        participants: [`${guid}@example.invalid`],
-        lastMessageAt: null,
-      },
-    })
+  test("Messages names the first of who eido reads, each with its handle, and opens its own card", async () => {
     serve([connector("messages")], {
-      [SETTINGS]: {
-        connectors: [connector("messages")],
-        messagesReader: "ready",
-      },
-      "/api/gate/messages/conversations": {
-        conversations: [
-          conversation("friend", null, true),
-          conversation("crew", "Boat crew", true),
-          conversation("stranger", null, false),
-        ],
+      [CONVERSATIONS]: {
+        ...conversations,
+        conversations: conversations.conversations.map((entry) => ({
+          ...entry,
+          open: entry.conversation.guid === "chat-code" ? null : "picked",
+        })),
       },
     })
-    await render({ connector: "messages" }, "full")
-    expect(rowsOf("Allowed conversations")).toEqual([
+    await render({ connector: "messages" })
+    expect(rowsOf("Who eido reads")).toEqual([
+      "Sam Rivera+15555550101",
+      "Trip planningAna Lima +15555550102, +15555550103",
       "friend@example.invalid",
-      "Boat crewcrew@example.invalid",
     ])
-    expect(panel().textContent).toContain("Full Disk AccessGranted")
-    await click("Choose conversations")
-    expect(open).toHaveBeenCalledWith("messages", {}, { full: true })
+    await click("4 more")
+    expect(open).toHaveBeenLastCalledWith("messages", {}, { full: true })
+    await click("Open Messages")
+    expect(open).toHaveBeenLastCalledWith("messages")
   })
 
-  test("without Full Disk Access Messages says how to grant it and does not ask for conversations", async () => {
+  test("without Full Disk Access Messages leads to its setup and does not ask for conversations", async () => {
     const { reads } = serve([], {
       [SETTINGS]: { connectors: [], messagesReader: "no_full_disk_access" },
     })
     await render({ connector: "messages" }, "full")
-    expect(panel().textContent).toContain(
-      "Grant it on the Mac in System Settings › Privacy & Security."
-    )
-    expect(panel().textContent).toContain("Full Disk AccessMissing")
-    expect(reads).not.toContain("/api/gate/messages/conversations")
+    expect(reads).not.toContain(CONVERSATIONS)
+    await click("Set up Messages")
+    expect(open).toHaveBeenLastCalledWith("messages")
   })
 
   test("a password manager lists the keys it hands over, Proton Drive its folders", async () => {
@@ -520,7 +508,6 @@ describe("folders, conversations, keys and shared folders", () => {
 describe("the things that open from here", () => {
   const all: [string, React.ReactElement, string][] = [
     ["folders", <FoldersCard key="f" params={{}} size="card" />, "Folders"],
-    ["messages", <MessagesCard key="m" params={{}} size="card" />, "Messages"],
     ["pass", <PassCard key="p" params={{}} size="card" />, "Password manager"],
     ["drive", <DriveCard key="d" params={{}} size="card" />, "Proton Drive"],
   ]
@@ -536,27 +523,13 @@ describe("the things that open from here", () => {
 
   test("at full size each is where the choice is made", async () => {
     serve([], {
-      "/api/gate/messages/conversations": {
-        conversations: [
-          {
-            approved: true,
-            conversation: {
-              guid: "friend",
-              service: "SMS",
-              style: "direct",
-              displayName: null,
-              participants: ["friend@example.invalid"],
-              lastMessageAt: null,
-            },
-          },
-        ],
-      },
+      [CONVERSATIONS]: conversations,
     })
     await show(<FoldersCard params={{}} size="full" />)
     expect(container.textContent).toContain("No folders yet.")
     await show(<MessagesCard params={{ saved: "1" }} size="full" />)
-    expect(container.textContent).toContain("Saved.")
-    expect(container.textContent).toContain("1 of 1 allowed")
+    expect(container.textContent).toContain("Your choice is in use.")
+    expect(container.textContent).toContain("People2 of 6 open")
     await show(<PassCard params={{}} size="full" />)
     expect(button("Save token with passkey")).toBeTruthy()
     await show(<DriveCard params={{}} size="full" />)
@@ -576,51 +549,40 @@ describe("re-pin", () => {
     await settle()
   }
 
-  test("lists what was added and removed, signs it and reads again", async () => {
-    const { answers } = serve([driveDrifted])
+  test("lists everything that changed, not tools only, signs it and reads again", async () => {
+    const { answers } = serve([driveDrifted], {
+      [SETUP]: said(fact("google-drive.connection", "changed")),
+    })
     repin.mockResolvedValueOnce({ ok: true })
     await render()
     expect(panel().textContent).toContain(
-      "What Drive can do changed since you approved it. Review the change to turn it back on."
+      "What eido may do with Google Drive has changed, so eido turned it off."
     )
-    expect(
-      [...panel().querySelectorAll("section li")].map((li) => li.textContent)
-    ).toEqual(["+ drive.move_bulk", "- drive.save"])
+    const lists = [...panel().querySelectorAll("section ul")].map((list) => [
+      document.getElementById(list.getAttribute("aria-labelledby") ?? "")
+        ?.textContent,
+      ...[...list.children].map((li) => li.textContent),
+    ])
+    expect(lists).toEqual([
+      [
+        "Opens",
+        "+ drive.move_bulk",
+        "+ network: POST files.example.invalid/v3 and below",
+      ],
+      ["Takes away", "- drive.save"],
+    ])
+    // Only what the signature opens has the mark of what waits for the owner.
+    const marks = [...panel().querySelectorAll('section [data-mark="waits"]')]
+    expect(marks.map((mark) => mark.parentElement?.textContent)).toEqual([
+      "Opens",
+    ])
     answers[SETTINGS] = { connectors: [connector("drive")] }
+    answers[SETUP] = said()
     await review()
     await settle()
-    expect(repin).toHaveBeenCalledWith("drive", driveDrifted.drift)
+    expect(repin).toHaveBeenCalledWith("drive", driveDrifted.update)
     expect(panel().textContent).toContain("Google Drive is working")
     expect(() => button("Approve with passkey")).toThrow()
-  })
-
-  test("a paused connection lists all that differs, not only its tools, and signs just that", async () => {
-    const update = {
-      manifestHash: "e".repeat(64),
-      added: ['drive.save: defaultTier "approval"'],
-      removed: ['drive.save: defaultTier "forbidden"'],
-    }
-    serve([{ ...driveDrifted, drift: { added: [], removed: [] }, update }])
-    repin.mockResolvedValueOnce({ ok: true })
-    await render()
-    expect(
-      [...panel().querySelectorAll("section li")].map((li) => li.textContent)
-    ).toEqual([
-      '+ drive.save: defaultTier "approval"',
-      '- drive.save: defaultTier "forbidden"',
-    ])
-    await review()
-    expect(repin).toHaveBeenCalledWith("drive", update, {
-      shown: update.manifestHash,
-    })
-  })
-
-  test("a paused connection whose change is not known says so, and never that nothing changed", async () => {
-    serve([{ ...driveDrifted, drift: { added: [], removed: [] } }])
-    await render()
-    expect(panel().querySelector("section")?.textContent).toContain(
-      "eido can’t say what changed yet."
-    )
   })
 
   test("a newer setup is signed as exactly what it lists", async () => {
@@ -638,22 +600,84 @@ describe("re-pin", () => {
       [...(section?.querySelectorAll("li") ?? [])].map((li) => li.textContent)
     ).toEqual(["+ send: POST mail.example.invalid/send", "- label"])
     await review("Approve with passkey")
-    expect(repin).toHaveBeenCalledWith("gmail", update, {
-      shown: update.manifestHash,
+    expect(repin).toHaveBeenCalledWith("gmail", update)
+  })
+
+  test("where only a host changed, the host is listed", async () => {
+    const line = "network: GET moved.example.invalid/simplefin and below"
+    serve([
+      {
+        ...driveDrifted,
+        drift: { added: [], removed: [] },
+        update: { manifestHash: "e".repeat(64), added: [line], removed: [] },
+      },
+    ])
+    await render()
+    const section = panel().querySelector('section[aria-label^="What changed"]')
+    expect(section?.textContent).toContain(line)
+    expect(section?.textContent).not.toContain("Takes away")
+  })
+
+  test("a new version that allows the same says so, and is still signed", async () => {
+    const update = { manifestHash: "e".repeat(64), added: [], removed: [] }
+    serve([{ ...driveDrifted, drift: { added: [], removed: [] }, update }])
+    repin.mockResolvedValueOnce({ ok: true })
+    await render()
+    expect(panel().textContent).toContain(
+      "Nothing it may do changes, only its version."
+    )
+    await review()
+    expect(repin).toHaveBeenCalledWith("drive", update)
+  })
+
+  test("invariant: with nothing whole to show there is nothing to sign", async () => {
+    serve([{ ...driveDrifted, update: undefined }])
+    await render()
+    expect(panel().textContent).toContain("drive.move_bulk")
+    expect(panel().textContent).toContain(
+      "eido has no setup that fits this yet, so there is nothing to approve."
+    )
+    expect(() => button("Approve with passkey")).toThrow()
+  })
+
+  test("a setup that changed meanwhile is listed again, and nothing is signed", async () => {
+    const { answers } = serve([driveDrifted])
+    repin.mockResolvedValueOnce({
+      ok: false,
+      stale: true,
+      message: "Changed. This is how it is now. Nothing was signed.",
     })
+    await render()
+    answers[SETTINGS] = {
+      connectors: [
+        {
+          ...driveDrifted,
+          update: {
+            manifestHash: "f".repeat(64),
+            added: ["sign-in: another.scope"],
+            removed: [],
+          },
+        },
+      ],
+    }
+    await review()
+    await settle()
+    expect(panel().textContent).toContain("sign-in: another.scope")
+    expect(panel().textContent).toContain("This is how it is now.")
   })
 
   test("a connection that is off for another reason offers no review", async () => {
-    serve([
-      connector("drive", {
-        enabled: false,
-        update: { manifestHash: "e".repeat(64), added: ["x"], removed: [] },
-      }),
-    ])
-    await render({ connector: "drive" })
-    expect(panel().textContent).toContain(
-      "eido turned Drive off. It stays off until its access is approved again."
+    serve(
+      [
+        connector("drive", {
+          enabled: false,
+          update: { manifestHash: "e".repeat(64), added: ["x"], removed: [] },
+        }),
+      ],
+      { [SETUP]: said(fact("google-drive.connection", "turned-off")) }
     )
+    await render({ connector: "drive" })
+    expect(panel().textContent).toContain("eido turned Google Drive off.")
     expect(panel().querySelector("section")).toBeNull()
   })
 

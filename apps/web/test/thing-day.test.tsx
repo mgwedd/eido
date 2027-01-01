@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { fact } from "@eido/schemas"
 import { act, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
@@ -9,8 +10,16 @@ import {
 } from "../components/queue-count"
 import { ThingTitleProvider } from "../components/things/context"
 import DayCard from "../components/things/day"
+import { useSettingsChanged } from "../hooks/use-settings-changed"
 import { gmail, protonMailOpen } from "./fixtures/connectors"
 import { failedRow, unknownRow } from "./fixtures/exec-outcome"
+import { setup, told } from "./fixtures/setup"
+import {
+  coreRoutines,
+  gateRoutines,
+  inForce,
+  run,
+} from "./fixtures/from-routines"
 import { briefWith, pendingIntents } from "./fixtures/today"
 import { emptyEventsReply, eventsReply } from "./fixtures/today-events"
 import { buttonOf, linksOf, sectionOf } from "./sections"
@@ -62,6 +71,8 @@ const APPROVALS = "/api/gate/approvals"
 const EVENTS = "/api/core/today/events"
 const NOT_RUN = "/api/gate/executions/not-run"
 const CONNECTORS = "/api/gate/connector-settings"
+const ROUTINES = "/api/gate/routines"
+const RUNS = "/api/core/routines"
 const full = (): Answers => ({
   [APPROVALS]: { intents: [...pendingIntents] },
   [NOT_RUN]: { items: [] },
@@ -79,6 +90,8 @@ const full = (): Answers => ({
   },
   "/api/core/entities": { entities: [] },
   [CONNECTORS]: { connectors: [gmail] },
+  [ROUTINES]: gateRoutines({ suggested: [] }),
+  [RUNS]: coreRoutines([]),
   "/api/gate/audit": { entries: [] },
 })
 
@@ -99,7 +112,7 @@ const show = (
 const chips = () =>
   linksOf(container).filter(([, href]) => !href?.startsWith("/?open=document"))
 
-test("the card is the day, what asks for the owner, and the first of the brief", async () => {
+test("the card is the day and what asks for the owner, the brief one of them", async () => {
   serveAnswers(full())
   await show()
   expect(title).toBe("Sunday")
@@ -109,10 +122,33 @@ test("the card is the day, what asks for the owner, and the first of the brief",
   expect(chips()).toEqual([
     ["2 waiting for you", "/?open=waiting"],
     ["Dolor fee, Tomorrow", "/?open=bills&obligation=1"],
-    ["Lorem ipsum dolor sit amet.", "/?open=bills&obligation=10"],
+    ["Morning brief, 1", "/?open=day&full=1"],
   ])
   expect(container.querySelector("h1, h2")).toBeNull()
   expect(container.querySelector("[role=alert]")).toBeNull()
+})
+
+test("what the brief says is overdue stays on the card, but for the bill a chip names", async () => {
+  const overdue = (id: string) => ({
+    kind: "overdue" as const,
+    text: `Lorem ${id}: 3 days overdue`,
+    ledger: { type: "obligation" as const, id },
+    source: { documentId: "b".repeat(64), span: { start: 0, end: 4 } },
+  })
+  serveAnswers({
+    ...full(),
+    "/api/core/brief/latest": briefWith([
+      overdue("1"),
+      overdue("21"),
+      { kind: "more", text: "4 more", count: 4, ledger: { type: "ledger" } },
+    ]),
+  })
+  await show()
+  expect(chips().slice(1)).toEqual([
+    ["Dolor fee, Tomorrow", "/?open=bills&obligation=1"],
+    ["Morning brief, 7", "/?open=day&full=1"],
+    ["Lorem 21: 3 days overdue", "/?open=bills&obligation=21"],
+  ])
 })
 
 test("what stopped comes first among the chips", async () => {
@@ -133,11 +169,171 @@ test("what stopped comes first among the chips", async () => {
   act(() => root.unmount())
   root = createRoot(container)
   answers[CONNECTORS] = { connectors: [refused, protonMailOpen] }
+  answers["/api/gate/setup"] = setup({
+    problems: told(fact("proton-mail.connection", "not-answering")),
+  })
   await show()
   expect(chips()[1]).toEqual([
     "Several connections stopped",
     "/?open=connections",
   ])
+})
+
+test("a routine that could not do a step and one that Claude suggests each lead to it", async () => {
+  const at = "2026-10-17T20:00:00.000Z"
+  const answers: Answers = {
+    ...full(),
+    [ROUTINES]: gateRoutines(),
+    [RUNS]: coreRoutines([run({ at })]),
+  }
+  serveAnswers(answers)
+  await show()
+  expect(chips().slice(0, 3)).toEqual([
+    [
+      "A step did not run: Friday round-up",
+      "/?open=routines&routine=friday-round-up",
+    ],
+    ["2 waiting for you", "/?open=waiting"],
+    [
+      "Claude suggests a routine: Reply to the surveyor",
+      "/?open=routines&suggested=suggestion-1",
+    ],
+  ])
+
+  act(() => root.unmount())
+  root = createRoot(container)
+  await show({}, "full")
+  const needs = sectionOf(container, "Needs you")
+  expect(linksOf(needs).map(([, href]) => href)).toEqual([
+    "/?open=routines&routine=friday-round-up",
+    "/?open=waiting&intent=intent-old",
+    "/?open=waiting&intent=intent-new",
+    "/?open=routines&suggested=suggestion-1",
+  ])
+  expect(needs?.textContent).toContain("4 items need you")
+  expect(needs?.textContent).toContain(
+    "Friday round-upA step did not run. Your rules no longer allow it"
+  )
+  expect(needs?.textContent).toContain(
+    "Reply to the surveyorClaude suggests it. Nothing runs until you turn it on"
+  )
+})
+
+test("a suggestion shows though core does not say how the routines ran", async () => {
+  const answers: Answers = {
+    ...full(),
+    [ROUTINES]: gateRoutines(),
+    [RUNS]: 503,
+  }
+  serveAnswers(answers)
+  await show()
+  const suggested = "/?open=routines&suggested=suggestion-1"
+  expect(chips()).toContainEqual([
+    "Claude suggests a routine: Reply to the surveyor",
+    suggested,
+  ])
+  expect(container.querySelector("[role=alert]")?.textContent).toBe(
+    "Couldn't load your routines."
+  )
+
+  act(() => root.unmount())
+  root = createRoot(container)
+  await show({}, "full")
+  const needs = sectionOf(container, "Needs you")
+  expect(linksOf(needs).at(-1)?.[1]).toBe(suggested)
+  expect(needs?.querySelector("[role=alert]")?.textContent).toBe(
+    "Couldn't check your routines."
+  )
+})
+
+test("several routines that ask are one chip each way, which opens them all", async () => {
+  const other = { id: "second", name: "Second" }
+  const [suggested] = gateRoutines().suggested
+  if (suggested === undefined) throw new Error("no suggestion")
+  const history = [run({ at: "2026-10-17T20:00:00.000Z" })]
+  serveAnswers({
+    ...full(),
+    [ROUTINES]: gateRoutines({
+      routines: [inForce(), inForce(other)],
+      suggested: [suggested, { ...suggested, id: "suggestion-2" }],
+    }),
+    [RUNS]: {
+      ...coreRoutines(),
+      routines: [
+        ...coreRoutines(history).routines,
+        ...coreRoutines(history, other.id).routines,
+      ],
+    },
+  })
+  await show()
+  expect(chips().filter(([, href]) => href === "/?open=routines")).toEqual([
+    ["Steps did not run in 2 routines", "/?open=routines"],
+    ["Claude suggests 2 routines", "/?open=routines"],
+  ])
+})
+
+test("what waits stays when the routines cannot be read, and Retry reads only them", async () => {
+  const answers: Answers = { ...full(), [RUNS]: 503 }
+  const asked = serveAnswers(answers)
+  await show({}, "full")
+  const needs = () => sectionOf(container, "Needs you")
+  expect(needs()?.querySelectorAll("li")).toHaveLength(2)
+  expect(needs()?.querySelector("[role=alert]")?.textContent).toBe(
+    "Couldn't check your routines."
+  )
+  answers[RUNS] = coreRoutines([])
+  asked.length = 0
+  await settled(() => buttonOf(needs(), "Retry")?.click())
+  expect(needs()?.querySelector("[role=alert]")).toBeNull()
+  expect(asked.map(({ url }) => url).sort()).toEqual([RUNS, ROUTINES])
+})
+
+test("a change to the routines in another card is read here", async () => {
+  const answers: Answers = { ...full(), [ROUTINES]: gateRoutines() }
+  serveAnswers(answers)
+  let changed = () => undefined as void
+  function Other() {
+    changed = useSettingsChanged(() => undefined)
+    return null
+  }
+  await show({}, "card", (card) => (
+    <>
+      <Other />
+      {card}
+    </>
+  ))
+  const suggests = () => container.textContent?.includes("Claude suggests")
+  expect(suggests()).toBe(true)
+  answers[ROUTINES] = gateRoutines({ suggested: [] })
+  await settled(changed)
+  expect(suggests()).toBe(false)
+})
+
+test("the chips come together, so a late one never moves the one under the thumb", async () => {
+  let connect = () => undefined as void
+  const refused = { ...gmail, enabled: false, lastError: "auth_failed" }
+  serveAnswers(full())
+  const answered = globalThis.fetch
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>((url, init) =>
+      typeof url === "string" && url.startsWith(CONNECTORS)
+        ? new Promise((resolve) => {
+            connect = () => resolve(Response.json({ connectors: [refused] }))
+          })
+        : answered(url, init)
+    )
+  )
+  await show()
+  const asks = () => chips().slice(0, 2)
+  expect(container.textContent).not.toContain("waiting for you")
+  expect(container.querySelector("[data-slot=skeleton]")).not.toBeNull()
+  await settled(connect)
+  expect(asks()).toEqual([
+    ["Gmail stopped", "/?open=connections&connector=gmail"],
+    ["2 waiting for you", "/?open=waiting"],
+  ])
+  expect(container.querySelector("[data-slot=skeleton]")).toBeNull()
 })
 
 test("a day that asks nothing is one line", async () => {
@@ -168,7 +364,7 @@ test("with nothing answering the card says it once, and Retry reads what failed"
   const alerts = () =>
     [...container.querySelectorAll("[role=alert]")].map((a) => a.textContent)
   expect(alerts()).toEqual([
-    "Couldn't load what waits for you, the morning brief, what is due, and your connections.",
+    "Couldn't load what waits for you, your routines, the morning brief, what is due, and your connections.",
   ])
   Object.assign(answers, full())
   asked.length = 0
@@ -176,6 +372,16 @@ test("with nothing answering the card says it once, and Retry reads what failed"
   expect(alerts()).toEqual([])
   expect(chips()[0]?.[0]).toBe("2 waiting for you")
   expect(asked.some(({ url }) => url === EVENTS)).toBe(false)
+})
+
+test("a day of which nothing can be read says so in one short sentence", async () => {
+  serveAnswers(
+    Object.fromEntries(Object.keys(full()).map((path) => [path, "network"]))
+  )
+  await show()
+  expect(
+    [...container.querySelectorAll("[role=alert]")].map((a) => a.textContent)
+  ).toEqual(["Couldn't load your day."])
 })
 
 test("says when it could not check whether changes went through", async () => {

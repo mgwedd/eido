@@ -112,14 +112,18 @@ describe("GET /things/todos", () => {
     expect(response.headers.get("allow")).toBe("GET")
   })
 
-  test("asks the role guard first, so a refused caller reads nothing", async () => {
+  test("asks who is calling first, so a refused caller reads nothing", async () => {
     const guarded = createApiHandler({
       profile: (await ledgerFixture()).profile,
       allowedHosts: ["core.test"],
       basePath: "/api/core",
       documents: { db },
-      roleGuard: (_request, path) =>
-        path === "/things/todos" ? new Response(null, { status: 403 }) : null,
+      admit: (_request, path) =>
+        Promise.resolve(
+          path === "/things/todos"
+            ? new Response(null, { status: 403 })
+            : { role: "owner", ended: () => Promise.resolve(null) }
+        ),
     })
     const response = await guarded(
       new Request("http://core.test/api/core/things/todos?ids=todo-water")

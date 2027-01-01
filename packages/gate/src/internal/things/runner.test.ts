@@ -174,7 +174,7 @@ describe("Things runner and parser", () => {
 
     // Incomplete area row
     const truncatedArea = parseAreaList("a-alone")
-    expect(truncatedArea.areas[0]).toEqual({ id: "a-alone", name: "" })
+    expect(truncatedArea.areas).toEqual([])
 
     const areaRow = `a-1${FIELD_SEPARATOR}Work${RECORD_SEPARATOR}a-2${FIELD_SEPARATOR}Personal`
     const areas = parseAreaList(areaRow)
@@ -188,6 +188,37 @@ describe("Things runner and parser", () => {
     const tags = parseTagList(tagsRow)
     expect(tags.tags).toEqual(["Work", "Urgent", "Later"])
     expect(parseTagList("").tags).toHaveLength(0)
+  })
+
+  test("leaves out every row that a separator in a name or notes cut up or made", () => {
+    const [FS, RS] = [FIELD_SEPARATOR, RECORD_SEPARATOR]
+    const row = (id: string, name: string, cells: number, text = "") =>
+      [id, name, "open", text, ...Array<string>(cells - 4).fill("")].join(FS)
+    const texts = [`one${RS}two`, `one${FS}two`, `${RS}code 4921${FS}x`]
+    for (const text of texts) {
+      const todos = [
+        row("t1", "Rake", 11),
+        row("t2", "Dig", 11, text),
+        row("t3", "Sow", 11),
+      ]
+      expect(
+        parseTodoList(todos.join(RS)).items.map(({ id }) => id),
+        text
+      ).toEqual(["t1", "t3"])
+      const projects = [row("p1", "Garden", 10), row("p2", text, 10)]
+      expect(
+        parseProjectList(projects.join(RS)).projects.map(({ id }) => id),
+        text
+      ).toEqual(["p1"])
+    }
+    expect(parseAreaList(`a1${FS}Home${RS}a2${FS}x${FS}4921`).areas).toEqual([
+      { id: "a1", name: "Home" },
+    ])
+    // Whole, but what stands for the id is words.
+    const forged = row("the code is 4921", "Dig", 11)
+    expect(parseTodoList(forged).items).toEqual([])
+    expect(parseAreaList(`the code${FS}Home`).areas).toEqual([])
+    expect(parseTagList(`Work${RS}Home${FS}4921`).tags).toEqual(["Work"])
   })
 
   test("ThingsError exposes correct code and message", () => {

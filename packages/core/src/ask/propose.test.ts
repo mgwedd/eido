@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest"
 import type { CoreApiProposalResponse } from "@eido/schemas"
 import type { ProposalOutcome } from "../api/proposal-route"
+import { fakeModel } from "../memory/capture.test-support"
 import { proposeAnswer, proposeTurn } from "./propose"
 
 // The propose route's answer, written by code from the proposer's outcome (#1295).
@@ -39,13 +40,13 @@ describe("proposeAnswer", () => {
   test("a part that did not pass is said beside the one that did", () => {
     expect(
       proposeAnswer(
-        body("proposed", {
+        body("rejected", {
           intents: [stored("i1", "things.add_todo")],
           reason: "part_failed",
         })
       ).answer
     ).toBe(
-      "Proposed 1 change for your approval: things.add_todo. The rest did not pass its checks and was not proposed."
+      "Proposed 1 change for your approval: things.add_todo. The rest was not proposed."
     )
   })
 
@@ -66,6 +67,39 @@ describe("proposeAnswer", () => {
         "Proposed 3 changes for your approval: things.create_todo, calendar.event_create.",
     })
   })
+
+  test("what was proposed is said with the app that could not be reached", () => {
+    expect(
+      proposeAnswer(
+        body("proposed", {
+          intents: [stored("i1", "things.create_todo")],
+          reason: "calendar_unread",
+        })
+      ).answer
+    ).toBe(
+      "Proposed 1 change for your approval: things.create_todo. eido couldn't reach Calendar, so that part was not proposed."
+    )
+  })
+
+  test.each([
+    "rejected",
+    "needs_connector",
+    "needs_choice",
+    "refused",
+  ] as const)(
+    "what was proposed before the rest came to nothing is said: %s",
+    (status) => {
+      expect(
+        proposeAnswer(
+          body(status, { intents: [stored("i1", "things.create_todo")] })
+        )
+      ).toEqual({
+        status: "answered",
+        answer:
+          "Proposed 1 change for your approval: things.create_todo. The rest was not proposed.",
+      })
+    }
+  )
 
   test.each([
     ["empty", "Nothing to propose from that."],
@@ -112,14 +146,20 @@ describe("proposeAnswer", () => {
 })
 
 describe("proposeTurn", () => {
+  const { queue } = fakeModel({})
+
   test("hands the proposer the question alone and reads nothing", async () => {
     const texts: string[] = []
-    const result = await proposeTurn("Cancel the dentist to-do", (text) => {
-      texts.push(text)
-      return Promise.resolve(
-        body("proposed", { intents: [stored("i1", "things.cancel_todo")] })
-      )
-    })
+    const result = await proposeTurn(
+      "Cancel the dentist to-do",
+      (text) => {
+        texts.push(text)
+        return Promise.resolve(
+          body("proposed", { intents: [stored("i1", "things.cancel_todo")] })
+        )
+      },
+      { queue }
+    )
     expect(texts).toEqual(["Cancel the dentist to-do"])
     expect(result).toEqual({
       status: "answered",
@@ -151,8 +191,10 @@ describe("proposeTurn", () => {
       { connector: "gmail", label: "casey@example.invalid" },
       { connector: "proton-mail", label: "casey@proton.example.invalid" },
     ]
-    const result = await proposeTurn("Email Sam", () =>
-      Promise.resolve(body("needs_connector", { connectors }))
+    const result = await proposeTurn(
+      "Email Sam",
+      () => Promise.resolve(body("needs_connector", { connectors })),
+      { queue }
     )
     expect(result.proposalResult).toEqual({
       status: "needs_connector",
@@ -162,8 +204,10 @@ describe("proposeTurn", () => {
   })
 
   test("a refused outcome carries its reason on the result", async () => {
-    const result = await proposeTurn("Cancel it", () =>
-      Promise.resolve({ limited: true })
+    const result = await proposeTurn(
+      "Cancel it",
+      () => Promise.resolve({ limited: true }),
+      { queue }
     )
     expect(result.status).toBe("refused")
     expect(result.reason).toBe("the hourly proposal limit is reached")

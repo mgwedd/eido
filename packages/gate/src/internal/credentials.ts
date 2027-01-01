@@ -8,7 +8,7 @@ import type {
 import { removeApnsTokensOfDevice } from "./apns-tokens"
 import { append } from "./audit"
 import { payloadHash } from "./canonical"
-import { consumeEnrolmentCode } from "./enrolment"
+import { consumeEnrolmentCode, endUnusedCodes } from "./enrolment"
 import type { ConsumeRefusal } from "./enrolment"
 import { newNonce } from "./nonces"
 import {
@@ -662,6 +662,7 @@ export function revokeCredential(
     db.prepare(
       "UPDATE credentials SET revoked_at = ? WHERE credential_id = ?"
     ).run(new Date().toISOString(), credentialId)
+    endUnusedCodes(db, new Date())
     audit(db, surface, "credential.revoked", credentialId, "revoked")
     removeApnsTokensOfDevice(db, credentialId)
     return { ok: true }

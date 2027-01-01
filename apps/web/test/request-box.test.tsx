@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import type { CoreApiProposalResponse } from "@eido/schemas"
 import {
   KeepAsTodo,
-  PART_FAILED_TEXT,
   ProposalReply,
   refusedMessage,
   type OnProposed,
@@ -15,7 +14,8 @@ import {
   needsConnectorReply,
   needsReminderListReply,
   needsThingsListReply,
-  proposedOne,
+  partlyProposedReply,
+  partlyRejectedReply,
   proposedTwo,
   rejectedReply,
 } from "./fixtures/proposals"
@@ -99,16 +99,35 @@ describe("what a request in the chat came to", () => {
       "Email · SendSent for your approval",
       "Buy stampsThings · Add a to-doDone",
     ])
+    expect(container.querySelector('[role="alert"]')).toBeNull()
   })
 
-  test("a part that was not proposed is said under the one that was", async () => {
-    core()
-    await reply("Buy stamps and email Sam", {
-      ...proposedOne,
-      reason: "part_failed",
-    })
-    expect(container.textContent).toContain(PART_FAILED_TEXT)
-  })
+  test.each([
+    [
+      partlyProposedReply,
+      "Can't reach Reminders on your Mac, so that part was not proposed.",
+    ],
+    [
+      partlyRejectedReply,
+      "eido couldn't turn the rest into an action. Ask for it on its own.",
+    ],
+    [
+      { ...needsConnectorReply, intents: partlyRejectedReply.intents },
+      "eido couldn't turn the rest into an action. Ask for it on its own.",
+    ],
+  ])(
+    "what was proposed is shown, and what is missing said",
+    async (response, missing) => {
+      await reply("Buy stamps and remind me to post the letter", response)
+      expect(container.querySelector('[role="status"]')?.textContent).toContain(
+        "Buy stamps"
+      )
+      expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+        missing
+      )
+      expect(container.querySelectorAll("button")).toHaveLength(0)
+    }
+  )
 
   test.each([
     [
@@ -259,6 +278,17 @@ describe("KeepAsTodo", () => {
 })
 
 describe("refusedMessage", () => {
+  test.each([
+    ["calendar_unread", "Can't reach Calendar on your Mac."],
+    ["reminders_unread", "Can't reach Reminders on your Mac."],
+    [
+      "calendar_and_reminders_unread",
+      "Can't reach Calendar and Reminders on your Mac.",
+    ],
+  ])("names the app that could not be read: %s", (reason, words) => {
+    expect(refusedMessage(reason)).toBe(`${words} Nothing was proposed.`)
+  })
+
   test("a refusal for another reason says eido couldn't work on it, without the code", () => {
     expect(refusedMessage("no_reply_seed")).toBe(
       "eido couldn't work on that. Try again."

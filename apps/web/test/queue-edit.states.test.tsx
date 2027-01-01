@@ -16,6 +16,7 @@ const PAYLOAD = JSON.stringify({
 const form = (busy: boolean, refusal: EditRefusal | null) => () => (
   <QueueEditForm
     intentId="intent-a"
+    kind="email.send"
     payload={PAYLOAD}
     strength="passkey"
     busy={busy}
@@ -60,8 +61,7 @@ describeStates("queue edit before approving", [
       editRefusal({ code: "invalid_request", message: "to: not an address" })
     ),
     role: "alert",
-    selector: '[role="alert"] [data-slot="alert-description"]',
-    message: "to: not an address",
+    message: "eido could not accept this edit. to: not an address",
   },
   {
     state: "refused, forbidden",

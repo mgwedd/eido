@@ -221,7 +221,7 @@ private struct ActivityListView: View {
             if loader.problem == nil {
                 ProblemNote(
                     text: "Earlier days could not be loaded.",
-                    action: ("Try again", { Task { await log.showEarlier() } }))
+                    action: ("Retry", { Task { await log.showEarlier() } }))
             }
         } else if log.cursor != nil {
             Button("Show earlier") { Task { await log.showEarlier() } }.buttonStyle(.outline)
@@ -281,6 +281,7 @@ private struct ActivityPushedView: View {
         .background(Palette.background)
         .navigationTitle(name ?? "What eido did")
         .navigationBarTitleDisplayMode(.inline)
+        .solidBar()
     }
 }
 

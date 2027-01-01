@@ -33,6 +33,8 @@ import {
 import { Textarea } from "@eido/ui/components/textarea"
 import { SignInLink } from "@/components/access/access-bar"
 import { ReadProblem } from "@/components/day-section"
+import { InfoTip } from "@/components/info-tip"
+import { ProblemLine } from "@/components/trace-lines"
 import type { AccessTry } from "@/lib/access/api"
 import {
   areasFor,
@@ -112,6 +114,40 @@ function Answer({ answer }: { answer: AccessTryAnswer }) {
         </div>
       )
   }
+}
+
+/**
+ * For a model eido can ask: this one item word for word as it would leave the Mac, though not the
+ * whole request, which has the question in it too. Drawn as text only.
+ */
+function Sends({ text }: { text: string }) {
+  const id = React.useId()
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center gap-1">
+        <h4 id={id} className="font-medium">
+          How this item would be sent
+        </h4>
+        <InfoTip label="What the words in capitals stand for">
+          A word such as PERSON_ABCDEF stands for a detail. It is put back into
+          the answer on your Mac, and nowhere else.
+        </InfoTip>
+      </div>
+      {/* It scrolls, so the keyboard has to reach it. */}
+      <pre
+        role="region"
+        aria-labelledby={id}
+        tabIndex={0}
+        className="max-h-80 overflow-y-auto rounded-xl border px-3.5 py-3 font-mono text-xs leading-relaxed wrap-anywhere whitespace-pre-wrap outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30"
+      >
+        {text}
+      </pre>
+      <p className="text-xs text-muted-foreground">
+        Your question is sent too, with the same details hidden. This is a test.
+        Nothing was sent.
+      </p>
+    </div>
+  )
 }
 
 /** How sure the model has to be of the rule's own topic, and what the rule does then. */
@@ -246,7 +282,7 @@ function Result({
         {problem !== null ? (
           problem === "expired" ? (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p role="alert">{PROBLEMS[problem]}</p>
+              <ProblemLine>{PROBLEMS[problem]}</ProblemLine>
               <SignInLink />
             </div>
           ) : (
@@ -286,6 +322,9 @@ function Result({
             </p>
           ) : null}
         </div>
+      )}
+      {answer?.sends === undefined || problem !== null ? null : (
+        <Sends text={answer.sends} />
       )}
     </>
   )
@@ -478,8 +517,8 @@ export function AccessBench(props: AccessBenchProps) {
     >
       <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-2">
         <h3 id={`${id}-title`} className="font-medium">
-          What {example === undefined ? props.party.name : "an outside agent"}{" "}
-          gets
+          Test: what{" "}
+          {example === undefined ? props.party.name : "an outside agent"} gets
         </h3>
         <NativeSelect
           aria-label="Rule to test"

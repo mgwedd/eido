@@ -35,8 +35,8 @@ struct HealthWordsTests {
         #expect(HealthProof(backup: HealthProof.Backup(status: "never_run", lastSuccess: nil), chain: nil).backup == nil)
     }
 
-    private func part(_ name: String, _ state: String) -> EidoParts.Part {
-        EidoParts.Part(name: name, state: state, controllable: name == "core" || name == "llama", message: nil)
+    private func part(_ name: String, _ state: String, message: String? = nil) -> EidoParts.Part {
+        EidoParts.Part(name: name, state: state, controllable: name == "core" || name == "llama", message: message)
     }
 
     @Test("a part can be asked only for what it can do now")
@@ -45,6 +45,25 @@ struct HealthWordsTests {
         #expect(part("llama", "stopped").verbs == [.start])
         #expect(part("core", "starting").verbs.isEmpty)
         #expect(part("gate", "stopped").verbs.isEmpty)
+    }
+
+    @Test("a part that was never set up did not stop, and nothing can be asked of it")
+    func missing() {
+        let model = part("llama", "unavailable")
+        #expect(model.mark == .off)
+        #expect(model.verbs.isEmpty)
+        #expect(EidoParts.summary([part("gate", "running"), model]) == "AI on your Mac: not set up")
+        #expect(EidoParts.mark([part("gate", "running"), model]) == .off)
+        #expect(EidoParts.mark([part("core", "stopped"), model]) == .stopped)
+        #expect(EidoParts.mark([part("core", "starting"), part("gate", "stopped")]) == .busy)
+        #expect(EidoParts.mark([part("gate", "running")]) == .so)
+    }
+
+    @Test("the Mac's message for its log is not read out")
+    func message() {
+        #expect(part("core", "stopped", message: "exit 78: ENOENT").detail == "Stopped. The last try did not work.")
+        #expect(part("core", "stopped").detail == "Stopped")
+        #expect(part("core", "running", message: "exit 78").detail == "Running")
     }
 
     @Test("a state this app does not know is not called running")

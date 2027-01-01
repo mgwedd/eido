@@ -8,6 +8,7 @@ import { QueueView } from "../components/queue-view"
 import { OpenThingProvider, type Open } from "../components/things/context"
 import { queued } from "./fixtures/queue"
 import { stubIphone } from "./platform"
+import { stood } from "./stood"
 
 ;(
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -71,7 +72,7 @@ type Routes = {
   kind?: string
   party?: string
   rationaleFrom?: "gate"
-  warning?: string
+  warnings?: string[]
   history?: "ok" | "fail" | "empty" | "edited"
   /** The id the pending intent was edited from. */
   editedFrom?: string
@@ -117,7 +118,7 @@ function routed(routes: Routes = {}) {
           ...(routes.rationaleFrom
             ? { rationaleFrom: routes.rationaleFrom }
             : {}),
-          ...(routes.warning ? { warning: routes.warning } : {}),
+          ...(routes.warnings ? { warnings: routes.warnings } : {}),
         })
       )
     if (url.endsWith("/history"))
@@ -351,27 +352,34 @@ describe("Queue card", () => {
     )
   })
 
-  test("a folded text can be opened full size, on the same approval", async () => {
+  test("an email to several counts them on the line and lists every one under it", async () => {
     const payload = JSON.stringify({
       args: {
-        body: "A sentence that goes on. ".repeat(60),
+        bcc: ["c@example.invalid"],
+        body: "Hello",
+        cc: ["b@example.invalid"],
         subject: "Hi",
-        to: ["x@example.invalid"],
+        to: ["a@example.invalid"],
       },
       kind: "email.reply",
+      recipientDomains: [{ domain: "example.invalid", kind: "business" }],
     })
-    const open = vi.fn()
     routed({
       payload,
       hash: createHash("sha256").update(payload).digest("hex"),
     })
-    await render(open)
-    await click("Full size")
-    expect(open).toHaveBeenCalledWith(
-      "waiting",
-      { intent: "intent-a" },
-      { full: true }
+    const view = await render()
+    expect(view.querySelector("article [data-mark=waits]")?.textContent).toBe(
+      "You3 people"
     )
+    expect(
+      [...view.querySelectorAll("article dd li")].map((li) => li.textContent)
+    ).toEqual([
+      "a@example.invalid · Business",
+      "b@example.invalid · Business",
+      "c@example.invalid · Business",
+    ])
+    expect(view.textContent).not.toContain("Domain")
   })
 
   test("a payload that did not match can be read again", async () => {
@@ -380,6 +388,9 @@ describe("Queue card", () => {
     routed()
     await click("Read it again")
     expect(view.querySelector('[role="alert"]')).toBeNull()
+    // Another text than before, so the rest of a double press does not send it.
+    expect(button("Send")?.disabled).toBe(true)
+    await stood()
     expect(button("Send")?.disabled).toBe(false)
   })
 
@@ -426,7 +437,7 @@ describe("Queue card", () => {
     )
     routed({ history: "ok" })
     await click("Retry")
-    expect(fact(view, "History")?.textContent).toContain("Asked for by eido")
+    expect(fact(view, "History")?.textContent).toContain("Asked for by you")
   })
 
   test("the history is read only once the fold opens", async () => {
@@ -487,7 +498,7 @@ describe("Queue card", () => {
     routed({
       rationaleFrom: "gate",
       rationale: `Proposed by Claude. ${warning}`,
-      warning,
+      warnings: [warning],
     })
     const view = await render()
     expect(why(view)?.textContent).toBe(
@@ -503,6 +514,46 @@ describe("Queue card", () => {
     ).toBeTruthy()
     await unfold()
     expect(fact(view, "Model's note")).toBeUndefined()
+  })
+
+  test("whom eido filled in for a stand-in is marked, with a name that hides nothing", async () => {
+    const warnings = [
+      'Claude knows this person only by a stand-in. eido filled in "Dana\u200B Whitlock", dana@yard.example. Check that it is the right person.',
+      "Your rules do not let Claude write to this person, and Claude could not know it.",
+    ]
+    routed({
+      rationaleFrom: "gate",
+      rationale: `Proposed by Claude. ${warnings.join(" ")}`,
+      warnings,
+    })
+    const view = await render()
+    const lines = [
+      ...(why(view)?.querySelectorAll("[data-slot=warning]") ?? []),
+    ].map((line) => line.textContent)
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toMatch(
+      /^Warning: Claude knows .* "Dana.+ Whitlock", dana@yard\.example\. Check/
+    )
+    expect(lines[0]).not.toContain("\u200B")
+    expect(lines[1]).toBe(`Warning: ${warnings[1] ?? ""}`)
+  })
+
+  test("each sentence of the gate's note that warns is marked on its own line", async () => {
+    const warnings = ["The text may hold a password.", "You turned it down."]
+    routed({
+      rationaleFrom: "gate",
+      rationale: `It has a link in it. ${warnings.join(" ")}`,
+      warnings,
+    })
+    const view = await render()
+    expect(why(view)?.textContent).toBe(
+      "It has a link in it.Warning: The text may hold a password.Warning: You turned it down."
+    )
+    expect(
+      [...(why(view)?.querySelectorAll("[data-slot=warning]") ?? [])].map(
+        (line) => line.textContent
+      )
+    ).toEqual(warnings.map((warning) => `Warning: ${warning}`))
   })
 
   test("a note of the gate that warns of nothing marks nothing", async () => {
@@ -535,10 +586,14 @@ describe("Queue card", () => {
 
   test("a 409 on reject removes the card as already decided", async () => {
     routed({ decision: 409 })
-    const view = await render()
+    const open = vi.fn<Open>()
+    const view = await render(open)
     await click("Turn down")
     await click("No reason")
     expect(view.textContent).toContain("Already decided")
+    // Often it is this device's own approval, whose answer was lost.
+    await click("What happened")
+    expect(open).toHaveBeenCalledWith("done", { intent: "intent-a" })
   })
 
   test("approve signs over the prepared approval and then says Approved", async () => {
@@ -603,6 +658,9 @@ describe("Queue card", () => {
         .querySelector("[data-decided] div[data-mark]")
         ?.getAttribute("data-mark")
     ).toBe("so")
+    expect(
+      view.querySelector("[data-decided] .motion-safe\\:animate-line-gone")
+    ).not.toBeNull()
     expect(view.querySelector('[role="alert"]')).toBeNull()
   })
 
@@ -635,6 +693,12 @@ describe("Queue card", () => {
     })
     const view = await render()
     await click("Send")
+    // It slid under the finger: the rest of a double press takes nothing back.
+    await click("Undo")
+    expect(calls.map((c) => c.url)).not.toContain(
+      "/api/gate/executions/intent-a/undo"
+    )
+    await stood()
     await click("Undo")
     expect(calls.map((c) => c.url)).toContain(
       "/api/gate/executions/intent-a/undo"
@@ -664,6 +728,23 @@ describe("Queue card", () => {
         .map((b) => b.textContent)
         .slice(0, 3)
     ).toEqual(["Send with passkey", "Edit", "Turn down"])
+  })
+
+  test("in a narrow card the decision has a row to itself, and the others share the next", async () => {
+    routed()
+    await render()
+    const rows = [...document.querySelectorAll("article button")]
+      .slice(0, 3)
+      .map((b) => [
+        b.classList.contains("basis-full"),
+        b.classList.contains("flex-1"),
+        b.classList.contains("@md:flex-none"),
+      ])
+    expect(rows).toEqual([
+      [true, true, true],
+      [false, true, true],
+      [false, true, true],
+    ])
   })
 
   test("a second tap while signing does nothing", async () => {
@@ -752,12 +833,19 @@ describe("Queue card", () => {
       })
     )
     expect(rows).toEqual([
-      { iso: "2026-10-17T10:00:00.000Z", text: "Asked for by eido, " },
+      { iso: "2026-10-17T10:00:00.000Z", text: "Asked for by you, " },
       {
         iso: "2026-10-17T10:01:00.000Z",
         text: "Waits for you by your rules, ",
       },
     ])
+  })
+
+  test("the first step names whoever the line above says asked", async () => {
+    routed({ rationaleFrom: "gate" })
+    const view = await render()
+    await unfold()
+    expect(fact(view, "History")?.textContent).toContain("Asked for by Claude")
   })
 
   test("the history shows no payload text", async () => {
@@ -841,7 +929,9 @@ describe("Queue card", () => {
     expect(nonces()).toBe(2)
     expect(view.textContent).not.toContain("wasn’t accepted")
     expect(view.textContent).toContain("Hello there")
+    await click("Send")
     expect(signApproval).toHaveBeenCalledTimes(1)
+    await stood()
     await click("Send")
     expect(signApproval).toHaveBeenCalledTimes(2)
   })
@@ -1056,6 +1146,7 @@ describe("The hint about swiping", () => {
     expect(hint()).toBeUndefined()
     routed()
     await click("Read it again")
+    await stood()
     expect(hint()).toBe("Swipe right to send, left to turn down")
   })
 })

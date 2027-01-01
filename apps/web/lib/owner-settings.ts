@@ -7,7 +7,11 @@ import { canonicalize, sha256 } from "@/lib/approval/canonical"
 import { controlChallenge, submitControl } from "@/lib/admin/control"
 import { stepUp } from "@/lib/admin/elevation"
 import { callGate, type GateOutcome } from "@/lib/admin/gate"
-import { failedOutcome, type ToolLimitOutcome } from "@/lib/ask-settings"
+import {
+  failedOutcome,
+  unsavedOutcome,
+  type ToolLimitOutcome,
+} from "@/lib/ask-settings"
 
 // One settings value the owner signs whole (`ownerTable` in the gate): prepared there, checked on
 // this device, signed with the passkey, stored. And the reads that need a fresh passkey first.
@@ -48,20 +52,22 @@ export async function checkSettingsPrepared<T>(
 /**
  * Prepares `settings` under `path`, checks them, signs them with the passkey and stores them.
  * `secrets` is read only at send time, so a secret is taken from its field at the last moment and
- * is never held in state. It is not part of what is signed.
+ * is never held in state. It is not part of what is signed. `replaces` is the `settingHash` of the
+ * settings in force that the page showed.
  */
 export async function signSettings<T>(options: {
   /** The route both steps are under: `<path>/prepare` and `<path>/complete`. */
   path: string
   target: string
   settings: T
+  replaces: string
   validatePrepared: (value: unknown) => ValidationResult<PreparedSettings<T>>
   secrets?: () => Record<string, unknown>
 }): Promise<ToolLimitOutcome> {
-  const { path, target, settings, secrets } = options
+  const { path, target, settings, replaces, secrets } = options
   const prepared = await callGate(`${path}/prepare`, options.validatePrepared, {
     method: "POST",
-    body: settings,
+    body: { settings, replaces },
   })
   if (prepared.kind !== "ok") return failedOutcome(prepared)
   if (!(await checkSettingsPrepared(prepared.value, { target, settings })))
@@ -76,7 +82,7 @@ export async function signSettings<T>(options: {
   )
   if (saved.kind === "ok") return { status: "saved" }
   if (saved.kind === "cancelled") return { status: "cancelled" }
-  return failedOutcome(saved)
+  return unsavedOutcome(saved)
 }
 
 /** What a read behind a step-up came to, with the line to show when it did not work. */

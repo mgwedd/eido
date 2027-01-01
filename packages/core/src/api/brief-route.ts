@@ -1,8 +1,8 @@
 import type { DatabaseSync } from "node:sqlite"
+import { isCalendarDate } from "@eido/schemas"
 import type { CoreApiBrief, CoreApiError, SourceSpan } from "@eido/schemas"
 import { getBrief, getLatestBrief, withoutSettled } from "../brief/index"
 import type { Brief, BriefLine } from "../brief/index"
-import { isCalendarDate } from "../brief/local-time"
 import { looksPaid } from "../ledger/looks-paid"
 
 /** GET /brief/latest and GET /brief/:date (#480). */

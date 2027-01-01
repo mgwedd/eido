@@ -87,7 +87,7 @@ describe("Queue without a passkey", () => {
     const link = document.querySelector(
       'a[href="/enroll?next=%2F%3Fopen%3Dwaiting%26intent%3Dintent-a"]'
     )
-    expect(link?.textContent).toBe("Enroll this device")
+    expect(link?.textContent).toBe("Set up this device")
     expect(buttonLabels().some((label) => label.startsWith("Send"))).toBe(false)
   })
 

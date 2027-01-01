@@ -109,7 +109,10 @@ struct ApprovalContent: Equatable, Sendable {
         guard let members = approval.payload.members, let args = approval.args.members else { return nil }
         let kind = approval.kind
         guard Self.hasItsParts(kind, args) else { return nil }
-        var parts = Parts(kind: kind, args: args, beside: members, clock: clock)
+        let party = AccessParty.known.first { $0.id == approval.prepared.party }?.name
+            ?? ApprovalText.line(approval.prepared.party)
+        var parts = Parts(
+            kind: kind, args: args, beside: members, clock: clock, party: party, most: approval.prepared.repliesMost)
 
         self.kind = kind
         heading = ApprovalWords.describe(kind)
@@ -245,6 +248,7 @@ struct ApprovalContent: Equatable, Sendable {
         case "email.reply": return with("Reply", to, " to ")
         case "email.forward": return with("Forward", to, " to ")
         case "messages.send": return with("Text", to, " to ")
+        case "email.sort": return "Clear \(emails(args["count"]))"
         case "email.label": return "Change labels on \(messages(args))"
         case "email.archive": return "Archive \(messages(args))"
         case "email.trash": return "Move \(messages(args)) to trash"
@@ -264,6 +268,11 @@ struct ApprovalContent: Equatable, Sendable {
         return count == 1 ? "1 message" : "\(count) messages"
     }
 
+    private static func emails(_ count: JSONValue?) -> String {
+        let count = Int(exactly: count?.number ?? 0) ?? 0
+        return count == 1 ? "1 email" : "\(count.formatted()) emails"
+    }
+
     // MARK: - Taking the payload apart
 
     /// What is left of the payload. A value is removed as it finds its place, and `takeFields`
@@ -274,8 +283,17 @@ struct ApprovalContent: Equatable, Sendable {
         /// What stands beside `args` in the payload.
         var beside: [String: JSONValue]
         let clock: ApprovalClock
+        /// Who asked for it, as the owner knows them.
+        let party: String
+        /// The most the rules let through of a reply.
+        let most: RepliesMost?
 
-        init(kind: String, args: [String: JSONValue], beside: [String: JSONValue], clock: ApprovalClock) {
+        init(
+            kind: String, args: [String: JSONValue], beside: [String: JSONValue], clock: ApprovalClock, party: String,
+            most: RepliesMost?
+        ) {
+            self.party = party
+            self.most = most
             self.kind = kind
             self.args = args
             self.beside = beside.filter { $0.key != "kind" && $0.key != "args" }
@@ -316,7 +334,7 @@ struct ApprovalContent: Equatable, Sendable {
         /// neither, and says no more than it does.
         private mutating func takeSender() -> (String, String?) {
             let address = beside["from"]?.string
-            let service = beside["connector"]?.string.map(ApprovalWords.connector)
+            let service = beside["connector"]?.string.map(KnownConnector.name)
             if address != nil { beside["from"] = nil }
             if service != nil { beside["connector"] = nil }
             if let address { return (ApprovalText.line(address), service) }
@@ -446,6 +464,10 @@ struct ApprovalContent: Equatable, Sendable {
         /// Everything not taken yet, or nil when one of the values can't be shown.
         mutating func takeFields() -> [ApprovalField]? {
             var fields: [ApprovalField] = takeWhen().map { [$0] } ?? []
+            if kind == "email.sort" {
+                guard let groups = takeGroups() else { return nil }
+                fields += groups
+            }
             let keys = args.keys.sorted { one, other in
                 let first = Self.order.firstIndex(of: one) ?? Self.order.count
                 let second = Self.order.firstIndex(of: other) ?? Self.order.count
@@ -463,19 +485,96 @@ struct ApprovalContent: Equatable, Sendable {
             fields += cleared()
             for key in beside.keys.sorted() {
                 guard let value = beside[key], let text = ApprovalText.plain(value) else { return nil }
-                fields.append(besideField(key, value, text))
+                var field = besideField(key, value, text)
+                if key == "replies" { field.remark = repliesLess(value) }
+                fields.append(field)
             }
             return fields
+        }
+
+        /// What clearing an inbox does, group by group. The list's hash is left out, like a message's:
+        /// the gate checks it. Nil when a group can't be read, a count can't be written out or the groups
+        /// don't add up.
+        private mutating func takeGroups() -> [ApprovalField]? {
+            guard let groups = args["groups"]?.items, !groups.isEmpty, args["listSha256"]?.string != nil,
+                  let count = args["count"]?.number, Int(exactly: count) != nil else { return nil }
+            var fields: [ApprovalField] = []
+            var sum = 0.0
+            for (index, group) in groups.enumerated() {
+                guard let members = group.members, members.count == 3, let name = members["name"]?.string,
+                      let size = members["count"]?.number, Int(exactly: size) != nil, let change = members["change"].flatMap(Self.change) else { return nil }
+                sum += size
+                fields.append(ApprovalField(
+                    id: "group.\(index)", label: ApprovalText.line(name),
+                    value: "\(ApprovalContent.emails(members["count"])) \u{00B7} \(change)"))
+            }
+            guard sum == count else { return nil }
+            for key in ["groups", "count", "listSha256"] { args[key] = nil }
+            return fields
+        }
+
+        /// "Archive, label \u{201C}Boat\u{201D}, mark read"
+        private static func change(_ value: JSONValue) -> String? {
+            guard let members = value.members, let to = members["to"]?.string, let read = members["read"]?.bool,
+                  Set(members.keys).isSubset(of: ["to", "folder", "label", "read"]) else { return nil }
+            func quoted(_ text: String) -> String { "\u{201C}\(ApprovalText.line(text))\u{201D}" }
+            var parts: [String]
+            switch (to, members["folder"]) {
+            case ("stay", nil): parts = ["Keep in inbox"]
+            case ("archive", nil): parts = ["Archive"]
+            case ("folder", .string(let folder)?): parts = ["Move to \(quoted(folder))"]
+            default: return nil
+            }
+            switch members["label"] {
+            case nil: break
+            case .string(let label)?: parts.append("label \(quoted(label))")
+            default: return nil
+            }
+            if read { parts.append("mark read") }
+            return parts.joined(separator: ", ")
+        }
+
+        /// How much of the replies to an email whoever asked for it hears. The owner signs that with it.
+        private func repliesHeard(_ value: JSONValue) -> String? {
+            guard let choice = Self.repliesChoice(value) else { return nil }
+            return heard(choice.see, choice.hide, days: choice.days)
+        }
+
+        /// What the owner's rules make of that choice, when it is less than it says. Not part of what
+        /// is signed.
+        private func repliesLess(_ value: JSONValue) -> String? {
+            guard let most, let choice = Self.repliesChoice(value) else { return nil }
+            let allowed = Set(most.hide.compactMap(AccessHide.init(rawValue:)))
+            guard choice.see != 0, choice.see > most.see || !allowed.isSubset(of: choice.hide) else { return nil }
+            let less = heard(min(choice.see, most.see), choice.hide.union(allowed), days: choice.days)
+            return "Your rules allow less. \(less)"
+        }
+
+        private static func repliesChoice(_ value: JSONValue) -> (see: Int, hide: Set<AccessHide>, days: Int)? {
+            guard let members = value.members, members.count == 3, let see = members["see"]?.number,
+                  let days = members["days"]?.number, let named = members["hide"]?.strings else { return nil }
+            let hide = named.compactMap(AccessHide.init(rawValue:))
+            guard hide.count == named.count, let amount = Int(exactly: see), let length = Int(exactly: days) else { return nil }
+            return (amount, Set(hide), length)
+        }
+
+        private func heard(_ see: Int, _ hide: Set<AccessHide>, days: Int) -> String {
+            let gets = "\(party) gets \(AccessWords.see(see, .email))"
+            if see <= 0 { return "\(gets) from the replies." }
+            let hidden = see <= 10 || hide.isEmpty ? "" : ", with \(AccessWords.hidden(hide)) hidden"
+            return "\(gets) of the replies, for \(days) days after it is sent\(hidden)."
         }
 
         private func besideField(_ key: String, _ value: JSONValue, _ text: String) -> ApprovalField {
             switch key {
             case "connector":
-                ApprovalField(id: "beside.connector", label: "Account", value: value.string.map(ApprovalWords.connector) ?? text)
+                ApprovalField(id: "beside.connector", label: "Account", value: value.string.map(KnownConnector.name) ?? text)
             case "from": ApprovalField(id: "beside.from", label: "From", value: text)
             case "recipientDomains": ApprovalField(id: "beside.recipientDomains", label: "Domains", value: text)
             case "sensitivity" where value.string == "sensitive":
                 ApprovalField(id: "beside.sensitivity", label: "Marked", value: "Sensitive")
+            case "replies": ApprovalField(id: "beside.replies", label: "Replies", value: repliesHeard(value) ?? text)
+            case "answers": ApprovalField(id: "beside.answers", label: "Goes on with", value: text)
             default: ApprovalField(id: "beside.\(key)", label: ApprovalText.line(key), value: text)
             }
         }

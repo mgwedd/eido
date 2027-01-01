@@ -236,7 +236,8 @@ describe("a to-do that Things says is settled", () => {
     titles.set("todo-1", title)
     wait(OPENED_HOLD_MS + MINUTE)
     const item = await coreReads("/things/items/todo-1")
-    expect(item?.body).toMatchObject({ status: "completed" })
+    // Its row is not whole, so nothing in it is taken for what it stands for.
+    expect(item?.status).toBe(404)
     expect(stateOf(id)).toBe("pending")
   })
 

@@ -7,8 +7,6 @@ import {
   ACCESS_AREAS,
   areaThing,
   groupThing,
-  seeInWords,
-  type AccessArea,
   type AccessConfirm,
   type GateAccessGroup,
   type GateAccessRules,
@@ -23,12 +21,14 @@ import {
   InputGroupAddon,
   InputGroupInput,
 } from "@eido/ui/components/input-group"
-import { cn } from "@eido/ui/lib/utils"
 import {
   AccessBar,
   isFeltByNobody,
   noticeOf,
+  goneWords,
+  NOTHING_CHANGES,
   shortList,
+  switchedOnWords,
   type BarNotice,
   type DraftWords,
 } from "@/components/access/access-bar"
@@ -36,10 +36,6 @@ import type { TryAccess } from "@/components/access/access-bench"
 import { AccessCarried } from "@/components/access/access-carried"
 import { AccessChanges } from "@/components/access/access-changes"
 import { AccessDial } from "@/components/access/access-dial"
-import {
-  AccessGraph,
-  type AccessSelection,
-} from "@/components/access/access-graph"
 import { AccessGroupForm } from "@/components/access/access-group-form"
 import {
   AccessGroupList,
@@ -54,15 +50,22 @@ import {
 } from "@/components/access/access-panel"
 import { AccessPromises } from "@/components/access/access-promises"
 import { AccessSuggestions } from "@/components/access/access-suggestions"
+import { AccessTable } from "@/components/access/access-table"
 import { InfoTip } from "@/components/info-tip"
 import { Dot } from "@/components/things/marks"
 import { useUnsavedWork } from "@/components/things/context"
 import { useDrops, type CountDrops } from "@/hooks/use-drops"
 import { useSettled } from "@/hooks/use-settled"
+import {
+  useSwitchedOn,
+  type AskSwitchedOn,
+  type SwitchesOn,
+} from "@/hooks/use-switched-on"
 import { adviceFor } from "@/lib/access/advice"
 import type { AccessSave } from "@/lib/access/api"
 import {
   aloud,
+  aboutWords,
   changeRows,
   dialWords,
   goneRules,
@@ -70,12 +73,11 @@ import {
   ruleName,
 } from "@/lib/access/changes"
 import {
+  carriedFor,
   changesOf,
   closePair,
-  drawLine,
   levelAt,
   lineOf,
-  nameOf,
   partiesOf,
   partsOf,
   placeOf,
@@ -84,18 +86,20 @@ import {
   saveGroup,
   saveStrength,
   shownExtras,
+  shownParties,
   stillGives,
   stopArea,
   withSuggestion,
   type AccessPair,
 } from "@/lib/access/draft"
 import { signedGroupChanges } from "@/lib/access/holdings"
-import { beforeClosing, offWords, putBack, waitingIn } from "@/lib/access/extra"
+import { beforeClosing, putBack, waitingIn } from "@/lib/access/extra"
 import {
   fillBlank,
   placeRule,
   type Filled,
   type Placed,
+  type ShownPair,
 } from "@/lib/access/sentence"
 import { exact } from "@/lib/replies/plain"
 import { nextDraft, startDraft } from "@/lib/access/state"
@@ -124,30 +128,55 @@ export const savedNotice = (strength: AccessConfirm): BarNotice => ({
       : "Done. It took effect at once.",
 })
 
+/** What is in force now, by name, so that nobody has to look for what a save did. */
+function inForceNotice(words: DraftWords | undefined): BarNotice {
+  const { dial, opens = [], closes = [] } = words ?? {}
+  const rows = [...opens, ...closes]
+  const [row] = rows
+  const text =
+    dial !== undefined
+      ? `In force now. Main dial: ${dial}.`
+      : row === undefined
+        ? "In force now."
+        : rows.length === 1
+          ? `In force now. ${row.name}: ${row.text}.`
+          : `In force now: ${shortList(rows.map(({ name }) => name))}.`
+  return { role: "status", text }
+}
+
 /** How long nothing has to change before it is read out. */
 export const READ_OUT_MS = 900
 
 const pairKey = ({ thing, party }: AccessPair) => `${thing} ${party}`
 
 const SENTENCE = "[data-sentence]"
-/** The button that goes on from a change: to the list, or to put it in force. */
-const NEXT = "[data-next]"
+/** The cell of the rule on screen, or of the last one. */
+const CELL = "[data-shown]"
+/** The button that goes on from a change: to the list, to put it in force, or to ask what it does. */
+const NEXT = "[data-next]:not(:disabled), [data-next] button"
 
 /** What a draft would do, in one breath. */
-function inWords(words: DraftWords, strength: AccessConfirm): string {
+function inWords(
+  words: DraftWords,
+  switches: SwitchesOn,
+  strength: AccessConfirm
+): string {
   const { dial, opens, closes, groups, gone } = words
   const rows = opens.length > 0 ? opens : closes
+  const on =
+    switches.state === "known" ? switchedOnWords(switches.tools) : undefined
   const said = [
     dial === undefined ? "" : `${dial}.`,
-    isFeltByNobody(words) ? "Nothing changes for anyone." : "",
+    isFeltByNobody(words, switches) ? NOTHING_CHANGES : "",
     rows.length > 0
       ? `${opens.length > 0 ? "Opens" : "Closes"}: ${shortList(rows.map(({ name, text }) => `${name}, ${text}`))}.`
       : gone.length > 0
-        ? `Removes your rule for ${shortList(gone)}.`
+        ? goneWords(gone)
         : "",
     groups.length === 0
       ? ""
       : `People and topics: ${shortList(groups.map(({ name, what }) => `${name}, ${what.toLowerCase()}`))}.`,
+    on ?? "",
     strength === "passkey" ? "Needs your passkey." : "",
   ].filter((part) => part !== "")
   return aloud(exact(said.join(" ")))
@@ -160,7 +189,7 @@ export type AccessEditorProps = {
    */
   view: GateAccessView
   /**
-   * A card in the chat holds the dial, the graph, the rule selected and what is not saved yet.
+   * A card in the chat holds the dial, the table, the rule opened in it and what is not saved yet.
    * Everything else is at full size, over the same draft.
    */
   size?: "card" | "full"
@@ -170,6 +199,10 @@ export type AccessEditorProps = {
   start?: AccessPair
   /** What was just done elsewhere, such as in the list of new defaults. */
   notice?: BarNotice
+  /** What was left unsaved when this was last open, to go on from. */
+  unsaved?: GateAccessRules
+  /** The draft as it changes, or undefined when it is what is in force. */
+  onDraft?: (value: GateAccessValue | undefined) => void
   /** Goes to the new defaults, while the owner has not answered them. */
   onReview?: () => void
   onSave: (
@@ -181,11 +214,13 @@ export type AccessEditorProps = {
   onTry: TryAccess
   /** How many waiting changes a closing would let go of; without it the rough count is shown. */
   onDrops?: CountDrops
+  /** What the owner had switched off and signing the draft switches on again. */
+  onSwitchedOn: AskSwitchedOn
 }
 
 /**
- * Who gets what (ADR 0023): the one editor for the access rules. The sentence, the dials and the
- * graph all show and change one draft. It reads and saves nothing by itself, so the same component
+ * Who gets what (ADR 0023): the one editor for the access rules. The table, the
+ * sentence and the menus all show and change one draft. It reads and saves nothing by itself, so the same component
  * fits a page, a dialog and a chat message, and everything it says about access comes from the
  * shared rules the gate and core enforce.
  */
@@ -195,28 +230,29 @@ export function AccessEditor({
   start,
   onOpenFull,
   notice: first,
+  unsaved,
+  onDraft,
   onReview,
   onSave,
   onDecline,
   onTry,
   onDrops,
+  onSwitchedOn,
 }: AccessEditorProps) {
   const compact = size === "card"
-  /** How many groups and combinations the graph draws. */
+  /** How many groups and combinations have a row. */
   const room = compact ? 1 : 5
   const [{ view, draft, past }, dispatch] = React.useReducer(
     nextDraft,
     read,
-    startDraft
+    (from) => startDraft(from, unsaved)
   )
-  const [selection, setSelection] = React.useState<AccessSelection>(() => {
-    const pair = start ?? { thing: areaThing("email"), party: "claude" }
-    return {
-      ...pair,
-      by: start === undefined ? "party" : "thing",
-      area: placeOf(read.rules, pair.thing, "email").area,
-    }
+  const [selection, setSelection] = React.useState<ShownPair>(() => {
+    const first = start ?? { thing: areaThing("email"), party: "claude" }
+    return { ...first, area: placeOf(read.rules, first.thing, "email").area }
   })
+  /** Whether its rule is open in the table. A card opens on the table alone. */
+  const [opened, setOpened] = React.useState(!compact || start !== undefined)
   const [side, setSide] = React.useState<Side>({ kind: "pair" })
   const [query, setQuery] = React.useState("")
   const [listed, setListed] = React.useState(false)
@@ -239,7 +275,12 @@ export function AccessEditor({
   const focus = React.useRef<string | null>(null)
   React.useEffect(() => {
     if (focus.current === null) return
-    const found = root.current?.querySelector<HTMLElement>(focus.current)
+    const found =
+      root.current?.querySelector<HTMLElement>(focus.current) ??
+      // With no rule open, its cell.
+      (focus.current === SENTENCE
+        ? root.current?.querySelector<HTMLElement>(CELL)
+        : null)
     // The bar can be a moment later than the draft it is about.
     if (found == null) return
     focus.current = null
@@ -249,33 +290,40 @@ export function AccessEditor({
 
   const saved = view.rules
   const parties = React.useMemo(() => partiesOf(saved, draft), [saved, draft])
+  const columns = React.useMemo(
+    () => shownParties(parties, [saved, draft], selection.party),
+    [parties, saved, draft, selection.party]
+  )
   // A group can be gone after an undo; its line then shows on the area it was looked at in.
   const thing =
     partsOf(draft, selection.thing) === undefined
       ? areaThing(selection.area)
       : selection.thing
-  const shown = { ...selection, thing }
+  const shown = React.useMemo(
+    () => ({ ...selection, thing }),
+    [selection, thing]
+  )
   const party = parties.find((one) => one.id === selection.party) ?? parties[0]
-  // With hundreds of rules this takes longer than a frame, so a drag moves the dial first.
+  // With hundreds of rules this takes longer than a frame, so a drag moves the dial first. The bar
+  // speaks of these rules and its button puts these in force, never what the dial is at by then.
   const settled = React.useDeferredValue(draft)
   const changes = React.useMemo(
     () => changesOf(saved, settled),
     [saved, settled]
   )
-  const { rest } = React.useMemo(
-    () => shownExtras(saved, settled, thing, room),
-    [saved, settled, thing, room]
+  const { shown: things, rest } = React.useMemo(
+    () => shownExtras(saved, draft, thing, room),
+    [saved, draft, thing, room]
   )
   const edited = !sameRules(saved, draft)
   useUnsavedWork(edited)
-  const pending = edited || !view.verified
-  const strengthOf = (
-    rules: GateAccessRules,
-    found: typeof changes
-  ): AccessConfirm =>
-    refused === draft ? "passkey" : saveStrength(view, rules, found)
-  const strength = strengthOf(settled, changes)
-
+  const pending = !sameRules(saved, settled) || !view.verified
+  const { hash } = view
+  React.useEffect(() => {
+    onDraft?.(edited ? { rules: draft, replaces: hash } : undefined)
+  }, [onDraft, edited, draft, hash])
+  const strength: AccessConfirm =
+    refused === settled ? "passkey" : saveStrength(view, settled, changes)
   const carried = (view.carried ?? []).length > 0
   // What a closing would drop of what waits. The gate is asked only where something waits.
   const shownParty = party?.id ?? ""
@@ -291,7 +339,8 @@ export function AccessEditor({
     // Worked out only when it is asked: with hundreds of rules it takes a moment.
     const still = (reads ? see : act) > 0 ? [] : stillGives(draft, pair)
     const gets = (reads && see > 0) || act > 0
-    const more = still.length > 0 || (carried && shown.area === "todos")
+    const more =
+      still.length > 0 || (carried && carriedFor(shownParty, shown.area))
     return { still, stops: !compact && (gets || (whole && more)) }
   }, [draft, thing, shownParty, party, shown.area, whole, carried, compact])
   /** What the buttons beside the rule close, together. */
@@ -332,6 +381,14 @@ export function AccessEditor({
     onDrops
   )
 
+  const switches = useSwitchedOn(
+    pending && strength === "passkey" ? settled : undefined,
+    view,
+    onSwitchedOn
+  )
+  /** What the bar says is not all of what the draft would do yet. */
+  const held = settled !== draft || switches.state !== "known"
+
   // Read again since: what the gate says now is in force, whatever is on screen.
   const [seen, setSeen] = React.useState(read)
   if (read !== seen) {
@@ -366,7 +423,7 @@ export function AccessEditor({
     setAdvice({ pair: key, text })
   }
 
-  function select(next: AccessSelection) {
+  function select(next: ShownPair) {
     setSelection({
       ...next,
       area: placeOf(draft, next.thing, next.area).area,
@@ -377,26 +434,24 @@ export function AccessEditor({
 
   /** Shows one rule, from the list, the dial or a suggestion, and puts the focus on it. */
   function open(pair: AccessPair) {
-    select({ ...pair, by: "thing", area: shown.area })
+    select({ ...pair, area: shown.area })
     setSide({ kind: "pair" })
+    setOpened(true)
     setListed(false)
     setQuery("")
     focus.current = SENTENCE
   }
 
   /** Shows the rule somewhere else, with the draft that puts it there. */
-  function show(
-    placed: Placed | undefined,
-    by: AccessSelection["by"] = "thing"
-  ) {
+  function show(placed: Placed | undefined) {
     if (placed === undefined) return
     edit(placed.rules, undefined, placed.at)
-    setSelection({ ...placed.at, by })
+    setSelection(placed.at)
+    setOpened(true)
     if (placed.met === true) setSaid("There is a rule for this already.")
   }
 
-  const fill = (filled: Filled) =>
-    show(fillBlank(draft, saved, shown, filled), shown.by)
+  const fill = (filled: Filled) => show(fillBlank(draft, saved, shown, filled))
 
   /** Takes what a save came to, or what a later look at the rules said it came to. */
   function settle(
@@ -420,7 +475,7 @@ export function AccessEditor({
     }
     if (outcome.status === "stale")
       dispatch({ type: "adopt", view: outcome.view, keep: true })
-    if (outcome.status === "opens") setRefused(draft)
+    if (outcome.status === "opens") setRefused(settled)
     setNotice(noticeOf(outcome, (next) => settle(next, how)))
   }
 
@@ -452,19 +507,22 @@ export function AccessEditor({
         }
   }
 
+  /** Puts in force exactly the rules the words beside the button are about. */
   async function save() {
+    if (held) return
     setBusy(true)
     setNotice(null)
-    // The button can be pressed before what changed is worked out again.
-    const found = settled === draft ? changes : changesOf(saved, draft)
-    const asked = strengthOf(draft, found)
-    const outcome = await onSave({ rules: draft, replaces: view.hash }, asked)
+    const outcome = await onSave(
+      { rules: settled, replaces: view.hash },
+      strength
+    )
     settle(outcome, {
       keep: false,
       done: (next) =>
-        asked === "tap" && found.length > 0
-          ? withPutBack(savedNotice(asked), saved, next)
-          : savedNotice(asked),
+        // Rules that could not be checked are nothing to go back to.
+        view.verified && changes.length > 0
+          ? withPutBack(done, saved, next)
+          : done,
     })
   }
 
@@ -497,15 +555,15 @@ export function AccessEditor({
     })
   }
 
-  /** "Claude gets nothing from Email now." */
+  /** "Claude gets nothing from email now." */
   function stoppedText(pairs: readonly AccessPair[]): string {
     const [pair] = pairs
     const who = parties.find((one) => one.id === pair?.party)
-    const names = shortList(pairs.map((one) => nameOf(draft, one.thing)))
+    const about = pairs.map((one) => aboutWords(draft, one.thing)).join(" or ")
     if (who === undefined) return "Done. It took effect at once."
     return who.reads
-      ? `${who.name} gets nothing from ${names} now.`
-      : `${who.name} changes nothing in ${names} now.`
+      ? `${who.name} gets nothing ${about} now.`
+      : `${who.name} changes nothing ${about.replace(/^from /, "in ")} now.`
   }
 
   function apply(suggestion: GateAccessSuggestion) {
@@ -526,7 +584,6 @@ export function AccessEditor({
     if (!pending) return undefined
     const rows = changeRows(saved, settled, changes)
     const outside = outsideNames(settled, rows)
-    const off = strength === "passkey" ? offWords(view, settled) : undefined
     const dial = view.verified ? dialWords(saved, settled) : undefined
     const roughly = parties
       .flatMap((one) =>
@@ -547,12 +604,12 @@ export function AccessEditor({
       gone: goneRules(saved, settled),
       drops: drops ?? roughly,
       ...(outside === undefined ? {} : { outside }),
-      ...(off === undefined ? {} : { off }),
     }
-  }, [pending, saved, settled, changes, parties, view, drops, strength])
+  }, [pending, saved, settled, changes, parties, view, drops])
+  const done = inForceNotice(words)
   // Read out once the owner stops changing things, and not at every step of a drag.
   const readOut = useSettled(
-    words === undefined ? "" : inWords(words, strength),
+    words === undefined ? "" : inWords(words, switches, strength),
     READ_OUT_MS
   )
 
@@ -577,8 +634,13 @@ export function AccessEditor({
     setListed(true)
     find.current?.focus()
   }
+  const close = () => {
+    setOpened(false)
+    focus.current = CELL
+  }
   const toRule = () => {
     setSide({ kind: "pair" })
+    setOpened(true)
     focus.current = SENTENCE
   }
 
@@ -587,8 +649,10 @@ export function AccessEditor({
       <div ref={root} className="@container/access flex flex-col bg-background">
         <AccessChanges
           words={words}
+          switches={switches}
           strength={strength}
           busy={busy}
+          held={held}
           notice={notice}
           onSave={save}
           onBack={() => {
@@ -607,102 +671,105 @@ export function AccessEditor({
       onDecline={decline}
     />
   )
-  const rule = (
+  const ruleRegion = (children: React.ReactNode) => (
     <div
-      key="rule"
       role="region"
       aria-label="Rule"
-      className={cn(
-        "flex flex-col px-4",
-        compact
-          ? "gap-2 border-t py-3"
-          : "gap-4 py-4 @4xl/access:col-start-2 @4xl/access:border-l @4xl/access:px-5"
-      )}
+      className="flex min-w-0 flex-col gap-4 px-4 py-4 @2xl/access:px-6"
     >
-      {side.kind === "guide" && !compact ? (
-        <AccessGuide
-          {...common}
-          key={side.from}
-          from={side.from}
-          {...(side.resume === undefined ? {} : { resume: side.resume })}
-          advice={tip}
-          onAddTo={(fills, pick) =>
+      {children}
+    </div>
+  )
+  /** What takes more than a few chips, over the table while it is filled in. */
+  const form =
+    side.kind === "guide" ? (
+      <AccessGuide
+        {...common}
+        key={side.from}
+        from={side.from}
+        {...(side.resume === undefined ? {} : { resume: side.resume })}
+        advice={tip}
+        onAddTo={(fills, pick) =>
+          setSide({
+            kind: "group",
+            fills,
+            guide: { from: side.from, pick },
+          })
+        }
+        onPlace={(pick, again) => {
+          const placed = placeRule(draft, shown, pick, {
+            moves: again,
+            draws: pick.topic !== undefined || pick.who !== undefined,
+          })
+          show(placed)
+          return (
+            placed !== undefined &&
+            (again || lineOf(draft, placed.at) === undefined)
+          )
+        }}
+        onDone={(review) => {
+          setSide({ kind: "pair" })
+          setOpened(true)
+          focus.current = review && edited ? NEXT : SENTENCE
+        }}
+      />
+    ) : side.kind === "group" ? (
+      <AccessGroupForm
+        key={`${side.editing?.id ?? "new"} ${side.fills ?? ""} ${side.name ?? ""}`}
+        rules={draft}
+        {...(side.fills === undefined ? {} : { fills: side.fills })}
+        {...(side.name === undefined ? {} : { name: side.name })}
+        {...(side.editing === undefined ? {} : { editing: side.editing })}
+        onSave={(group) => {
+          const rules = saveGroup(draft, group)
+          if (side.guide !== undefined) {
+            const { from, pick } = side.guide
+            edit(rules)
             setSide({
-              kind: "group",
-              fills,
-              guide: { from: side.from, pick },
+              kind: "guide",
+              from,
+              resume: {
+                ...pick,
+                ...(side.fills === "topic"
+                  ? { topic: group.id }
+                  : { who: group.id }),
+              },
             })
+            return
           }
-          onPlace={(pick, again) => {
-            const placed = placeRule(draft, shown, pick, {
-              moves: again,
-              draws: pick.topic !== undefined || pick.who !== undefined,
-            })
-            show(placed)
-            return (
-              placed !== undefined &&
-              (again || lineOf(draft, placed.at) === undefined)
-            )
-          }}
-          onDone={(review) => {
-            setSide({ kind: "pair" })
-            focus.current = review && edited ? NEXT : SENTENCE
-          }}
-        />
-      ) : side.kind === "group" ? (
-        <AccessGroupForm
-          key={`${side.editing?.id ?? "new"} ${side.fills ?? ""} ${side.name ?? ""}`}
-          rules={draft}
-          {...(side.fills === undefined ? {} : { fills: side.fills })}
-          {...(side.name === undefined ? {} : { name: side.name })}
-          {...(side.editing === undefined ? {} : { editing: side.editing })}
-          onSave={(group) => {
-            const rules = saveGroup(draft, group)
-            if (side.guide !== undefined) {
-              const { from, pick } = side.guide
-              edit(rules)
-              setSide({
-                kind: "guide",
-                from,
-                resume: {
-                  ...pick,
-                  ...(side.fills === "topic"
-                    ? { topic: group.id }
-                    : { who: group.id }),
-                },
-              })
-              return
-            }
-            const pair = { thing: groupThing(group.id), party: party.id }
-            const filled =
-              side.fills === undefined
-                ? undefined
-                : fillBlank(rules, saved, shown, {
-                    blank: side.fills,
-                    id: group.id,
-                  })
-            show(
-              filled ?? {
-                rules,
-                at: {
-                  ...pair,
-                  area: placeOf(rules, pair.thing, shown.area).area,
-                },
-              }
-            )
-            toRule()
-          }}
-          onCancel={() =>
-            side.guide === undefined
-              ? toRule()
-              : setSide({
-                  kind: "guide",
-                  from: side.guide.from,
-                  resume: side.guide.pick,
+          const pair = { thing: groupThing(group.id), party: party.id }
+          const filled =
+            side.fills === undefined
+              ? undefined
+              : fillBlank(rules, saved, shown, {
+                  blank: side.fills,
+                  id: group.id,
                 })
-          }
-        />
-      ) : (
+          show(
+            filled ?? {
+              rules,
+              at: {
+                ...pair,
+                area: placeOf(rules, pair.thing, shown.area).area,
+              },
+            }
+          )
+          toRule()
+        }}
+        onCancel={() =>
+          side.guide === undefined
+            ? toRule()
+            : setSide({
+                kind: "guide",
+                from: side.guide.from,
+                resume: side.guide.pick,
+              })
+        }
+      />
+    ) : null
+  const panel = (
+    <div className="grid @4xl/access:grid-cols-2">
+      {ruleRegion(
         <>
           <RuleHead
             {...common}
@@ -723,6 +790,7 @@ export function AccessEditor({
             busy={busy}
             onNew={() => setSide({ kind: "guide", from: NEW_RULE })}
             onStop={stop}
+            onClose={close}
             {...(closed === undefined
               ? {}
               : { onPutBack: () => putBackDraft(closed) })}
@@ -732,76 +800,87 @@ export function AccessEditor({
           </p>
         </>
       )}
-    </div>
-  )
-  const picture = (
-    <div
-      key="graph"
-      className={cn(
-        "relative",
-        !compact &&
-          "border-t @4xl/access:col-start-1 @4xl/access:row-span-2 @4xl/access:row-start-1 @4xl/access:border-t-0"
-      )}
-    >
-      <AccessGraph
-        saved={saved}
-        draft={draft}
-        parties={parties}
-        selection={shown}
-        room={room}
-        compact={compact}
-        onSelect={(pick) => {
-          setSide({ kind: "pair" })
-          select({ ...shown, ...pick })
-        }}
-        onConnect={(pair) => {
-          setSide({ kind: "pair" })
-          select({ ...pair, by: "thing", area: shown.area })
-          const rules = drawLine(draft, pair, shown.area)
-          if (rules === draft) setSaid(joinedAlready(draft, pair, shown.area))
-          else edit(rules, undefined, pair)
-        }}
-        onClosePair={(pair) => {
-          select({ ...shown, ...pair })
-          const area = ACCESS_AREAS.find((one) => areaThing(one) === pair.thing)
-          edit(
-            area === undefined
-              ? closePair(
-                  draft,
-                  pair,
-                  parties.find((one) => one.id === pair.party)?.reads === true
-                )
-              : stopArea(draft, { party: pair.party, area }, { carried }),
-            undefined,
-            pair
-          )
-        }}
-        {...(compact ? {} : { onMore: openList })}
-      />
-      {listOpen && !compact ? (
-        <AccessGroupList
-          rules={draft}
-          query={query}
-          area={shown.area}
-          party={party}
-          onPick={(picked) => open({ thing: picked, party: party.id })}
-          onAdd={(name) => {
-            setQuery("")
-            setListed(false)
-            setSide({ kind: "group", name })
-          }}
-          onClose={() => {
-            setListed(false)
-            setQuery("")
-            find.current?.focus()
+      <div
+        role="region"
+        aria-label="Test and settings of the rule"
+        className="flex min-w-0 flex-col gap-4 px-4 pb-4 @2xl/access:px-6 @4xl/access:pt-4"
+      >
+        <RuleRest
+          {...common}
+          compact={compact}
+          onChangeGroup={(group) => setSide({ kind: "group", editing: group })}
+          onRemoveGroup={(group) => {
+            edit(removeGroup(draft, group.id))
+            focus.current = SENTENCE
           }}
         />
-      ) : null}
+      </div>
     </div>
   )
+  const table = (
+    <AccessTable
+      saved={saved}
+      draft={draft}
+      parties={columns}
+      others={parties.filter((one) => !columns.includes(one))}
+      things={things}
+      selection={shown}
+      open={opened && side.kind === "pair"}
+      onPick={(pair) => {
+        setSide({ kind: "pair" })
+        setOpened(true)
+        select({
+          ...pair,
+          // A row about one area is looked at there, and any other where the last one was.
+          area: placeOf(draft, pair.thing, shown.area).area,
+        })
+      }}
+      onClose={close}
+      onEdit={edit}
+      onRelease={common.onRelease}
+      {...(compact
+        ? onOpenFull === undefined
+          ? {}
+          : {
+              more: {
+                label:
+                  rest > 0
+                    ? `People and topics, ${String(rest)} more`
+                    : "People and topics",
+                run: onOpenFull,
+              },
+            }
+        : rest > 0
+          ? { more: { label: `${String(rest)} more`, run: openList } }
+          : {})}
+    >
+      {panel}
+    </AccessTable>
+  )
+  const list =
+    listOpen && !compact ? (
+      <AccessGroupList
+        rules={draft}
+        query={query}
+        area={shown.area}
+        party={party}
+        onPick={(picked) => open({ thing: picked, party: party.id })}
+        onAdd={(name) => {
+          setQuery("")
+          setListed(false)
+          setSide({ kind: "group", name })
+        }}
+        onClose={() => {
+          setListed(false)
+          setQuery("")
+          find.current?.focus()
+        }}
+      />
+    ) : null
 
-  return (
-    <div ref={root} className="@container/access flex flex-col bg-background">
+  // While a change is being confirmed nothing moves under it.
+  const controls = (
+    <div inert={busy} className="flex flex-col">
       {view.verified ? null : (
         <Alert variant="destructive" className="m-4 w-auto">
           <ShieldAlert aria-hidden />
@@ -887,13 +966,14 @@ export function AccessEditor({
             <p className="flex min-h-11 items-center gap-1 text-sm text-muted-foreground">
               Your earlier settings
               <InfoTip label="About your earlier settings">
-                These rules match what you had set before, and open nothing new.
+                These rules match what you had set before. They open nothing
+                new.
               </InfoTip>
             </p>
           )}
           <AccessCarried
             view={view}
-            ends="This goes on until you end it or sign rules here."
+            ends="After you sign, only your rules count."
             onSave={onSave}
             onEnded={(next) => {
               dispatch({ type: "adopt", view: next, keep: edited })
@@ -905,37 +985,11 @@ export function AccessEditor({
           />
         </div>
       ) : null}
-      {/* A card leads with the picture. At full size on a narrow screen the rule comes first, then the
-          graph, then the rest of the rule. */}
-      <div
-        className={
-          compact
-            ? "flex flex-col"
-            : "grid @4xl/access:grid-cols-[minmax(0,1fr)_23rem] @4xl/access:grid-rows-[auto_1fr]"
-        }
-      >
-        {compact ? [picture, rule] : [rule, picture]}
-        {side.kind === "pair" && !compact ? (
-          <div
-            role="region"
-            aria-label="Test and settings of the rule"
-            className="flex flex-col gap-4 border-t px-4 py-4 @4xl/access:col-start-2 @4xl/access:border-t-0 @4xl/access:border-l @4xl/access:px-5 @4xl/access:pt-0"
-          >
-            <RuleRest
-              {...common}
-              onChangeGroup={(group) =>
-                setSide({ kind: "group", editing: group })
-              }
-              onRemoveGroup={(group) => {
-                edit(removeGroup(draft, group.id))
-                focus.current = SENTENCE
-              }}
-            />
-          </div>
-        ) : null}
-      </div>
+      {form === null ? null : ruleRegion(form)}
+      {list ?? table}
       {compact ? suggested : null}
-      {onReview === undefined ? null : (
+      {/* Its answer replaces all the rules, so a draft over them comes first. */}
+      {onReview === undefined || edited ? null : (
         <div className="border-t px-4 @2xl/access:px-6">
           <Button
             variant="ghost"
@@ -948,33 +1002,26 @@ export function AccessEditor({
           </Button>
         </div>
       )}
-      {compact ? (
-        <Button
-          variant="ghost"
-          className="mx-1.5 mb-1 min-h-11 self-start text-muted-foreground"
-          onClick={onOpenFull}
-        >
-          {rest > 0
-            ? `${String(rest)} more, and every control`
-            : "All controls"}
-          <ChevronRight aria-hidden />
-        </Button>
-      ) : (
-        <AccessPromises />
-      )}
+      {compact ? null : <AccessPromises />}
+    </div>
+  )
+
+  return (
+    <div ref={root} className="@container/access flex flex-col bg-background">
+      {controls}
       <AccessBar
         {...(words === undefined ? {} : { words })}
+        switches={switches}
         strength={strength}
         action={
           strength === "passkey"
             ? changes.some((change) => change.wider)
               ? "Allow"
               : "Sign"
-            : changes.length > 0
-              ? "Close now"
-              : "Save"
+            : "Save"
         }
         busy={busy}
+        held={held}
         notice={notice}
         onSave={save}
         onList={() => {
@@ -1026,20 +1073,3 @@ const shut = (
           partiesOf(rules).find((one) => one.id === pair.party)?.reads === true
         )
   }, rules)
-
-/** What to say when the two ends of a new line had one already. */
-function joinedAlready(
-  rules: GateAccessRules,
-  pair: AccessPair,
-  area: AccessArea
-): string {
-  const party = partiesOf(rules).find((one) => one.id === pair.party)
-  const place = placeOf(rules, pair.thing, area)
-  const name = nameOf(rules, pair.thing)
-  if (party?.reads === false)
-    return `${party.name} is joined to ${name} already.`
-  const { see } = levelAt(rules, place, pair.party)
-  return see === 0
-    ? `${party?.name ?? pair.party} can’t get more from ${name} than the area gives.`
-    : `${party?.name ?? pair.party} gets ${seeInWords(see, place.area)} from ${name} already.`
-}

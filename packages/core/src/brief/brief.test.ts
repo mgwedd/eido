@@ -1,16 +1,15 @@
 import type { DatabaseSync } from "node:sqlite"
-import { beforeEach, describe, expect, test, vi } from "vitest"
-import { addDocs, testDoc } from "../ledger/ledger.test-support"
+import { beforeEach, describe, expect, test } from "vitest"
+import { addDocs, sha, testDoc } from "../ledger/ledger.test-support"
 import { decideEvent, emitEvent } from "../triage/store"
 import type { NewEvent } from "../triage/store"
 import { writeDigest } from "../digest/cache"
-import {
-  coverageLine,
-  generateBrief,
-  getBrief,
-  getLatestBrief,
-  scheduleBrief,
-} from "./index"
+import { CALENDAR_EVENT_MIME } from "../connectors/apple-calendar/sync"
+import { MESSAGES_MIME } from "../connectors/messages/sync"
+import { UNREAD_MIME } from "../connectors/mail/parse"
+import { PROTON_SKIPPED_MIME } from "../connectors/proton/sync"
+import { THINGS_MIME } from "../connectors/things/sync"
+import { coverageLine, generateBrief, getBrief, getLatestBrief } from "./index"
 import type { BriefItemLine } from "./index"
 import {
   CONFIG,
@@ -255,8 +254,48 @@ describe("generateBrief coverage", () => {
       windowEnd: "2026-11-02T12:00:00.000Z",
     })
     expect(brief.coverageLine).toBe(
-      "Nothing new or due. Read 2 of 3 new messages and 1 of 2 documents."
+      "Nothing new or due. Looked through 2 of 3 new messages and 1 of 2 documents."
     )
+  })
+
+  test("only what extraction handles counts, and a message known by its headers alone counts as not looked through", async () => {
+    const mail = putDoc(db, f.entityId, "m1", IN_WINDOW)
+    await markRead(db, mail)
+    for (const [name, mime] of [
+      ["todo", THINGS_MIME],
+      ["event", CALENDAR_EVENT_MIME],
+      ["text", MESSAGES_MIME],
+    ] as const)
+      putDoc(db, f.entityId, name, IN_WINDOW, mime)
+    expect((await generateBrief(db, NOW, CONFIG)).coverageLine).toBe(
+      "Nothing new or due. Looked through 1 new message and 0 documents."
+    )
+
+    db.exec("DELETE FROM briefs")
+    putDoc(db, f.entityId, "huge", IN_WINDOW, PROTON_SKIPPED_MIME)
+    putDoc(db, f.entityId, "nested", IN_WINDOW, UNREAD_MIME)
+    expect((await generateBrief(db, NOW, CONFIG)).coverageLine).toBe(
+      "Nothing new or due. Looked through 1 of 3 new messages and 0 of 0 documents."
+    )
+  })
+
+  test("a file that changed twice is one document, and only its last version has to be read", async () => {
+    const [, last = ""] = ["first", "last"].map((name) => {
+      const sha256 = sha(name)
+      db.prepare(
+        `INSERT INTO documents (sha256, source, source_ref, mime, entity_id, ingested_at)
+         VALUES (?, 'drive', 'file-1', 'text/plain', ?, ?)`
+      ).run(sha256, f.entityId, IN_WINDOW)
+      return sha256
+    })
+    db.prepare(
+      "INSERT INTO document_heads (source, source_ref, sha256, updated_at) VALUES ('drive', 'file-1', ?, ?)"
+    ).run(last, IN_WINDOW)
+    await markRead(db, last)
+    expect((await generateBrief(db, NOW, CONFIG)).coverage).toMatchObject({
+      documentsRead: 1,
+      documentsTotal: 1,
+    })
   })
 
   test("a document with an extraction counts once however many rows it has", async () => {
@@ -277,7 +316,7 @@ describe("generateBrief coverage", () => {
     })
     const brief = await generateBrief(db, NOW, CONFIG)
     expect(brief.coverageLine).toBe(
-      "Read 1 new message and 0 documents since yesterday"
+      "Looked through 1 new message and 0 documents since yesterday"
     )
   })
 
@@ -292,7 +331,7 @@ describe("generateBrief coverage", () => {
       skipped: 0,
     }
     expect(coverageLine(base, false)).toBe(
-      "Nothing new or due. Read 0 new messages and 0 documents."
+      "Nothing new or due. Looked through 0 new messages and 0 documents."
     )
     expect(
       coverageLine(
@@ -305,7 +344,7 @@ describe("generateBrief coverage", () => {
         },
         true
       )
-    ).toBe("Read 212 new messages and 6 documents since yesterday")
+    ).toBe("Looked through 212 new messages and 6 documents since yesterday")
     expect(
       coverageLine(
         {
@@ -317,7 +356,7 @@ describe("generateBrief coverage", () => {
         },
         true
       )
-    ).toBe("Read 10 of 12 new messages and 6 of 6 documents")
+    ).toBe("Looked through 10 of 12 new messages and 6 of 6 documents")
   })
 })
 
@@ -326,7 +365,7 @@ describe("generateBrief storage", () => {
     const brief = await generateBrief(db, NOW, CONFIG)
     expect(brief.lines).toEqual([])
     expect(brief.coverageLine).toBe(
-      "Nothing new or due. Read 0 new messages and 0 documents."
+      "Nothing new or due. Looked through 0 new messages and 0 documents."
     )
     expect(getBrief(db, "2026-11-02")).toEqual(brief)
   })
@@ -528,246 +567,6 @@ describe("generateBrief digest detail", () => {
     })
     const [line] = items((await generateBrief(db, NOW, CONFIG)).lines)
     expect(line?.detail?.text).toBe("Thread summary")
-  })
-})
-
-describe("scheduleBrief", () => {
-  function harness(start: string) {
-    let current = new Date(start)
-    let tick: () => void = () => undefined
-    let stopped = false
-    const errors: unknown[] = []
-    const scheduler = () =>
-      scheduleBrief(db, () => CONFIG, {
-        now: () => current,
-        setTicker: (fn) => {
-          tick = fn
-          return () => {
-            stopped = true
-          }
-        },
-        onError: (error) => errors.push(error),
-      })
-    return {
-      start: scheduler,
-      advance: async (to: string, s: { whenIdle(): Promise<void> }) => {
-        current = new Date(to)
-        tick()
-        await s.whenIdle()
-      },
-      errors,
-      isStopped: () => stopped,
-    }
-  }
-  const count = (): unknown =>
-    db.prepare("SELECT COUNT(*) AS n FROM briefs").get()?.["n"]
-
-  test("fires once the local clock passes the configured time and not before", async () => {
-    // 05:30 in Zurich.
-    const h = harness("2026-11-02T04:30:00.000Z")
-    const s = h.start()
-    await s.whenIdle()
-    expect(count()).toBe(0)
-    await h.advance("2026-11-02T05:59:00.000Z", s)
-    expect(count()).toBe(0)
-    await h.advance("2026-11-02T06:00:00.000Z", s)
-    expect(getLatestBrief(db)).toMatchObject({
-      forDate: "2026-11-02",
-      generatedAt: "2026-11-02T06:00:00.000Z",
-    })
-    await h.advance("2026-11-02T09:00:00.000Z", s)
-    expect(count()).toBe(1)
-    await h.advance("2026-11-03T06:00:00.000Z", s)
-    expect(count()).toBe(2)
-    s.stop()
-    expect(h.isStopped()).toBe(true)
-  })
-
-  test("catches up at startup when today's brief is missing", async () => {
-    const h = harness("2026-11-02T10:00:00.000Z")
-    const s = h.start()
-    await s.whenIdle()
-    expect(getLatestBrief(db)?.forDate).toBe("2026-11-02")
-    s.stop()
-  })
-
-  test("does not generate at startup when today's brief exists", async () => {
-    const stored = await generateBrief(db, NOW, CONFIG)
-    const h = harness("2026-11-02T16:00:00.000Z")
-    const s = h.start()
-    await s.whenIdle()
-    expect(getLatestBrief(db)).toEqual(stored)
-    s.stop()
-  })
-
-  test("reports a failing run and keeps ticking", async () => {
-    const errors: unknown[] = []
-    let tick: () => void = () => undefined
-    let calls = 0
-    const s = scheduleBrief(
-      db,
-      () => {
-        calls += 1
-        return { ...CONFIG, timezone: "Mars/Base" }
-      },
-      {
-        now: () => NOW,
-        setTicker: (fn) => ((tick = fn), () => undefined),
-        onError: (e) => errors.push(e),
-      }
-    )
-    await s.whenIdle()
-    tick()
-    await s.whenIdle()
-    expect(calls).toBe(2)
-    expect(errors).toHaveLength(2)
-    expect(errors[0]).toBeInstanceOf(RangeError)
-  })
-
-  test("a tick during a run in flight is dropped", async () => {
-    let tick: () => void = () => undefined
-    let calls = 0
-    let release: () => void = () => undefined
-    const s = scheduleBrief(
-      db,
-      () => {
-        calls += 1
-        return new Promise((resolve) => {
-          release = () => resolve(CONFIG)
-        })
-      },
-      { now: () => NOW, setTicker: (fn) => ((tick = fn), () => undefined) }
-    )
-    tick()
-    expect(calls).toBe(1)
-    release()
-    await s.whenIdle()
-    expect(getLatestBrief(db)?.forDate).toBe("2026-11-02")
-  })
-
-  test("reads what is quick to read again right before a brief is made, and not otherwise", async () => {
-    let tick: () => void = () => undefined
-    const briefs: (string | undefined)[] = []
-    const s = scheduleBrief(db, () => CONFIG, {
-      now: () => NOW,
-      setTicker: (fn) => ((tick = fn), () => undefined),
-      beforeBrief: () => {
-        briefs.push(getLatestBrief(db)?.forDate)
-        return Promise.resolve()
-      },
-    })
-    await s.whenIdle()
-    tick()
-    await s.whenIdle()
-    expect(briefs).toEqual([undefined])
-    expect(getLatestBrief(db)?.forDate).toBe("2026-11-02")
-  })
-
-  test("uses the real clock and timer by default", async () => {
-    const s = scheduleBrief(db, () => ({ ...CONFIG, time: "23:59" }))
-    await s.whenIdle()
-    s.stop()
-    expect(typeof s.stop).toBe("function")
-  })
-})
-
-describe("scheduleBrief after a start or a wake", () => {
-  /** The scheduler on a clock the test moves, with inputs that report as the test says. */
-  function held(start: string) {
-    let current = new Date(start)
-    let tick: () => void = () => undefined
-    const state = { ready: false, asked: [] as string[] }
-    const s = scheduleBrief(db, () => CONFIG, {
-      now: () => current,
-      setTicker: (fn) => ((tick = fn), () => undefined),
-      inputsReady: (since) => {
-        state.asked.push(since.toISOString())
-        return Promise.resolve(state.ready)
-      },
-    })
-    return {
-      state,
-      settled: () => s.whenIdle(),
-      at: async (to: string) => {
-        current = new Date(to)
-        tick()
-        await s.whenIdle()
-      },
-      /** A tick a minute from after `from` through `to`, as a running Mac makes them. */
-      run: async (from: string, to: string) => {
-        for (
-          let t = Date.parse(from) + 60_000;
-          t <= Date.parse(to);
-          t += 60_000
-        ) {
-          current = new Date(t)
-          tick()
-          await s.whenIdle()
-        }
-      },
-    }
-  }
-  const madeAt = (): string | undefined => getLatestBrief(db)?.generatedAt
-
-  test("a start past the time waits for the inputs, then makes the brief", async () => {
-    const h = held("2026-11-02T08:00:00.000Z")
-    await h.settled()
-    await h.at("2026-11-02T08:01:00.000Z")
-    expect(madeAt()).toBeUndefined()
-    expect(h.state.asked).toEqual([
-      "2026-11-02T08:00:00.000Z",
-      "2026-11-02T08:00:00.000Z",
-    ])
-    h.state.ready = true
-    await h.at("2026-11-02T08:02:00.000Z")
-    expect(madeAt()).toBe("2026-11-02T08:02:00.000Z")
-  })
-
-  test("the brief is made ten minutes after the start when the inputs never catch up", async () => {
-    const h = held("2026-11-02T08:00:00.000Z")
-    await h.run("2026-11-02T08:00:00.000Z", "2026-11-02T08:09:00.000Z")
-    expect(madeAt()).toBeUndefined()
-    await h.at("2026-11-02T08:10:00.000Z")
-    expect(madeAt()).toBe("2026-11-02T08:10:00.000Z")
-  })
-
-  test("a Mac awake since before the time makes it on time, whatever the inputs say", async () => {
-    // 06:45 to 07:00 in Zurich.
-    const h = held("2026-11-02T05:45:00.000Z")
-    await h.run("2026-11-02T05:45:00.000Z", "2026-11-02T06:00:00.000Z")
-    expect(madeAt()).toBe("2026-11-02T06:00:00.000Z")
-  })
-
-  test("a wake past the time waits for syncs that ended after the sleep", async () => {
-    const h = held("2026-11-01T21:00:00.000Z")
-    h.state.ready = true
-    // The first tick of the day after makes that day's brief; the Mac then sleeps until 08:30.
-    await h.run("2026-11-01T21:00:00.000Z", "2026-11-01T21:20:00.000Z")
-    h.state.ready = false
-    h.state.asked = []
-    await h.at("2026-11-02T07:30:00.000Z")
-    expect(h.state.asked).toEqual(["2026-11-01T21:23:00.000Z"])
-    expect(getLatestBrief(db)?.forDate).toBe("2026-11-01")
-    h.state.ready = true
-    await h.at("2026-11-02T07:31:00.000Z")
-    expect(madeAt()).toBe("2026-11-02T07:31:00.000Z")
-  })
-
-  test("a wake during the check starts a new wait", async () => {
-    let current = new Date("2026-11-02T08:00:00.000Z")
-    let tick: () => void = () => undefined
-    const answers: ((ready: boolean) => void)[] = []
-    const s = scheduleBrief(db, () => CONFIG, {
-      now: () => current,
-      setTicker: (fn) => ((tick = fn), () => undefined),
-      inputsReady: () => new Promise((resolve) => answers.push(resolve)),
-    })
-    await vi.waitFor(() => expect(answers).toHaveLength(1))
-    current = new Date("2026-11-02T10:00:00.000Z")
-    tick()
-    answers[0]?.(true)
-    await s.whenIdle()
-    expect(madeAt()).toBeUndefined()
   })
 })
 

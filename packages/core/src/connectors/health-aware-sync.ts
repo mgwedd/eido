@@ -63,9 +63,11 @@ export async function macRetryAt(
 export type HealthAwareSyncResult<T> =
   { status: "skipped" } | { status: "synced"; result: T }
 
+/** `off` is called, before the run is skipped, when the gate has no such connector. */
 export type HealthAwareSyncRunner = <T>(
   name: string,
-  sync: () => Promise<T>
+  sync: () => Promise<T>,
+  off?: () => Promise<void>
 ) => Promise<HealthAwareSyncResult<T>>
 
 /**
@@ -80,7 +82,8 @@ export function createHealthAwareSync(
   const inFlight = new Set<string>()
   return async <T>(
     name: string,
-    sync: () => Promise<T>
+    sync: () => Promise<T>,
+    off?: () => Promise<void>
   ): Promise<HealthAwareSyncResult<T>> => {
     if (inFlight.has(name)) return { status: "skipped" }
     inFlight.add(name)
@@ -89,7 +92,10 @@ export function createHealthAwareSync(
         (connector) => connector.name === name
       )
       // No record: the gate has not pinned this connector, so every read would be refused.
-      if (record === undefined) return { status: "skipped" }
+      if (record === undefined) {
+        await off?.()
+        return { status: "skipped" }
+      }
       const state: ConnectorHealthState = {
         health: record.health,
         consecutiveFailures: record.consecutiveFailures,

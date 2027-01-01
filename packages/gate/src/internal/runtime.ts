@@ -27,6 +27,17 @@ type State = Omit<Running, "policy"> & {
 
 let running: State | undefined
 
+/** The policy a starting gate runs with, and the waiting changes it can no longer make settled. */
+export function loadStartPolicy(
+  db: DatabaseSync,
+  options: PolicyOptions
+): { policy: Policy; errors: string[] } {
+  const loaded = loadPolicy(db, options)
+  rejectWithoutWriter(db, loaded.policy)
+  failUnstartedEmails(db)
+  return loaded
+}
+
 /**
  * Loads the policy and makes the gate serve requests. Returns overlay errors, if any. Throws
  * when the WebAuthn origin is not `https://<rpId>` or `https://<rpId>:<port>`. A Keychain that
@@ -42,9 +53,7 @@ export function startGate(
   if (running !== undefined) throw new Error("the gate is already started")
   checkWebAuthnConfig(webAuthn)
   try {
-    const { policy, errors } = loadPolicy(db, options)
-    rejectWithoutWriter(db, policy)
-    failUnstartedEmails(db)
+    const { policy, errors } = loadStartPolicy(db, options)
     running = { db, options, policy, webAuthn, pending: undefined }
     return errors
   } catch (error) {
@@ -68,9 +77,7 @@ export function resumeGate(): string[] {
   if (gate.policy !== undefined)
     throw new Error("the gate already has its policy")
   try {
-    const { policy, errors } = loadPolicy(gate.db, gate.options)
-    rejectWithoutWriter(gate.db, policy)
-    failUnstartedEmails(gate.db)
+    const { policy, errors } = loadStartPolicy(gate.db, gate.options)
     running = { ...gate, policy, pending: undefined }
     return errors
   } catch (error) {

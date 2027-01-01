@@ -1,14 +1,24 @@
 import type {
   AccessArea,
   AccessHide,
+  AccessWhen,
+  EmailRepliesChoice,
   GateAccessGroup,
 } from "../generated/types"
 import { groupAreas, parseThing } from "./decide"
-import { ACCESS_AREAS, ACCESS_HIDES, ACCESS_PARTIES, mostAct } from "./model"
+import {
+  ACCESS_AREAS,
+  ACCESS_HIDES,
+  ACCESS_PARTIES,
+  isModelParty,
+  LEAST_TO_ASK,
+  mostAct,
+  SENDER_KINDS,
+} from "./model"
 import type { AccessAct, AccessLevel } from "./model"
 import { seeZone } from "./view"
 
-// The one set of words for access rules, so the graph, the card, the settings page and Activity
+// The one set of words for access rules, so the table, the card, the settings page and Activity
 // say the same thing. A rule's sentence has the words; everything shorter is a piece of it.
 
 export const AREA_WORDS: Readonly<Record<AccessArea, string>> = {
@@ -18,6 +28,7 @@ export const AREA_WORDS: Readonly<Record<AccessArea, string>> = {
   docs: "Documents",
   calendar: "Calendar",
   todos: "To-dos",
+  memories: "Memories",
 }
 
 export const HIDE_WORDS: Readonly<Record<AccessHide, string>> = {
@@ -32,11 +43,19 @@ export const HIDE_WORDS: Readonly<Record<AccessHide, string>> = {
 const capital = (words: string): string =>
   words.charAt(0).toUpperCase() + words.slice(1)
 
+/** "a, b and c". One that has an "and" of its own ends the list with it: "a, b and c". */
 function listInWords(items: readonly string[]): string {
   const last = items.at(-1) ?? ""
-  return items.length < 2
-    ? last
-    : `${items.slice(0, -1).join(", ")} and ${last}`
+  if (items.length < 2) return last
+  const joined = last.includes(" and ") ? ", " : " and "
+  return `${items.slice(0, -1).join(", ")}${joined}${last}`
+}
+
+/** When eido asks an AI model outside it, as a choice. */
+export const WHEN_WORDS: Readonly<Record<AccessWhen, string>> = {
+  fails: "Only when my Mac’s answer isn’t good enough",
+  first: "Before my Mac, which answers if it can’t",
+  only: "In place of my Mac, even if it can’t answer",
 }
 
 /** "account numbers and names", most harmful first. */
@@ -49,12 +68,14 @@ export const hideInWords = (hide: readonly AccessHide[]): string =>
 
 const ABOUT_IN_WORDS: Readonly<Record<AccessArea, string>> = {
   email: "who, when and the subject",
-  // A conversation has no subject, so the model on the Mac writes one.
-  texts: "who, when and a line Eido writes about what was said",
+  // A conversation has no subject, so the model on the Mac writes a line about it.
+  texts: "who, when and the gist",
   money: "who, when and the subject",
   docs: "who, when and the title",
   calendar: "who, when and the title",
   todos: "who, when and the title",
+  // The owner said it themselves, and the model on the Mac writes the words.
+  memories: "the date and a few words",
 }
 
 /** How much gets through, as a rule's sentence says it. Some areas have words of their own. */
@@ -63,7 +84,7 @@ export function seeInWords(see: number, area?: AccessArea): string {
     case "nothing":
       return "nothing"
     case "count":
-      return area === "calendar" ? "only busy times" : "only a count"
+      return "only a count"
     case "who":
       return "only who and when"
     case "about":
@@ -78,16 +99,10 @@ export function seeInWords(see: number, area?: AccessArea): string {
 export const seeWords = (see: number, area?: AccessArea): string =>
   capital(seeInWords(see, area))
 
-export function hideWords(hide: readonly AccessHide[]): string {
-  const [only] = hide
-  if (only === undefined) return "Nothing"
-  if (hide.length === ACCESS_HIDES.length) return "All six kinds"
-  return hide.length === 1 ? HIDE_WORDS[only] : `${String(hide.length)} kinds`
-}
-
 type Unasked = { does: string; tip: string }
 
-const LOOKS_PRIVATE = "What you didn’t ask for, or looks private, waits too."
+const LOOKS_PRIVATE =
+  "What you didn’t ask for, or what looks private, waits too."
 
 /**
  * What each party does without asking where the rules let it, area by area. It has to say what
@@ -102,7 +117,7 @@ const UNASKED: Readonly<
       tip: "At most 10 emails a day, to 5 people each. Links, secrets, and words about money, contracts, taxes, law or health always ask.",
     },
     todos: {
-      does: "changes to-dos without asking; you can undo them; reminders still ask",
+      does: "changes to-dos without asking, and asks before it changes a reminder",
       tip: "What eido did shows the changes together, with one Undo.",
     },
   },
@@ -161,16 +176,38 @@ export const actWords = (
   named = false
 ): string => capital(actInWords(party, area, act, named))
 
-/** A level in a few words, for a node on the graph. */
+const ACT_SHORT = ["nothing", "asks first", "some without asking"] as const
+
+/** What a party may do in two or three words, beside a sentence that says it in full. */
+export const actShort = (act: AccessAct): string => capital(ACT_SHORT[act])
+
+/** What a party gets and may do in a few words, where there is room for one line. */
 export function levelWords(
   level: { see: number; act: AccessAct },
   area?: AccessArea
 ): string {
-  const act = ["", "asks", "some unasked"][level.act] ?? ""
-  if (level.see <= 0) return act === "" ? "Nothing" : capital(act)
+  const act = level.act === 0 ? "" : ACT_SHORT[level.act]
   return [seeWords(level.see, area), act]
     .filter((part) => part !== "")
     .join(" · ")
+}
+
+/** How much gets through, in the two or three words a cell of the table has room for. */
+export function seeShort(see: number): string {
+  switch (seeZone(see)) {
+    case "nothing":
+      return "Nothing"
+    case "count":
+      return "A count"
+    case "who":
+      return "Who and when"
+    case "about":
+      return "Who, when, what"
+    case "summary":
+      return see < 55 ? "Short summary" : see < 80 ? "Summary" : "Most"
+    case "every":
+      return "Every word"
+  }
 }
 
 /** The areas a group can count in at all: for a topic, every one it could be looked for in. */
@@ -179,9 +216,16 @@ export const possibleAreas = (
 ): readonly AccessArea[] =>
   group.kind === "topic" ? ACCESS_AREAS : groupAreas({ ...group, areas: [] })
 
+/** Whether eido can know who anything is from there. Nobody sends a to-do. */
+const hasSenders = (area: AccessArea): boolean =>
+  [
+    { kind: "person" as const, match: [] },
+    ...SENDER_KINDS.map(({ id }) => ({ kind: "sender" as const, match: [id] })),
+  ].some((group) => possibleAreas(group).includes(area))
+
 /** What the owner can change in a rule's sentence. */
 export type RuleBlank =
-  "party" | "see" | "area" | "topic" | "who" | "hide" | "act"
+  "party" | "see" | "area" | "topic" | "who" | "hide" | "act" | "when"
 
 /** One stretch of a rule's sentence. A blank left empty says that it means any. */
 export type RulePart =
@@ -194,13 +238,17 @@ const AREA_IN_WORDS: Readonly<Record<AccessArea, string>> = {
   docs: "documents",
   calendar: "the calendar",
   todos: "to-dos",
+  memories: "memories",
 }
 
 /** Every area, or the ones a rule counts in, by name: "email and documents". */
-export const areasInWords = (areas: readonly AccessArea[]): string =>
-  areas.length === ACCESS_AREAS.length
-    ? "anything"
-    : listInWords(areas.map((area) => AREA_IN_WORDS[area]))
+export function areasInWords(areas: readonly AccessArea[]): string {
+  if (areas.length === ACCESS_AREAS.length) return "anything"
+  // Where a new topic starts out.
+  if (areas.length === ACCESS_AREAS.length - 1 && !areas.includes("memories"))
+    return "anything but memories"
+  return listInWords(areas.map((area) => AREA_IN_WORDS[area]))
+}
 
 /** Where a rule that names no area counts: only where each of its groups does. */
 function areasNamed(
@@ -218,6 +266,41 @@ function areasNamed(
       ? { empty: true as const }
       : {}),
   }
+}
+
+/** A kind of sender reads on from the words before it. */
+const midSentence = (group: GateAccessGroup): string =>
+  group.kind === "sender"
+    ? group.name.replace(/^\p{Lu}(?=\p{Ll})/u, (letter) => letter.toLowerCase())
+    : group.name
+
+/**
+ * What decided, for a line of the log: a rule by what it is drawn from, never by what it says. The
+ * log names no single item, so a rule for one is `item:` and its area. `groups` is what the owner
+ * has now, and the rule may be older.
+ */
+export function thingWords(
+  thing: string,
+  groups: readonly GateAccessGroup[]
+): string {
+  if (thing === "dial") return "the main dial"
+  const parsed = parseThing(thing.replace(/^(item:[a-z]+)$/, "$1:"))
+  if (parsed === undefined || parsed.kind === "conversation")
+    return "an earlier rule"
+  const where = parsed.area === undefined ? "" : AREA_IN_WORDS[parsed.area]
+  if (parsed.kind === "area") return `your rule for ${where}`
+  if (parsed.kind === "item") return `your rule for one item in ${where}`
+  const named = parsed.ids.map((id) => groups.find((group) => group.id === id))
+  const [topic, who] = [true, false].map((is) =>
+    named.find(
+      (group) => group !== undefined && (group.kind === "topic") === is
+    )
+  )
+  if (named.includes(undefined)) return "an earlier rule"
+  const name = [topic?.name, who === undefined ? undefined : midSentence(who)]
+    .filter((part) => part !== undefined)
+    .join(" from ")
+  return `your rule for ${name}${where === "" ? "" : ` in ${where}`}`
 }
 
 /**
@@ -267,20 +350,21 @@ export function ruleSentence(
       { text: topic === undefined ? " about " : " that looks to be about " },
       topic === undefined
         ? { blank: "topic", text: "any topic", empty: true }
-        : { blank: "topic", text: topic.name },
-      { text: " from " },
-      who === undefined
-        ? { blank: "who", text: "anyone", empty: true }
-        : {
-            blank: "who",
-            text:
-              who.kind === "sender"
-                ? who.name.replace(/^\p{Lu}(?=\p{Ll})/u, (letter) =>
-                    letter.toLowerCase()
-                  )
-                : who.name,
-          }
+        : { blank: "topic", text: topic.name }
     )
+    if (who !== undefined)
+      parts.push(
+        { text: " from " },
+        {
+          blank: "who",
+          text: midSentence(who),
+        }
+      )
+    else if (counts.length === 0 || counts.some(hasSenders))
+      parts.push(
+        { text: " from " },
+        { blank: "who", text: "anyone", empty: true }
+      )
   }
   if (party?.reads !== false && rule.see > 0)
     parts.push(
@@ -293,7 +377,23 @@ export function ruleSentence(
       { text: " hidden" }
     )
   const acts = counts.filter((area) => mostAct(rule.party, area) > 0)
-  if (acts.length > 0)
+  if (isModelParty(rule.party)) {
+    // A count answers nothing, so a model that gets no more is never asked, whatever its line says.
+    if (rule.see > 0 && rule.see < LEAST_TO_ASK)
+      parts.push({ text: ", and eido doesn’t ask it" })
+    else if (rule.see > 0)
+      parts.push(
+        { text: ", and eido asks it " },
+        {
+          blank: "when",
+          text: {
+            fails: "only when my Mac’s answer isn’t good enough",
+            first: "before my Mac, which answers if it can’t",
+            only: "in place of my Mac",
+          }[rule.when ?? "fails"],
+        }
+      )
+  } else if (acts.length > 0)
     parts.push(
       { text: rule.act === 0 ? ", and may " : ", and " },
       {
@@ -307,6 +407,25 @@ export function ruleSentence(
       }
     )
   return [...parts, { text: "." }]
+}
+
+/**
+ * What a party gets of the replies to one email, in the words of a rule's sentence: "Claude gets a
+ * short summary of the replies, for 30 days after it is sent, with amounts hidden."
+ */
+export function repliesSentence(
+  party: string,
+  { see, hide }: Pick<EmailRepliesChoice, "see" | "hide">,
+  time: string
+): string {
+  const name = ACCESS_PARTIES.find(({ id }) => id === party)?.name ?? party
+  const gets = `${name} gets ${seeInWords(see, "email")}`
+  if (seeZone(see) === "nothing") return `${gets} from the replies.`
+  const hidden =
+    seeZone(see) === "count" || hide.length === 0
+      ? ""
+      : `, with ${hideInWords(hide)} hidden`
+  return `${gets} of the replies, ${time}${hidden}.`
 }
 
 export const sentenceText = (parts: readonly RulePart[]): string =>

@@ -56,4 +56,33 @@ struct DeviceSpeechTests {
             }
         }
     }
+
+    @Test("no code of the app writes to a log, to a file or to Spotlight")
+    func appKeepsNothing() throws {
+        let app = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "Eido")
+        let walk = try #require(FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil))
+        let files = walk.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        #expect(files.map(\.lastPathComponent).contains("AppModel.swift"))
+        let forbidden = [
+            #"\b(print|debugPrint|dump|NSLog|os_log)\("#, #"\b(Logger|OSLog|OSSignposter)\b"#,
+            #"\b(FileManager|FileHandle|OutputStream|AVAudioFile|NSKeyedArchiver|SwiftData|CoreData)\b"#,
+            #"\.write\(|\bfopen\(|\bcreateFile\("#,
+            #"\b(CoreSpotlight|CSSearchableIndex|CSSearchableItem|NSUserActivity|IndexedEntity)\b"#,
+        ]
+        // The one thing that is called "write" and is none: the demo adds to its record, which is in memory.
+        let inMemory = ["DemoAccess.swift", "DemoActivity.swift"]
+        for file in files {
+            var source = try String(contentsOf: file, encoding: .utf8)
+            if inMemory.contains(file.lastPathComponent) {
+                source = source.replacingOccurrences(of: "world.activity.write(", with: "")
+            }
+            for pattern in forbidden {
+                if let found = source.range(of: pattern, options: .regularExpression) {
+                    Issue.record("\(file.lastPathComponent) uses \(source[found])")
+                }
+            }
+        }
+    }
 }

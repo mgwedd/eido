@@ -52,6 +52,30 @@ struct SetupPageTests {
         #expect(page.notes.map { SetupMark($0.level) } == [.so, .off])
     }
 
+    @Test("nobody is told twice what waits in the setup or was left for later, and what stops eido always counts")
+    func broken() throws {
+        let settings = #"{"kind":"setting","label":"Save","settings":[{"key":"MADE_UP","ask":"It"}]}"#
+        let page = try SetupAnswers.decoded(SetupAnswers.page(
+            features: [
+                SetupAnswers.feature("mac", "part", [SetupAnswers.step("a")]),
+                SetupAnswers.feature("backup", "off", [SetupAnswers.step("b", "skipped")]),
+                SetupAnswers.feature("mail", "on", [SetupAnswers.step("c", "changed"), SetupAnswers.step("d", action: settings)]),
+            ],
+            problems: [
+                SetupAnswers.problem("mac.login", "off", "warn"), SetupAnswers.problem("mac.parts", "missing", "stop"),
+                SetupAnswers.problem("backup.setup", "no-password", "warn", feature: "backup"),
+                SetupAnswers.problem("mail.connection", "changed", "warn", feature: "mail"),
+                SetupAnswers.problem("things.sync", "failing", "warn", feature: "things"),
+                SetupAnswers.problem("mac.settings", "put-back", "note", says: "It put the old one back."),
+            ],
+            forYou: ["mac/a", "mail/c"]))
+        #expect(page.wrong.count == 5)
+        #expect(page.broken.map(\.check) == ["mac.parts", "mail.connection", "things.sync"])
+        let setting = try #require(page.step("mail/d")).step, command = try #require(page.step("mac/a")).step
+        #expect(page.putBack(for: setting)?.says == "It put the old one back.")
+        #expect(page.putBack(for: command) == nil, "it saves no setting")
+    }
+
     // MARK: Actions
 
     @Test("a card this app has opens with its parameters, and any other is for the Mac")
@@ -60,6 +84,23 @@ struct SetupPageTests {
         #expect(SetupActionWords.card("setup", [:]) == ThingRef(.setup))
         #expect(SetupActionWords.card("folders", [:]) == nil)
         #expect(SetupActionWords.card("document", ["id": "a"]) == nil, "it needs a document, so no step opens it")
+    }
+
+    @Test("alerts are turned on where this app has them, without the web app's Home Screen icon")
+    func alerts() throws {
+        #expect(SetupActionWords.card("devices", [:], of: "alerts") == ThingRef(.look))
+        #expect(SetupActionWords.card("devices", [:], of: "passkeys") == ThingRef(.devices))
+        let page = try SetupAnswers.decoded(#"""
+            {"mac":"answering","problems":[],"forYou":[],"repaired":[],"settled":true,"features":[{"id":"alerts","title":"Alerts",
+            "group":"start","needed":false,"tip":"What it is.","state":"off","steps":[{"id":"device","version":1,"title":"Turn on alerts",
+            "state":"todo","how":"Add eido to the Home Screen first.","optional":false,"ticks":false,
+            "action":{"kind":"open","label":"Turn on alerts here","thing":"devices"}},{"id":"drive","version":1,"title":"Connect a drive",
+            "state":"todo","how":"Name it first.","optional":false,"ticks":false,
+            "action":{"kind":"terminal","label":"Run","command":"true"}}]}]}
+            """#)
+        let device = try #require(page.step("alerts/device")), drive = try #require(page.step("alerts/drive"))
+        #expect(SetupActionWords.how(device) == nil)
+        #expect(SetupActionWords.how(drive) == "Name it first.")
     }
 
     @Test("only a plain https page of a site eido sends people to is opened", arguments: [
@@ -76,7 +117,15 @@ struct SetupPageTests {
     func panes() {
         #expect(SetupActionWords.path(to: "full-disk-access")
             == "System Settings on your Mac > Privacy & Security > Full Disk Access")
+        #expect(SetupActionWords.path(to: "storage") == "System Settings on your Mac > General > Storage")
         #expect(SetupActionWords.path(to: "tomorrow") == "System Settings on your Mac")
+    }
+
+    @Test("a pane that is one switch is not named twice")
+    func rows() {
+        #expect(SetupActionWords.row("FileVault", in: "filevault") == nil)
+        #expect(SetupActionWords.row("Things, under node", in: "automation") == "Things, under node")
+        #expect(SetupActionWords.row("Storage", in: "tomorrow") == "Storage")
     }
 
     @Test("eido's own commands say which folder they need")
@@ -91,15 +140,27 @@ struct SetupPageTests {
         SetupAction.Field(key: "MADE_UP_SYNC", ask: nil, hint: nil, value: "1"),
     ]
 
-    @Test("a setting is sent trimmed with its fixed values, and not at all while a field is empty")
+    @Test("a setting is sent trimmed with its fixed values, and a field left empty is said")
     func settings() {
         #expect(SetupActionWords.settings(Self.bridge, typed: ["MADE_UP_USERNAME": " sam ", "MADE_UP_KIND": "a"]) == [
             GateActs.Setting(key: "MADE_UP_USERNAME", value: "sam"), GateActs.Setting(key: "MADE_UP_KIND", value: "a"),
             GateActs.Setting(key: "MADE_UP_SYNC", value: "1"),
         ])
         let typed = ["MADE_UP_USERNAME": "  ", "MADE_UP_KIND": "a"]
-        #expect(SetupActionWords.settings(Self.bridge, typed: typed) == nil)
-        #expect(SetupActionWords.empty(Self.bridge, typed: typed) == ["MADE_UP_USERNAME": "Fill this in."])
+        #expect(SetupActionWords.problems(Self.bridge, typed: typed) == ["MADE_UP_USERNAME": "Fill this in."])
+    }
+
+    @Test("an email address is typed as people know it, and sent with the kind the Mac wants", arguments: [
+        (" you@example.com ", "mailto:you@example.com", true), ("mailto:you@example.com", "mailto:you@example.com", true),
+        ("https://example.com/me", "https://example.com/me", true), ("you@example", "mailto:you@example", false),
+        ("you", "mailto:you", false), ("you and me@example.com", "mailto:you and me@example.com", false),
+    ])
+    func email(typed: String, sent: String, isWhole: Bool) {
+        let field = SetupAction.Field(key: "MADE_UP_CONTACT", ask: "Your email address", hint: "mailto:you@example.com", value: nil)
+        #expect(SetupActionWords.typedHint(field.hint) == "you@example.com")
+        #expect(SetupActionWords.settings([field], typed: ["MADE_UP_CONTACT": typed]).map(\.value) == [sent])
+        #expect(SetupActionWords.problems([field], typed: ["MADE_UP_CONTACT": typed])
+            == (isWhole ? [:] : ["MADE_UP_CONTACT": "Type a whole email address."]))
     }
 
     @Test("the Mac's reason lands under the field it names, in that field's own words")

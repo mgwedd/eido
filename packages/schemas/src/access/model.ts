@@ -1,6 +1,7 @@
 import type {
   AccessArea,
   AccessHide,
+  AccessWhen,
   GateAccessRules,
   Intent,
 } from "../generated/types"
@@ -16,6 +17,7 @@ export const ACCESS_AREAS = [
   "docs",
   "calendar",
   "todos",
+  "memories",
 ] as const satisfies readonly AccessArea[]
 
 /** What can be hidden from a reader, most harmful first. */
@@ -27,6 +29,13 @@ export const ACCESS_HIDES = [
   "people",
   "when",
 ] as const satisfies readonly AccessHide[]
+
+/** When eido may ask an AI model that a rule opens something to, the most private first. */
+export const ACCESS_WHENS = [
+  "fails",
+  "first",
+  "only",
+] as const satisfies readonly AccessWhen[]
 
 /** 0 look only, 1 asks before every change, 2 makes some changes without asking. */
 export type AccessAct = 0 | 1 | 2
@@ -43,18 +52,61 @@ export type AccessParty = {
   zone: AccessZone
   /** Whether how much it reads can be set. eido itself reads what the owner connected. */
   reads: boolean
+  /**
+   * An AI model that eido itself asks, when the owner asks eido something. It reads what the rules
+   * open to it for that one question, and it can never change anything.
+   */
+  model?: true
 }
 
 export const ACCESS_PARTIES: readonly AccessParty[] = [
-  { id: "eido", name: "Eido", zone: "mac", reads: false },
+  { id: "eido", name: "eido", zone: "mac", reads: false },
   { id: "claude", name: "Claude", zone: "outside", reads: true },
+  // Apple says that its on-device model runs on the Mac. It makes no promise that a request never
+  // leaves, so it stands just outside the fence.
+  {
+    id: "apple",
+    name: "Apple’s model",
+    zone: "near",
+    reads: true,
+    model: true,
+  },
+  {
+    id: "lumo",
+    name: "Proton Lumo",
+    zone: "outside",
+    reads: true,
+    model: true,
+  },
+  {
+    id: "anthropic",
+    name: "Anthropic",
+    zone: "outside",
+    reads: true,
+    model: true,
+  },
+  { id: "openai", name: "OpenAI", zone: "outside", reads: true, model: true },
+  { id: "gemini", name: "Gemini", zone: "outside", reads: true, model: true },
 ]
+
+/** The AI models eido can ask, in the order it asks them where more than one may answer. */
+export const MODEL_PARTIES: readonly AccessParty[] = ACCESS_PARTIES.filter(
+  ({ model }) => model === true
+)
+
+/** The least an AI model is asked with: who an item is from and when. A count answers nothing. */
+export const LEAST_TO_ASK = 11
+
+export const isModelParty = (party: string): boolean =>
+  MODEL_PARTIES.some(({ id }) => id === party)
 
 /** One place on the scale: how much gets through, what is hidden from it, and what may be done. */
 export type AccessLevel = {
   see: number
   hide: readonly AccessHide[]
   act: AccessAct
+  /** For an AI model that eido can ask. Left out, only when the Mac's answer is not good enough. */
+  when?: AccessWhen
 }
 
 const most: readonly AccessHide[] = [
@@ -75,13 +127,102 @@ const level = (
 export const NO_ACCESS: AccessLevel = level(0, ACCESS_HIDES, 0)
 const FULL_ACCESS: AccessLevel = level(100, [], 2)
 
-type DialRow = Readonly<Record<AccessArea, AccessLevel>>
+/**
+ * What a setting opens. No setting names memories: what the owner told eido about themselves goes
+ * to nobody until they draw a line for it.
+ */
+type DialRow = Readonly<Record<Exclude<AccessArea, "memories">, AccessLevel>> &
+  Readonly<Partial<Record<"memories", never>>>
 
 export type DialTick = {
   name: string
   says: string
   /** What each party starts with here. A party with no row starts with nothing. */
   parties: Readonly<Record<string, DialRow>>
+}
+
+const FIRST_EDITION: readonly DialTick[] = [
+  { name: "Closed", says: "Only what you open yourself.", parties: {} },
+  {
+    name: "Privacy gateway",
+    says: "Almost nothing gets through.",
+    parties: {
+      claude: {
+        email: level(5, ACCESS_HIDES, 0),
+        texts: NO_ACCESS,
+        money: NO_ACCESS,
+        docs: NO_ACCESS,
+        calendar: level(5, ACCESS_HIDES, 0),
+        todos: level(15, most, 1),
+      },
+    },
+  },
+  {
+    name: "Guarded",
+    says: "Who, when and what it’s about. You approve each change.",
+    parties: {
+      claude: {
+        email: level(25, most, 1),
+        texts: level(5, ACCESS_HIDES, 0),
+        money: level(5, ACCESS_HIDES, 0),
+        docs: level(25, most, 0),
+        calendar: level(25, most, 1),
+        todos: level(100, some, 1),
+      },
+    },
+  },
+  {
+    name: "Balanced",
+    says: "Short summaries, private details hidden. To-dos change without asking.",
+    parties: {
+      claude: {
+        email: level(45, most, 1),
+        texts: level(25, most, 0),
+        money: level(25, most, 0),
+        docs: level(45, most, 0),
+        calendar: level(80, some, 1),
+        todos: level(100, some, 2),
+      },
+    },
+  },
+  {
+    name: "Open",
+    says: "Most of it. Some changes run without asking.",
+    parties: {
+      claude: {
+        email: level(80, some, 2),
+        texts: level(45, most, 0),
+        money: level(80, some, 0),
+        docs: level(80, some, 0),
+        calendar: level(100, some, 1),
+        todos: level(100, some, 2),
+      },
+    },
+  },
+  {
+    name: "Relay",
+    says: "Every word but passwords, codes and account numbers.",
+    parties: {
+      claude: {
+        email: level(100, few, 2),
+        texts: level(100, few, 0),
+        money: level(100, few, 0),
+        docs: level(100, few, 0),
+        calendar: level(100, few, 1),
+        todos: level(100, few, 2),
+      },
+    },
+  },
+]
+
+/** Apple's model reads at the widest setting alone, and never a sensitive subject. */
+const appleRow: DialRow = {
+  email: level(100, some, 0),
+  texts: level(100, some, 0),
+  money: level(100, some, 0),
+  docs: level(100, some, 0),
+  calendar: level(100, some, 0),
+  todos: level(100, some, 0),
 }
 
 /**
@@ -94,79 +235,12 @@ export type DialTick = {
  * owner has seen what it would open and signed it (review.ts).
  */
 export const ACCESS_EDITIONS: readonly (readonly DialTick[])[] = [
-  [
-    { name: "Closed", says: "Only what you open yourself.", parties: {} },
-    {
-      name: "Privacy gateway",
-      says: "Almost nothing gets through.",
-      parties: {
-        claude: {
-          email: level(5, ACCESS_HIDES, 0),
-          texts: NO_ACCESS,
-          money: NO_ACCESS,
-          docs: NO_ACCESS,
-          calendar: level(5, ACCESS_HIDES, 0),
-          todos: level(15, most, 1),
-        },
-      },
-    },
-    {
-      name: "Guarded",
-      says: "Who, when and what about. You approve each change.",
-      parties: {
-        claude: {
-          email: level(25, most, 1),
-          texts: level(5, ACCESS_HIDES, 0),
-          money: level(5, ACCESS_HIDES, 0),
-          docs: level(25, most, 0),
-          calendar: level(25, most, 1),
-          todos: level(100, some, 1),
-        },
-      },
-    },
-    {
-      name: "Balanced",
-      says: "Short summaries, private details out.",
-      parties: {
-        claude: {
-          email: level(45, most, 1),
-          texts: level(25, most, 0),
-          money: level(25, most, 0),
-          docs: level(45, most, 0),
-          calendar: level(80, some, 1),
-          todos: level(100, some, 2),
-        },
-      },
-    },
-    {
-      name: "Open",
-      says: "Most of it. Some changes run without asking.",
-      parties: {
-        claude: {
-          email: level(80, some, 2),
-          texts: level(45, most, 0),
-          money: level(80, some, 0),
-          docs: level(80, some, 0),
-          calendar: level(100, some, 1),
-          todos: level(100, some, 2),
-        },
-      },
-    },
-    {
-      name: "Relay",
-      says: "Word for word. Codes stay hidden.",
-      parties: {
-        claude: {
-          email: level(100, few, 2),
-          texts: level(100, few, 0),
-          money: level(100, few, 0),
-          docs: level(100, few, 0),
-          calendar: level(100, few, 1),
-          todos: level(100, few, 2),
-        },
-      },
-    },
-  ],
+  FIRST_EDITION,
+  FIRST_EDITION.map((tick, index) =>
+    index === FIRST_EDITION.length - 1
+      ? { ...tick, parties: { ...tick.parties, apple: appleRow } }
+      : tick
+  ),
 ]
 
 /** The edition new rules start from. */
@@ -248,6 +322,8 @@ export const KIND_ACCESS: Readonly<Record<IntentKind, KindAccess>> = {
   "email.label": kind("email", "tap", { eido: "runs" }),
   "email.archive": kind("email", "tap", { eido: "runs" }),
   "email.markRead": kind("email", "tap", { eido: "runs" }),
+  // One of these can move a whole inbox, so the owner signs the exact list every time.
+  "email.sort": kind("email", "passkey"),
   // `rules`: only when every recipient and the text pass the email checks (gate email-checks.ts).
   "email.send": kind("email", "passkey", { claude: "rules" }),
   "email.reply": kind("email", "passkey"),
@@ -280,6 +356,7 @@ export const KIND_ACCESS: Readonly<Record<IntentKind, KindAccess>> = {
 /** The kinds the remote assistant has a tool for. */
 export const ASSISTANT_KINDS: readonly IntentKind[] = [
   "email.send",
+  "messages.send",
   "apple.event_create",
   "apple.event_update",
   "apple.reminder_create",
@@ -294,6 +371,7 @@ export const ASSISTANT_KINDS: readonly IntentKind[] = [
 
 /** The most a party can be allowed to do in an area, given what eido can do there at all. */
 export function mostAct(party: string, area: AccessArea): AccessAct {
+  if (isModelParty(party)) return 0
   let most: AccessAct = 0
   for (const [name, access] of Object.entries(KIND_ACCESS)) {
     if (access.area !== area) continue
@@ -307,7 +385,7 @@ export function mostAct(party: string, area: AccessArea): AccessAct {
 
 /**
  * Whether a tap is still enough for a step whose words came from the owner's session and not from
- * what was proposed. Only for what nobody but the owner sees and eido can undo: their own to-dos,
+ * what was proposed. Only for what nobody but the owner sees and they can take back: their own to-dos,
  * and a draft in their own mail. Otherwise a stolen session could turn any waiting step into one of
  * its own and approve that.
  */

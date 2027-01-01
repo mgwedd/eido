@@ -3,6 +3,7 @@ import type { GateAccessGroup, GateAccessRules } from "../generated/types"
 import { decide } from "./decide"
 import {
   TOPIC_UNJUDGED,
+  foldPlace,
   groupsOf,
   lacksCountryCode,
   matchEntry,
@@ -41,6 +42,17 @@ describe("groupsOf", () => {
     ["a domain", "example.com", "ada@example.com"],
     ["a domain's subdomain", "example.com", "ada@mail.example.com"],
     ["a domain written with an @", "@example.com", "ada@example.com"],
+    [
+      "a domain in other letters, as mail servers write it",
+      "b\u00fccher.example",
+      "ada@mail.xn--bcher-kva.example",
+    ],
+    [
+      "a domain as mail servers write it, in its own letters",
+      "ada@xn--bcher-kva.example",
+      "ada@B\u00dcCHER.example",
+    ],
+    ["a domain with letters none can have", "\u00fc.12", "ada@\u00fc.12"],
   ])("matches %s", (_, match, address) => {
     expect(ids(match, mail(address))).toEqual(["one"])
   })
@@ -60,6 +72,11 @@ describe("groupsOf", () => {
     ],
     ["a domain in the name part", "example.com", "x.example.com@example.org"],
     ["text that is no address", "example.com", "example.com"],
+    [
+      "a domain in letters that only look alike",
+      "example.com",
+      "ada@ex\u0430mple.com",
+    ],
   ])("does not match %s", (_, match, address) => {
     expect(ids(match, mail(address))).toEqual([])
   })
@@ -95,6 +112,25 @@ describe("groupsOf", () => {
     expect(ids("ada@example.com", mail("ad\u200Ba@example.com"))).toEqual([
       "one",
     ])
+  })
+
+  it("reads each entry of a group once, however many items it is matched with", () => {
+    let reads = 0
+    const match = new Proxy(
+      ["ada@example.com", "example.org", "+15550100123"],
+      {
+        get(list, key, all): unknown {
+          if (typeof key === "string" && /^\d+$/.test(key)) reads += 1
+          return Reflect.get(list, key, all)
+        },
+      }
+    )
+    const of = rules(group("one", match))
+    const found = ["ada@example.com", "eve@example.org", "eve@example.net"].map(
+      (address) => groupsOf([of], mail(address)).length
+    )
+    expect(found).toEqual([1, 1, 0])
+    expect(reads).toBe(3)
   })
 
   it("lets the line for a plain address only close for a tagged one", () => {
@@ -234,6 +270,7 @@ describe("invariant: someone on an item who did not send it only closes", () => 
     const closes = [{ id: "one", sure: TOPIC_UNJUDGED }]
     expect(by(["+15550100123"], "+1 555 010 0123")).toEqual(closes)
     expect(by(["ada+x@example.com"], "ada@example.com")).toEqual(closes)
+    expect(by(["ada+x+y@example.com"], "ada@example.com")).toEqual(closes)
     expect(by(["eve@example.org"], "ada@example.com")).toEqual([])
   })
 
@@ -268,4 +305,34 @@ describe("matchEntry", () => {
       expect(matchEntry(entry)).toBeUndefined()
     }
   )
+})
+
+describe("foldPlace", () => {
+  it.each([
+    ["dana@yard.example", "Dana Whitlock <Dana@Yard.example.>"],
+    ["dana@yard.example", " ｄａｎａ@yard.example\n"],
+    ["+12025550100", "(202) 555-0100"],
+    ["+12025550100", "1 202 555 0100"],
+    ["+31201234567", "0031 20 123 4567"],
+    // Ten digits with their own country code are not a North American number.
+    ["+3161234567", "+31 6 123 4567"],
+    ["40404", "40404"],
+    ["yard.example", "Yard.Example"],
+  ])("gives %j for %j, and once more the same", (folded, text) => {
+    expect(foldPlace(text)).toBe(folded)
+    expect(foldPlace(folded)).toBe(folded)
+  })
+
+  it("keeps two people apart who only look alike", () => {
+    const places = [
+      "dana@yard.example",
+      "dana+news@yard.example",
+      "dana@mail.yard.example",
+      "dana.whitlock@yard.example",
+      "+12025550100",
+      "+12025550101",
+      "+202555010",
+    ].map(foldPlace)
+    expect(new Set(places).size).toBe(7)
+  })
 })

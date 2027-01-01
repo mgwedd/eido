@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { beforeEach, describe, expect, test } from "vitest"
-import { indexEvents, indexTodos } from "../context/context.test-support"
+import { indexEvents, indexTodos, sha } from "../context/context.test-support"
+import { nowLine } from "../context/owners-time"
 import { PromptTooLargeError } from "../inference/errors"
 import { plainContent } from "../inference/fence"
 import type {
@@ -12,6 +13,7 @@ import { openIndex } from "../index/schema"
 import { FULL_PROMPT } from "./ask.test-support"
 import { READ_SYSTEM, readArea, readTurn } from "./read"
 import type { AreaRead } from "./read"
+import type { OutsideAnswer } from "./types"
 
 // The read route's area reads and answer step (#1295).
 
@@ -22,6 +24,7 @@ beforeEach(() => {
 })
 
 const NOW = new Date("2030-06-01T00:00:00Z")
+const CLOCK = nowLine(NOW, "Etc/UTC")
 
 /** A model client that answers with `reply` (or rejects with it) and records each request. */
 function fakeClient(reply: string | Error): {
@@ -49,7 +52,8 @@ function fakeClient(reply: string | Error): {
 
 const DENTIST: AreaRead = {
   area: "things",
-  lines: ["- Book dentist appointment | due 2030-06-03"],
+  lines: ["- Book dentist appointment | due Mon, Jun 3, 2030"],
+  documents: ["d-dentist"],
   matched: 1,
   searched: 3,
 }
@@ -62,9 +66,12 @@ describe("readArea", () => {
       { id: "t3", title: "Pay dentist bill", status: "completed" },
       { id: "t4", title: "Water plants" },
     ])
-    expect(readArea(db, "things", "Open my dentist to-do", NOW)).toEqual({
+    expect(
+      readArea(db, "things", "Open my dentist to-do", NOW, "Etc/UTC")
+    ).toEqual({
       area: "things",
-      lines: ["- Book dentist appointment | due 2030-06-03"],
+      lines: ["- Book dentist appointment | due Mon, Jun 3, 2030"],
+      documents: [sha("todo:t1:open")],
       matched: 1,
       searched: 3,
     })
@@ -86,11 +93,12 @@ describe("readArea", () => {
         allDay: true,
       },
     ])
-    expect(readArea(db, "calendar", "Show me the board review", NOW)).toEqual({
+    expect(
+      readArea(db, "calendar", "Show me the board review", NOW, "Etc/UTC")
+    ).toEqual({
       area: "calendar",
-      lines: [
-        "- Board review | 2030-06-02T09:00:00.000Z to 2030-06-02T10:00:00.000Z",
-      ],
+      lines: ["- Board review | Sun, Jun 2, 2030, 9:00 AM to 10:00 AM"],
+      documents: [sha("event:apple-eventkit:e1:Board review")],
       matched: 1,
       searched: 3,
     })
@@ -105,15 +113,15 @@ describe("readArea", () => {
         allDay: true,
       },
     ])
-    expect(readArea(db, "calendar", "the offsite", NOW)?.lines).toEqual([
-      "- Offsite | 2030-06-05T00:00:00.000Z to 2030-06-05T00:00:00.000Z | all-day",
-    ])
+    expect(
+      readArea(db, "calendar", "the offsite", NOW, "Etc/UTC")?.lines
+    ).toEqual(["- Offsite | Wed, Jun 5, 2030 | all-day"])
   })
 
   test.each(["email", "files"] as const)(
     "%s has no area read: the search reads it",
     (area) => {
-      expect(readArea(db, area, "Open the lease", NOW)).toBeNull()
+      expect(readArea(db, area, "Open the lease", NOW, "Etc/UTC")).toBeNull()
     }
   )
 })
@@ -126,7 +134,7 @@ describe("readTurn", () => {
     const result = await readTurn(
       "Open my dentist to-do",
       DENTIST,
-      { budgetTokens: 3000 },
+      { budgetTokens: 3000, now: CLOCK },
       client
     )
     expect(result).toEqual({
@@ -163,7 +171,7 @@ describe("readTurn", () => {
     await readTurn(
       "Open my dentist to-do",
       DENTIST,
-      { budgetTokens: 3000 },
+      { budgetTokens: 3000, now: CLOCK },
       client
     )
     const content = requests[0]?.messages[0]?.content ?? ""
@@ -173,7 +181,7 @@ describe("readTurn", () => {
         : content.filter((p) => typeof p === "string").join("")
     expect(trusted).not.toContain("Book dentist appointment")
     expect(plainContent(content, "B")).toContain(
-      '<material id="B" source="tool">\n- Book dentist appointment | due 2030-06-03'
+      '<material id="B" source="tool">\n- Book dentist appointment | due Mon, Jun 3, 2030'
     )
     expect(trusted).toContain("Question: Open my dentist to-do")
   })
@@ -182,8 +190,8 @@ describe("readTurn", () => {
     const { client, requests } = fakeClient("unused")
     const result = await readTurn(
       "Open my piano to-do",
-      { area: "things", lines: [], matched: 0, searched: 2 },
-      { budgetTokens: 3000 },
+      { area: "things", lines: [], documents: [], matched: 0, searched: 2 },
+      { budgetTokens: 3000, now: CLOCK },
       client
     )
     expect(requests).toEqual([])
@@ -199,10 +207,11 @@ describe("readTurn", () => {
       {
         area: "calendar",
         lines: ["- Board review | a to b"],
+        documents: ["d-board"],
         matched: 3,
         searched: 9,
       },
-      { budgetTokens: 3000 },
+      { budgetTokens: 3000, now: CLOCK },
       client
     )
     expect(result.answer).toBe("No match found in the 1 calendar events read.")
@@ -215,7 +224,7 @@ describe("readTurn", () => {
     const result = await readTurn(
       "Open my dentist to-do",
       DENTIST,
-      { budgetTokens: 3000 },
+      { budgetTokens: 3000, now: CLOCK },
       client
     )
     expect(result.answer).toBe("Book the dentist.")
@@ -227,7 +236,7 @@ describe("readTurn", () => {
     const result = await readTurn(
       "Open my dentist to-do",
       DENTIST,
-      { budgetTokens: 20, charsPerToken: 3 },
+      { budgetTokens: 20, charsPerToken: 3, now: CLOCK },
       client
     )
     expect(requests).toEqual([])
@@ -242,17 +251,71 @@ describe("readTurn", () => {
     const result = await readTurn(
       "Open my dentist to-do",
       DENTIST,
-      { budgetTokens: 3000 },
+      { budgetTokens: 3000, now: CLOCK },
       client
     )
     expect(result.status).toBe("refused")
     expect(result.answer).toBe("")
   })
 
+  test.each<[string, number, Error]>([
+    ["over the ask budget", 20, new Error("never asked")],
+    [
+      "over the model's context",
+      3000,
+      new PromptTooLargeError(5000, 6000, 4096),
+    ],
+  ])(
+    "items %s go to an AI outside eido where one may be asked",
+    async (_name, budgetTokens, error) => {
+      const { client } = fakeClient(error)
+      const read = (answers: OutsideAnswer | undefined) =>
+        readTurn(
+          "Open my dentist to-do",
+          DENTIST,
+          {
+            budgetTokens,
+            now: CLOCK,
+            outside: () =>
+              Promise.resolve({
+                after: () => Promise.resolve(answers),
+                sent: [{ party: "openai", items: 1 }],
+              }),
+          },
+          client
+        )
+      expect(
+        await read({
+          party: "openai",
+          text: "Book it [M1].",
+          cutShort: true,
+          tags: ["M1"],
+          read: { inFull: 1, partially: 0 },
+          putBack: (text) => text,
+        })
+      ).toMatchObject({
+        status: "answered",
+        answer: "Book it.",
+        possiblyTruncated: true,
+        readBy: { party: "openai", items: 1 },
+      })
+      expect(await read(undefined)).toMatchObject({
+        status: "refused",
+        reason: "the items and the question do not fit the model's context",
+        alsoAsked: [{ party: "openai", items: 1 }],
+      })
+    }
+  )
+
   test("a model that is unavailable fails the turn", async () => {
     const { client } = fakeClient(new Error("fetch failed"))
     await expect(
-      readTurn("Open my dentist to-do", DENTIST, { budgetTokens: 3000 }, client)
+      readTurn(
+        "Open my dentist to-do",
+        DENTIST,
+        { budgetTokens: 3000, now: CLOCK },
+        client
+      )
     ).rejects.toThrow("fetch failed")
   })
 })

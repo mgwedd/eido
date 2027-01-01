@@ -146,7 +146,7 @@ describe("batch words", () => {
     expect(canBatch([waiting("a"), event("e1"), event("e2")], false)).toBe(
       false
     )
-    expect(apartText(event("e1"), false)).toBe(
+    expect(apartText(event("e1"), [], false)).toBe(
       "Needs a passkey, and this device has none"
     )
   })
@@ -162,11 +162,64 @@ describe("batch words", () => {
     expect(togetherBy(waiting("a", { alone: true }))).toBeUndefined()
   })
 
+  describe("clearing an inbox", () => {
+    const sort = (id: string) => waiting(id, { kind: "email.sort" })
+    const [todo, news, other, bills] = [
+      waiting("t1"),
+      sort("s1"),
+      waiting("t2"),
+      sort("s2"),
+    ]
+    const all = [todo, news, other, bills]
+
+    test("goes with clearing another one, and with nothing else", () => {
+      expect(togetherBy(news)).toBe("passkey")
+      expect(canJoin(bills, [news])).toBe(true)
+      expect(canJoin(news, [])).toBe(true)
+      for (const [one, chosen] of [
+        [news, [todo]],
+        [todo, [news]],
+        [news, [event("e")]],
+        [event("e"), [news]],
+        [news, [draft]],
+      ] as const)
+        expect(canJoin(one, chosen)).toBe(false)
+    })
+
+    test("says why it does not join, whichever was chosen first", () => {
+      const why = "Clearing an inbox is approved apart, so not with these"
+      expect(apartText(news, [todo])).toBe(why)
+      expect(apartText(todo, [news])).toBe(why)
+      expect(apartText(event("e"), [news])).toBe(why)
+      expect(apartText(event("e"), [draft])).toBe(
+        "Needs your passkey, so not with these"
+      )
+      expect(apartText(draft, [event("e")])).toBe(
+        "Takes only a tap, so not with these"
+      )
+      expect(apartText(news, [todo], false)).toBe(
+        "Needs a passkey, and this device has none"
+      )
+    })
+
+    test("Select all takes the to-dos, or the inboxes once one is chosen or nothing else goes together", () => {
+      expect(selectable(all, NO_TODOS)).toEqual(["t1", "t2"])
+      expect(selectable(all, NO_TODOS, true, [news])).toEqual(["s1", "s2"])
+      expect(selectable([todo, news, bills], NO_TODOS)).toEqual(["s1", "s2"])
+    })
+
+    test("two inboxes are enough to approve several at once, one beside an event is not", () => {
+      expect(canBatch([news, bills])).toBe(true)
+      expect(canBatch([news, event("e")])).toBe(false)
+    })
+  })
+
   test.each([
     ["things.add_todo", true, "One at a time: contains flagged text"],
     ["email.send", true, "One at a time: contains flagged text"],
     ["messages.send", false, "One at a time: goes to another person"],
     ["calendar.create", false, "One at a time: sends an invitation"],
+    ["email.sort", false, "One at a time: changes your mailbox"],
     ["reminder.create", false, "One at a time"],
   ])("why %s (flagged: %s) is on its own", (kind, flagged, text) => {
     expect(

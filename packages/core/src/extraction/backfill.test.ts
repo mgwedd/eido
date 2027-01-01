@@ -1,5 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { afterEach, describe, expect, it } from "vitest"
+import { ingestBatch } from "../index/ingest"
+import { InferenceError } from "../inference/errors"
 import { createInferenceQueue } from "../inference/queue"
 import type { InferenceResult, ModelClient } from "../inference/types"
 import { addDocs, ledgerFixture, testDoc } from "../ledger/ledger.test-support"
@@ -20,6 +22,7 @@ import { startStubModelServer } from "../inference/stub-server"
 import { createModelClient } from "../inference/client"
 import type { StubModelServer } from "../inference/stub-server"
 import type { ExtractionResult } from "./types"
+import { FIRST_WORD_SEARCH, WORD_SEARCH } from "./word-search"
 
 // Synthetic documents only.
 
@@ -66,7 +69,7 @@ async function markExtracted(db: DatabaseSync, docId: string): Promise<void> {
     docId,
     schema: EXTRACTION_SCHEMA,
     status: "processed_empty",
-    model: "none",
+    model: "stub-model",
     createdAt: NOW.toISOString(),
   })
 }
@@ -151,7 +154,7 @@ describe("findBackfillCandidates", () => {
     await markExtracted(db, extracted ?? "")
     const since = new Date(NOW.getTime() - 30 * 86_400_000)
 
-    const found = findBackfillCandidates(db, { since, limit: 10 })
+    const found = findBackfillCandidates(db, { recent: NOW, since, limit: 10 })
 
     expect(found).toEqual([newest, recent])
     expect(found).not.toContain(old)
@@ -168,10 +171,11 @@ describe("findBackfillCandidates", () => {
       }),
     ])
     expect(
-      findBackfillCandidates(db, { since: new Date(0), limit: 5 })
+      findBackfillCandidates(db, { recent: NOW, since: new Date(0), limit: 5 })
     ).toEqual([rfc])
     expect(
       findBackfillCandidates(db, {
+        recent: NOW,
         since: new Date(Date.now() + 86_400_000),
         limit: 5,
       })
@@ -187,11 +191,20 @@ describe("findBackfillCandidates", () => {
       )
     )
     const since = new Date(0)
-    expect(findBackfillCandidates(db, { since, limit: 2 })).toEqual([a, b])
     expect(
-      findBackfillCandidates(db, { since, limit: 2, skip: new Set([a ?? ""]) })
+      findBackfillCandidates(db, { recent: NOW, since, limit: 2 })
+    ).toEqual([a, b])
+    expect(
+      findBackfillCandidates(db, {
+        recent: NOW,
+        since,
+        limit: 2,
+        skip: new Set([a ?? ""]),
+      })
     ).toEqual([b, c])
-    expect(findBackfillCandidates(db, { since, limit: 0 })).toEqual([])
+    expect(
+      findBackfillCandidates(db, { recent: NOW, since, limit: 0 })
+    ).toEqual([])
     expect(d).toBeDefined()
   })
 })
@@ -245,7 +258,7 @@ describe("createExtractionBackfill", () => {
     const hooks = noopHooks()
     const backfill = createExtractionBackfill(
       db,
-      { perTick: 10, maxAgeDays: 30 },
+      { enabled: true, perTick: 10, maxAgeDays: 30 },
       hooks,
       () => NOW
     )
@@ -270,7 +283,7 @@ describe("createExtractionBackfill", () => {
     let built = 0
     const backfill = createExtractionBackfill(
       db,
-      { perTick: 5, maxAgeDays: 30 },
+      { enabled: true, perTick: 5, maxAgeDays: 30 },
       noopHooks(),
       () => NOW
     )
@@ -296,7 +309,7 @@ describe("createExtractionBackfill", () => {
           const fail = failing.get(docId)
           if (fail !== undefined) return fail()
           await markExtracted(db, docId)
-          return resultOf(docId, "ok")
+          return { ...resultOf(docId, "ok"), passagesRead: 1 }
         },
       },
     }
@@ -321,7 +334,7 @@ describe("createExtractionBackfill", () => {
     const { extractor, calls } = recordingExtractor(db, new Map())
     const backfill = createExtractionBackfill(
       db,
-      { perTick: 3, maxAgeDays: 30 },
+      { enabled: true, perTick: 3, maxAgeDays: 30 },
       noopHooks(),
       () => NOW
     )
@@ -350,7 +363,7 @@ describe("createExtractionBackfill", () => {
     const hooks = noopHooks()
     const backfill = createExtractionBackfill(
       db,
-      { perTick: 2, maxAgeDays: 30 },
+      { enabled: true, perTick: 2, maxAgeDays: 30 },
       hooks,
       () => NOW
     )
@@ -382,7 +395,7 @@ describe("createExtractionBackfill", () => {
     const hooks = noopHooks()
     const backfill = createExtractionBackfill(
       db,
-      { perTick: 1, maxAgeDays: 30 },
+      { enabled: true, perTick: 1, maxAgeDays: 30 },
       hooks,
       () => NOW
     )
@@ -421,7 +434,7 @@ describe("createExtractionBackfill", () => {
     const hooks = noopHooks()
     const backfill = createExtractionBackfill(
       db,
-      { perTick: 1, maxAgeDays: 30 },
+      { enabled: true, perTick: 1, maxAgeDays: 30 },
       hooks,
       () => NOW
     )
@@ -446,7 +459,7 @@ describe("createExtractionBackfill", () => {
     const hooks = noopHooks()
     const backfill = createExtractionBackfill(
       db,
-      { perTick: 4, maxAgeDays: 30 },
+      { enabled: true, perTick: 4, maxAgeDays: 30 },
       hooks,
       () => NOW
     )
@@ -521,7 +534,7 @@ describe("createExtractionBackfill", () => {
     })
     const backfill = createExtractionBackfill(
       db,
-      { perTick: 2, maxAgeDays: 30 },
+      { enabled: true, perTick: 2, maxAgeDays: 30 },
       noopHooks(),
       () => NOW
     )
@@ -538,5 +551,144 @@ describe("createExtractionBackfill", () => {
     const tick = await ticking
     expect(tick.extracted).toBe(2)
     expect(order).toEqual(["model:1", "ask", "model:2"])
+  })
+
+  describe("recent documents, with the setting off", () => {
+    const OFF = { ...DEFAULT_BACKFILL_CONFIG, perTick: 2 }
+    /** Documents came in when the test ran; the clock of a tick says how long ago that was. */
+    const later = (days: number) => () =>
+      new Date(Date.now() + days * 86_400_000)
+    const away = (): Promise<ExtractionResult> =>
+      Promise.reject(
+        new InferenceError("unreachable", null, "model server unreachable")
+      )
+
+    it.each([
+      { days: 29, read: 1 },
+      { days: 31, read: 0 },
+    ])(
+      "reads one that came in $days days ago and was never read: $read",
+      async ({ days, read }) => {
+        const { db, property } = await ledgerFixture()
+        // What counts is when it came in, not the day it is dated.
+        addDocs(db, [
+          testDoc("a", { entityId: property.id, occurredAt: "2019-02-03" }),
+        ])
+        const { extractor } = recordingExtractor(db, new Map())
+        const tick = await createExtractionBackfill(
+          db,
+          OFF,
+          noopHooks(),
+          later(days)
+        ).tick(() => Promise.resolve(extractor))
+        expect(tick.extracted).toBe(read)
+      }
+    )
+
+    it("has one the first word search passed over looked through again, once, while it is dated within 30 days", async () => {
+      const { db, property } = await ledgerFixture()
+      const dated = (days: number): string =>
+        new Date(Date.now() - days * 86_400_000).toISOString()
+      const [recent = "", old = "", seen = ""] = addDocs(db, [
+        testDoc("recent", { entityId: property.id, occurredAt: dated(3) }),
+        testDoc("old", { entityId: property.id, occurredAt: dated(40) }),
+        testDoc("seen", { entityId: property.id, occurredAt: dated(2) }),
+      ])
+      for (const docId of [recent, old, seen])
+        await insertExtraction(db, {
+          docId,
+          schema: EXTRACTION_SCHEMA,
+          status: "processed_empty",
+          model: docId === seen ? WORD_SEARCH : FIRST_WORD_SEARCH,
+          createdAt: NOW.toISOString(),
+        })
+      const { extractor, calls } = recordingExtractor(db, new Map())
+      const backfill = createExtractionBackfill(db, OFF, noopHooks(), later(0))
+      await backfill.tick(() => Promise.resolve(extractor))
+      await backfill.tick(() => Promise.resolve(extractor))
+      expect(calls).toEqual([recent])
+    })
+
+    it("leaves the older version of a changed file alone", async () => {
+      const { db, property } = await ledgerFixture()
+      const version = (id: string) =>
+        testDoc(id, {
+          entityId: property.id,
+          source: "drive",
+          sourceRef: "file-1",
+          mime: "text/plain",
+        })
+      const documents = [version("first"), version("second")]
+      const [, second = ""] = addDocs(db, documents)
+      ingestBatch(db, {
+        connector: "drive",
+        stream: "files",
+        documents: [],
+        heads: [{ source: "drive", sourceRef: "file-1", sha256: second }],
+        nextCursor: "c1",
+      })
+      expect(
+        findBackfillCandidates(db, { recent: new Date(0), limit: 5 })
+      ).toEqual([second])
+    })
+
+    it("tries one document a tick while the model is away, and reads them all at the usual pace once it is back", async () => {
+      const { db, ids } = await fourDocs()
+      const failing = new Map(ids.map((id) => [id, away]))
+      const { extractor, calls } = recordingExtractor(db, failing)
+      const hooks = noopHooks()
+      const backfill = createExtractionBackfill(db, OFF, hooks, later(0))
+      const run = () => backfill.tick(() => Promise.resolve(extractor))
+
+      // Four hours of ticks.
+      for (let tick = 0; tick < 48; tick += 1)
+        await expect(run()).rejects.toThrow("model server unreachable")
+      expect(calls).toHaveLength(48)
+      expect(hooks.failures).toEqual([])
+
+      failing.clear()
+      expect(await run()).toEqual({ attempted: 2, extracted: 2, failed: 0 })
+      expect(await run()).toEqual({ attempted: 2, extracted: 2, failed: 0 })
+      expect(extractedDocs(db)).toEqual([...ids].sort())
+    })
+
+    it("takes a model that is loading for one that is away", async () => {
+      const { db, ids } = await fourDocs()
+      const { extractor } = recordingExtractor(
+        db,
+        new Map([
+          [
+            ids[0],
+            () => Promise.reject(new InferenceError("http", 503, "loading")),
+          ],
+        ])
+      )
+      const hooks = noopHooks()
+      await expect(
+        createExtractionBackfill(db, OFF, hooks, later(0)).tick(() =>
+          Promise.resolve(extractor)
+        )
+      ).rejects.toThrow("loading")
+      expect(hooks.failures).toEqual([])
+    })
+
+    it("does not let a document that brings the model down hold up the others", async () => {
+      const { db, ids } = await fourDocs()
+      const [poison, second, third, fourth] = ids
+      const { extractor, calls } = recordingExtractor(
+        db,
+        new Map([[poison, away]])
+      )
+      const hooks = noopHooks()
+      const backfill = createExtractionBackfill(db, OFF, hooks, later(0))
+      const run = () => backfill.tick(() => Promise.resolve(extractor))
+
+      await expect(run()).rejects.toThrow("model server unreachable")
+      // It goes last now, and since the model answered for the one before, it counts against it.
+      expect(await run()).toEqual({ attempted: 2, extracted: 1, failed: 1 })
+      expect(hooks.failures).toEqual([[poison, "model server unreachable", 1]])
+      expect(await run()).toEqual({ attempted: 2, extracted: 2, failed: 0 })
+      expect(calls).toEqual([poison, second, poison, third, fourth])
+    })
   })
 })

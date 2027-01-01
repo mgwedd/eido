@@ -10,7 +10,6 @@ import type {
   InjectionFlag,
   InferenceQueue,
   InferenceResult,
-  MaterialOrigin,
   PromptPart,
 } from "../inference/index"
 import { planSections } from "./sections"
@@ -212,16 +211,12 @@ function toCite(
  * Summarizes every section in its own background job (one job per section, so the queue can run
  * foreground work between them), then merges the section summaries, in rounds when they do not
  * fit one input. Every model call goes through the queue. Nothing is stored here.
- *
- * `origin` goes on the section calls only (ADR 0012, Lumo amendment). A merge input holds model
- * output about the whole thread, including sections the gate kept on the Mac, so it stays local.
  */
 export async function buildDigestLines(
   queue: InferenceQueue,
   subject: DigestSubject,
   config: DigestConfig,
-  resume?: SectionResume,
-  origin?: MaterialOrigin
+  resume?: SectionResume
 ): Promise<{ lines: DigestLine[]; coverage: DigestCoverage }> {
   const validRefs = validRefsOf(subject)
   const plan = planSections(subject, config.sectionTokens)
@@ -242,8 +237,7 @@ export async function buildDigestLines(
   const ask = async (
     system: string,
     input: PromptPart[],
-    schema: Record<string, unknown>,
-    from?: MaterialOrigin
+    schema: Record<string, unknown>
   ): Promise<Summary> => {
     const done = await queue.runBatched(
       [input],
@@ -257,7 +251,6 @@ export async function buildDigestLines(
           kind: "digest.summarize",
           system,
           messages: [{ role: "user", content: batch.flat() }],
-          ...(from === undefined ? {} : { origin: from }),
           jsonSchema: schema,
           maxTokens: config.replyTokens,
           temperature: 0,
@@ -275,7 +268,7 @@ export async function buildDigestLines(
   const summarizeSection = async (section: Section): Promise<Summary> => {
     let cut: CutShortError
     try {
-      return await ask(SECTION_SYSTEM, section.content, LINES_SCHEMA, origin)
+      return await ask(SECTION_SYSTEM, section.content, LINES_SCHEMA)
     } catch (error) {
       if (!(error instanceof CutShortError)) throw error
       cut = error
@@ -284,12 +277,7 @@ export async function buildDigestLines(
     if (halves === undefined) {
       if (cut.cut === "prompt") throw cut
       retryAfter(cut)
-      return ask(
-        FEWER_LINES_SYSTEM,
-        section.content,
-        FEWER_LINES_SCHEMA,
-        origin
-      )
+      return ask(FEWER_LINES_SYSTEM, section.content, FEWER_LINES_SCHEMA)
     }
     retryAfter(cut)
     const first = await summarizeSection(halves[0])

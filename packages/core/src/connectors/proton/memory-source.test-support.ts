@@ -1,3 +1,4 @@
+import type { GateMailEntries } from "@eido/schemas"
 import type { ProtonMailSource } from "./source"
 
 const encoder = new TextEncoder()
@@ -40,6 +41,8 @@ type Folder = {
   skipped: number[]
 }
 
+export type Entry = GateMailEntries["entries"][number]
+
 /** An in-memory mail source that records every call, and can fail on demand. */
 export class MemorySource implements ProtonMailSource {
   readonly folders = new Map<string, Folder>()
@@ -51,6 +54,13 @@ export class MemorySource implements ProtonMailSource {
   flags: Flag[] = []
   flagLimit = 2000
   failFlags: Error | undefined
+  /** What listEntries answers from: each folder's UIDVALIDITY and its messages in UID order. */
+  readonly entries = new Map<
+    string,
+    { uidValidity: string; entries: Entry[] }
+  >()
+  /** Runs before each listEntries answer; it can throw, or change what is there. */
+  onEntries: ((folder: string, fromUid: number) => void) | undefined
   private fetches = 0
 
   addFolder(
@@ -161,6 +171,25 @@ export class MemorySource implements ProtonMailSource {
           .slice(0, this.flagLimit)
           .map(({ messageId, seen }) => ({ messageId, seen })),
         truncated: found.length > this.flagLimit,
+      }
+    })
+  }
+
+  listEntries(
+    folder: string,
+    fromUid: number,
+    limit: number
+  ): Promise<GateMailEntries> {
+    return this.run(() => {
+      this.enter(`listEntries ${folder} ${fromUid} ${limit}`)
+      this.onEntries?.(folder, fromUid)
+      const found = this.entries.get(folder)
+      if (found === undefined) throw new Error(`no folder ${folder}`)
+      const from = found.entries.filter(({ uid }) => uid >= fromUid)
+      return {
+        uidValidity: found.uidValidity,
+        entries: from.slice(0, limit),
+        next: from[limit]?.uid ?? null,
       }
     })
   }

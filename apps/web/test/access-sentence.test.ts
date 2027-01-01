@@ -26,7 +26,6 @@ import {
   actStops,
   seeStops,
   sentenceOf,
-  shortSentence,
   stopOf,
   type Filled,
   type ShownPair,
@@ -100,7 +99,7 @@ describe("combined things", () => {
     const wide = { ...GARDEN, areas: ["email" as const, "texts" as const] }
     const narrowed = saveGroup(saveGroup(rules, away), wide)
     expect(areasFor({ topic: wide, who: away })).toEqual(["texts"])
-    // Eido knows nobody in Documents.
+    // eido knows nobody in Documents.
     expect(areasFor({ topic: GARDEN, who: ROWAN })).toEqual(["email"])
     expect(placeOf(narrowed, "group:garden+rowan-hale", "email")).toEqual({
       area: "texts",
@@ -151,29 +150,29 @@ describe("the sentence of what is on screen", () => {
     expect(
       say(rulesWith(), at("group:example-nursery", { area: "texts" }))
     ).toBe(
-      "Claude gets who, when and a line Eido writes about what was said of texts about any topic from Example Nursery, with account numbers, sensitive subjects, contact details and amounts hidden."
+      "Claude gets who, when and the gist of texts about any topic from Example Nursery, with account numbers, sensitive subjects, contact details and amounts hidden, and may change nothing."
     )
   })
 
   test("what a rule for more than one area leaves out stays as it is now", () => {
     const acts = rulesWith([{ thing: "group:example-nursery", act: 1 }])
     expect(say(acts, at("group:example-nursery"))).toBe(
-      "Claude gets as much as it does now of email and texts about any topic from Example Nursery, and asks before every change."
+      "Claude gets as much as usual of email and texts about any topic from Example Nursery, and asks before every change."
     )
     const shut = rulesWith([{ thing: "group:example-nursery", act: 0 }], 0)
     expect(say(shut, at("group:example-nursery"))).toBe(
-      "Claude gets as much as it does now of email and texts about any topic from Example Nursery, and may change nothing."
+      "Claude gets as much as usual of email and texts about any topic from Example Nursery, and may change nothing."
     )
     const reads = rulesWith([
       { thing: "group:example-nursery", see: 0, hide: [] },
     ])
     const parts = sentenceOf(reads, at("group:example-nursery"))
     expect(sentenceText(parts)).toBe(
-      "Claude gets nothing from email and texts about any topic from Example Nursery, and asks as it does now."
+      "Claude gets nothing from email and texts about any topic from Example Nursery, and asks as usual."
     )
     expect(parts.at(-2)).toEqual({
       blank: "act",
-      text: "asks as it does now",
+      text: "asks as usual",
       empty: true,
     })
   })
@@ -196,11 +195,11 @@ describe("the sentence of what is on screen", () => {
       "most",
       "every word",
     ])
-    expect(seeStops("calendar")[1]?.text).toBe("only busy times")
+    expect(seeStops("calendar")[1]?.text).toBe("only a count")
     expect(actStops("claude", "todos", false).map(({ text }) => text)).toEqual([
       "change nothing",
       "asks before every change",
-      "changes to-dos without asking; you can undo them; reminders still ask",
+      "changes to-dos without asking, and asks before it changes a reminder",
     ])
     expect(stopOf(33)).toBe(45)
     expect(stopOf(99)).toBe(100)
@@ -393,7 +392,7 @@ describe("filling a blank", () => {
     )
   })
 
-  test("someone Eido cannot know there leaves the area out of the rule", () => {
+  test("someone eido cannot know there leaves the area out of the rule", () => {
     const rules = rulesWith()
     expect(
       fill(rules, at("area:money", { area: "money" }), {
@@ -428,6 +427,59 @@ describe("filling a blank", () => {
     expect(say(rules, shown)).toBe(
       "Claude gets every word of documents, for this one item only, with account numbers hidden."
     )
+  })
+
+  test("moved from Claude to a model and back, it says only what the new one can be told", () => {
+    const reading = { see: 100, hide: ["numbers" as const] }
+    const rules = rulesWith([{ thing: "area:email", ...reading, act: 2 }])
+    const model = fill(rules, at("area:email"), {
+      blank: "party",
+      party: "openai",
+    })
+    expect(model.rules.lines).toEqual([
+      { party: "openai", thing: "area:email", ...reading },
+    ])
+    const sooner = fill(model.rules, model.at, { blank: "when", when: "only" })
+    expect(sooner.rules.lines).toEqual([
+      { party: "openai", thing: "area:email", ...reading, when: "only" },
+    ])
+    const other = fill(sooner.rules, sooner.at, {
+      blank: "party",
+      party: "gemini",
+    })
+    expect(other.rules.lines).toMatchObject([{ party: "gemini", when: "only" }])
+    const back = fill(other.rules, other.at, {
+      blank: "party",
+      party: "claude",
+    })
+    expect(back.rules.lines).toEqual([
+      { party: "claude", thing: "area:email", ...reading },
+    ])
+  })
+
+  test("a rule only about what Claude may do says nothing about a model", () => {
+    const rules = rulesWith([{ thing: "area:email", act: 0 }])
+    expect(
+      fill(rules, at("area:email"), { blank: "party", party: "lumo" }).rules
+        .lines
+    ).toEqual([])
+  })
+
+  test("a rule made narrower from the one on screen asks a model as that does", () => {
+    const rules: GateAccessRules = {
+      ...rulesWith(),
+      lines: [{ party: "openai", thing: "area:email", ...LINE, when: "first" }],
+    }
+    const placed = placeRule(
+      rules,
+      at("group:garden", { party: "openai" }),
+      { party: "openai", area: "email", topic: "garden" },
+      { moves: false, draws: true }
+    )
+    expect(placed?.rules.lines.at(-1)).toMatchObject({
+      thing: "group:email/garden",
+      when: "first",
+    })
   })
 
   test("how much, what is hidden and what it may do are the dials' own edits", () => {
@@ -547,21 +599,4 @@ test("looking somewhere else leaves the rule on screen where it is", () => {
     // From what Documents gives, not from the rule that was on screen.
     { thing: "group:docs/garden", see: 45 },
   ])
-})
-
-test("in a card a blank that means any is left out, and what is filled in stays", () => {
-  const short = (thing: string, hidden: Partial<GateAccessLine>) => {
-    const rules = rulesWith([{ thing, see: 100, act: 1, ...hidden }])
-    return sentenceText(
-      shortSentence(sentenceOf(rules, at(thing)), hidden.hide?.length ?? 0)
-    )
-  }
-  expect(short("area:email", { hide: ["numbers", "amounts"] })).toBe(
-    "Claude gets every word of email, with account numbers and amounts hidden, and asks before every change."
-  )
-  expect(
-    short("group:garden", { hide: ["numbers", "amounts", "contact"] })
-  ).toBe(
-    "Claude gets every word of email and documents that looks to be about Garden, with 3 kinds of detail hidden, and asks before every change."
-  )
 })

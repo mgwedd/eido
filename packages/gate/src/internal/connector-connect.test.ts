@@ -8,6 +8,7 @@ import {
   getConnectorHealth,
 } from "./connector-health"
 import { onConnectorStopped } from "./connector-stopped"
+import { manifestHash } from "./connectors"
 import type { GateRequest } from "./http"
 import { prepareRepin } from "./repin"
 import { controlHandler, dataPlaneHandler } from "./routes"
@@ -309,7 +310,7 @@ describe("POST /connectors/{name}/connected", () => {
     expect(reply).toMatchObject({ status: 403, body: { code: "forbidden" } })
     expect(stored()).toEqual({
       enabled: 0,
-      drift_json: '{"added":[],"removed":[]}',
+      drift_json: `{"added":[],"manifestHash":"${manifestHash(newer)}","removed":[]}`,
       manifest_hash: pinned,
     })
     expect(auditRows(setUp.db).at(-1)).toMatchObject({
@@ -317,7 +318,11 @@ describe("POST /connectors/{name}/connected", () => {
       action: "connector.disabled_outdated",
       target: "gmail",
     })
-    expect(prepareRepin(setUp.db, "gmail", newer).ok).toBe(true)
+    expect(
+      prepareRepin(setUp.db, "gmail", newer, {
+        manifestHash: manifestHash(newer),
+      }).ok
+    ).toBe(true)
   })
 
   it.each([

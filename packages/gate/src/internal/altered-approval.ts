@@ -5,11 +5,13 @@ import { reject } from "./approvals"
 import { append } from "./audit"
 import { hashCanonicalString, payloadHash } from "./canonical"
 import {
+  CLAIM_RELEASED,
+  endedBeforeRestore,
   intentSummary,
+  isAsApproved,
   proposeApprovedAgain,
   proposedAgain,
   recordAlteredDiscarded,
-  transitionDetail,
 } from "./intents"
 import type { MessagesSendRefusalCode } from "./messages/refusal"
 import type { Policy } from "./policy"
@@ -52,32 +54,6 @@ const STOPPED = `SELECT i.kind, i.payload_json, a.ts,
     AND e.from_state IN ('proposed', 'approved') AND e.to_state = 'failed'
     AND a.actor = 'executor' AND a.action = 'alert.hash_mismatch'`
 
-/**
- * Whether `json` is what `id` was approved with, by the owner or by their rules: its hash is the
- * one bound into the audit row of that approval, which nobody can change unseen.
- */
-export function isAsApproved(
-  db: DatabaseSync,
-  id: string,
-  json: string,
-  by: "owner" | "anyone" = "anyone"
-): boolean {
-  const hash = hashCanonicalString(json)
-  const bound = (from: "pending" | "proposed", actor: "approver" | "policy") =>
-    db
-      .prepare(
-        `SELECT 1 FROM intent_events e JOIN audit_log a ON a.seq = e.audit_seq
-         WHERE e.intent_id = ? AND a.target = e.intent_id AND a.actor = ?
-           AND a.action = 'intent.transition' AND a.detail_hash = ?`
-      )
-      .get(id, actor, transitionDetail(from, "approved", null, hash)) !==
-    undefined
-  return (
-    bound("pending", "approver") ||
-    (by === "anyone" && bound("proposed", "policy"))
-  )
-}
-
 /** What the owner approved for `id`, or why there is nothing to show for it. */
 export function approvedCopy(
   db: DatabaseSync,
@@ -101,6 +77,7 @@ export function approvedCopy(
  * Whether a call for this write may have gone out. The executor never fails an intent as altered
  * once it is claimed; this holds for rows from before that rule, and against a removed claim: the
  * log also says when the write was claimed, and a claim is given up only when nothing was sent.
+ * A restored backup does not know what ran after it was made, so there it may have too.
  */
 function mayHaveRun(db: DatabaseSync, id: string): boolean {
   const recorded = db
@@ -112,11 +89,15 @@ function mayHaveRun(db: DatabaseSync, id: string): boolean {
   const last = db
     .prepare(
       `SELECT action FROM audit_log WHERE target = ? AND actor = 'executor'
-         AND action IN ('execute.started', 'execute.refused.session_unavailable')
+         AND action IN ('execute.started', 'execute.refused.session_unavailable', '${CLAIM_RELEASED}')
        ORDER BY seq DESC LIMIT 1`
     )
     .get(id)
-  return recorded !== undefined || last?.["action"] === "execute.started"
+  return (
+    recorded !== undefined ||
+    last?.["action"] === "execute.started" ||
+    endedBeforeRestore(db, id)
+  )
 }
 
 function resentAs(db: DatabaseSync, id: string): Next | undefined {

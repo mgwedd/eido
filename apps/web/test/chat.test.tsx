@@ -8,7 +8,7 @@ import { ServerFactsProvider } from "../components/things/server-facts"
 import { clearUserCaches } from "../lib/clear-user-caches"
 import { readOpenCards } from "../lib/open-cards"
 import { withAskThreads } from "./ask-threads-stub"
-import { answered, chatReply } from "./fixtures/ask"
+import { answered, settingsAnswered } from "./fixtures/ask"
 import { listOf, rentalListed } from "./fixtures/ask-threads"
 import { needsCalendarReply, proposedOne } from "./fixtures/proposals"
 import { queued } from "./fixtures/queue"
@@ -163,14 +163,18 @@ describe("opening things", () => {
     expect(document.activeElement).toBe(card("waiting"))
   })
 
-  test("the count of what waits is in the header and on its chip", async () => {
-    await mount()
-    expect(button("1 waiting for you").textContent).toBe("1")
-    expect(
-      document.querySelector('[aria-label="Shortcuts"]')?.textContent
-    ).toContain("Waiting for you1")
-    await press("1 waiting for you")
-    expect(cards()).toEqual(["day", "waiting"])
+  test("the count of what waits stands on its shortcut, also when no card says it", async () => {
+    await mount("/?open=bills")
+    expect(cards()).toEqual(["bills"])
+    expect(document.querySelector("header")?.textContent).not.toMatch(/\d/)
+    const shortcut = document.querySelector(
+      '[aria-label="Shortcuts"] [aria-label="Waiting for you, 1"]'
+    )
+    expect(shortcut?.textContent).toBe("Waiting for you1")
+    await settle(() =>
+      shortcut?.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+    )
+    expect(cards()).toEqual(["bills", "waiting"])
   })
 
   test("the same thing again folds the older card into one line that opens it", async () => {
@@ -768,19 +772,20 @@ describe("links", () => {
   })
 })
 
-test("where core says a change is made is a link to its card, and no other address is", async () => {
+test("where core says a change is made is a link to its card", async () => {
   asks.mockResolvedValueOnce(
     Response.json({
-      ...chatReply,
+      ...settingsAnswered,
+      proposals: undefined,
       answer:
-        "Do it at Recovery (/?open=recovery). Not at (/?open=nonsense) or (/?open=waiting&intent=1).",
+        "I can't change recovery here. Do it at Recovery (/?open=recovery).",
     })
   )
   await mount()
   await send("Change my recovery code")
   const reply = container.querySelector('[aria-label="eido\'s answer"]')
-  expect(reply?.textContent).toBe(
-    "Do it at Recovery (Open). Not at (/?open=nonsense) or (/?open=waiting&intent=1)."
+  expect(reply?.querySelector("p")?.textContent).toBe(
+    "I can't change recovery here. Do it at Recovery (Open)."
   )
   expect(reply?.querySelectorAll("a")).toHaveLength(1)
   await settle(() => reply?.querySelector("a")?.click())

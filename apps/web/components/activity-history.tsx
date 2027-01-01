@@ -3,6 +3,7 @@
 import * as React from "react"
 import Link from "next/link"
 
+import { AssistantListening } from "@/components/assistant-listening"
 import { ReadProblem } from "@/components/day-section"
 import { DeedRow } from "@/components/deed-row"
 import {
@@ -16,6 +17,7 @@ import { useRead } from "@/hooks/use-read"
 import { useThingsTodos } from "@/hooks/use-things-todos"
 import { useWorkChanged } from "@/hooks/use-work-changed"
 import {
+  proposedBy,
   entryName,
   entryTitle,
   formatTimestamp,
@@ -27,14 +29,22 @@ import {
   type HistoryEntry,
   type HistoryLoad,
 } from "@/lib/activity"
-import { stepOf } from "@/lib/activity-steps"
+import { stepOf, type Asker } from "@/lib/activity-steps"
 import { thingHref } from "@/lib/things"
 
 type HistoryState =
   { status: "loading" } | Exclude<HistoryLoad, { status: "unauthenticated" }>
 
-function StepRow({ entry, last }: { entry: HistoryEntry; last: boolean }) {
-  const { text, mark, by, why } = stepOf(entry, last)
+function StepRow({
+  entry,
+  last,
+  asker,
+}: {
+  entry: HistoryEntry
+  last: boolean
+  asker: Asker | undefined
+}) {
+  const { text, mark, by, why } = stepOf(entry, last, asker)
   return (
     <li>
       <ThingRow
@@ -54,9 +64,12 @@ function StepRow({ entry, last }: { entry: HistoryEntry; last: boolean }) {
 
 function HistoryBody({
   state,
+  asker,
   onRetry,
 }: {
   state: HistoryState
+  /** Absent when the record read here does not go back to when it was asked for. */
+  asker?: Asker | undefined
   onRetry: () => void
 }) {
   if (state.status === "loading")
@@ -101,6 +114,7 @@ function HistoryBody({
             key={`${entry.at}-${String(index)}`}
             entry={entry}
             last={index === state.entries.length - 1}
+            asker={asker}
           />
         ))}
       </ol>
@@ -163,7 +177,12 @@ function ActivityHistory({ intentId }: { intentId: string }) {
           <DeedRow entry={deed} todos={todos} onUndoSettled={settled} />
         </ThingRows>
       )}
-      <HistoryBody state={history.state} onRetry={history.retry} />
+      <AssistantListening only={intentId} />
+      <HistoryBody
+        state={history.state}
+        asker={proposedBy(own)}
+        onRetry={history.retry}
+      />
       <Link
         href={thingHref("done")}
         className="inline-flex min-h-11 items-center self-start text-sm underline underline-offset-4"

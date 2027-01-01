@@ -1,5 +1,9 @@
 import type { DatabaseSync } from "node:sqlite"
-import { PASS_MANAGER_NAMES, validateGatePassCompletion } from "@eido/schemas"
+import {
+  PASS_MANAGER_NAMES,
+  validateGatePassCompletion,
+  validateGatePassRequest,
+} from "@eido/schemas"
 import type {
   GatePassPrepared,
   GatePassSaved,
@@ -7,10 +11,13 @@ import type {
   GatePassView,
   PassManager,
 } from "@eido/schemas"
+import { storeWhile } from "../connect-start"
+import { controlRefusal } from "../control-approvals"
+import type { Seen } from "../health/seen"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
-import { OwnerTableInvalid } from "../owner-table"
-import { jsonBody } from "../phone/shared"
+import { OwnerTableInvalid, SettingStale } from "../owner-table"
+import { invalid, jsonBody } from "../phone/shared"
 import type { Vault } from "../vault/vault"
 import type { WebAuthnConfig } from "../webauthn"
 import { managerOf, PassError, passTokenKey } from "./reader"
@@ -30,6 +37,8 @@ export type PassRouteState = {
   pass?: PassReaders
   /** Whether each manager's pinned command can run; one that is absent is not set up. */
   passCommands?: PassCommandStates
+  /** Keeps how the last read of each key went. */
+  seen?: Pick<Seen, "pass">
 }
 
 export type PassCommandStates = Readonly<
@@ -110,8 +119,15 @@ export async function preparePassRoute(
 ): Promise<Reply> {
   const parsed = await jsonBody(request)
   if (!parsed.ok) return parsed.reply
+  const checked = validateGatePassRequest(parsed.value)
+  if (!checked.ok)
+    return invalid(
+      "password manager settings and what they replace",
+      checked.errors
+    )
   try {
-    const prepared = passSettings.prepare(state.db, parsed.value)
+    const { settings, replaces } = checked.value
+    const prepared = passSettings.prepare(state.db, settings, replaces)
     if (switchesWithoutToken(state, prepared.value))
       return apiError(400, "invalid_request", NEEDS_TOKEN)
     const body: GatePassPrepared = {
@@ -127,6 +143,8 @@ export async function preparePassRoute(
   } catch (error) {
     if (error instanceof OwnerTableInvalid)
       return apiError(400, "invalid_request", error.message)
+    if (error instanceof SettingStale)
+      return apiError(409, "stale", error.message)
     return apiError(503, "unavailable", "the change could not be prepared")
   }
 }
@@ -178,10 +196,19 @@ export async function completePassRoute(
   } catch (error) {
     if (error instanceof OwnerTableInvalid)
       return apiError(400, "invalid_request", error.message)
-    return apiError(409, "already_decided", "the change was refused")
+    return controlRefusal(
+      error,
+      apiError(409, "already_decided", "the change was refused")
+    )
   }
   try {
-    await settleTokens(state, settings, token)
+    await settleTokens(
+      state,
+      settings,
+      token === undefined
+        ? undefined
+        : { value: token, stands: () => keepsToken(state.db, manager) }
+    )
   } catch {
     // The page reads `tokenSet` again, so the owner sees what the vault holds now.
     return apiError(503, "unavailable", "the vault did not take the change")
@@ -190,16 +217,29 @@ export async function completePassRoute(
   return { status: 200, body }
 }
 
+/** Whether the settings in force still read this manager with a stored token. */
+function keepsToken(db: DatabaseSync, manager: PassManager): boolean {
+  try {
+    const now = passSettings.approved(db)
+    return managerOf(now) === manager && now.token !== "remove"
+  } catch {
+    return false
+  }
+}
+
 /**
  * Does to the stored tokens what the settings now in force say: a new one is stored, a removed one
  * and any that another manager left are deleted, each with its session. Every step is tried, so one
- * that fails leaves no other behind; then it throws.
+ * that fails leaves no other behind; then it throws. The owner can remove the token while the steps
+ * before it run, so a new one is stored only while it still `stands`.
  */
 export async function settleTokens(
-  { vault, pass }: Pick<PassRouteState, "vault" | "pass">,
+  { vault, pass, seen }: Pick<PassRouteState, "vault" | "pass" | "seen">,
   settings: GatePassSettings,
-  token?: string
+  token?: { value: string; stands: () => boolean }
 ): Promise<void> {
+  // What a manager answered was about the settings and the token of before.
+  seen?.pass.clear()
   let failures = 0
   const attempt = (step: () => Promise<unknown> | undefined) =>
     Promise.resolve()
@@ -210,7 +250,8 @@ export async function settleTokens(
     const key = passTokenKey(other)
     const kept = other === manager && settings.token !== "remove"
     if (!kept) await attempt(() => vault?.delete(key))
-    else if (token !== undefined) await attempt(() => vault?.set(key, token))
+    else if (vault !== undefined && token !== undefined)
+      await attempt(() => storeWhile(vault, token.stands, [[key, token.value]]))
     // The next read signs in with the new token, and a removed one leaves no session behind.
     if (!kept || token !== undefined)
       await attempt(() => pass?.[other].forget())

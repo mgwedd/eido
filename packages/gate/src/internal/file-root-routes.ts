@@ -1,5 +1,6 @@
 import { validateGateFileRoots } from "@eido/schemas"
 import type { GateApiError, GateFileRoots } from "@eido/schemas"
+import { controlRefusal } from "./control-approvals"
 import { apiError } from "./http"
 import type { GateRequest, Reply } from "./http"
 import {
@@ -157,11 +158,10 @@ export async function completeFileRootsRoute(
       request: parsed.value.authorization,
     })
     return { status: 200, body: { saved: true } }
-  } catch {
-    return apiError(
-      409,
-      "already_decided",
-      "the file-roots approval was refused"
+  } catch (error) {
+    return controlRefusal(
+      error,
+      apiError(409, "already_decided", "the file-roots approval was refused")
     )
   }
 }

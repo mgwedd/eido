@@ -37,6 +37,7 @@ struct ApprovalEditor: View {
             .demoMark(session.isDemo)
             .navigationTitle("Edit")
             .navigationBarTitleDisplayMode(.inline)
+            .solidBar()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(model.isLocked ? "Close" : "Cancel", action: close).disabled(model.isSaving)
@@ -74,7 +75,7 @@ struct ApprovalEditor: View {
 
     private var retry: (title: String, run: () -> Void)? {
         guard model.refusal?.canRetry == true, model.canSave else { return nil }
-        return ("Try again", { save() })
+        return ("Retry", { save() })
     }
 
     private var foot: some View {

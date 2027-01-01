@@ -74,6 +74,8 @@ export type ModelLock = {
   builds: BuildAsset[]
   /** The id of the profile used when none is chosen. */
   defaultProfile: string
+  /** The default before it: kept where nothing was chosen and its file is on disk. */
+  formerDefaultProfile: string | undefined
   profiles: ModelProfile[]
 }
 
@@ -81,6 +83,7 @@ const HEAD_KEYS = [
   "llama_cpp_build",
   "llama_cpp_commit",
   "default_profile",
+  "former_default_profile",
 ] as const
 
 const BUILD_KEYS = ["asset", "source", "sha256"] as const
@@ -376,12 +379,22 @@ export function parseLock(text: string): ModelLock {
     throw new Error(
       `default_profile ${JSON.stringify(defaultProfile)} is not a profile in model.lock`
     )
+  const formerDefaultProfile = head.values.get("former_default_profile")
+  if (
+    formerDefaultProfile !== undefined &&
+    (formerDefaultProfile === defaultProfile ||
+      !profiles.some((p) => p.id === formerDefaultProfile))
+  )
+    throw new Error(
+      `former_default_profile ${JSON.stringify(formerDefaultProfile)} must be another profile in model.lock`
+    )
 
   return {
     llamaCppBuild: build,
     llamaCppCommit: commit,
     builds,
     defaultProfile,
+    formerDefaultProfile,
     profiles,
   }
 }
@@ -429,6 +442,24 @@ export function selectProfile(lock: ModelLock, id: string): ModelProfile {
       `unknown model profile ${JSON.stringify(id)}; the profiles are ${lock.profiles.map((p) => p.id).join(", ")}`
     )
   return profile
+}
+
+/**
+ * The profile a machine runs when none was chosen: the lock's default, unless the former default's
+ * file is already there. An update never changes the model a machine has been running. The small
+ * model is never the main one, so where one of the two is `small`, the answer is the other.
+ */
+export function unchosenProfile(
+  lock: ModelLock,
+  onDisk: (profile: ModelProfile) => boolean,
+  small?: string
+): string {
+  const former = lock.profiles.find((p) => p.id === lock.formerDefaultProfile)
+  return former !== undefined &&
+    former.id !== small &&
+    (lock.defaultProfile === small || onDisk(former))
+    ? former.id
+    : lock.defaultProfile
 }
 
 /** The one file the launcher loads for this profile. `join` is the platform's path join. */

@@ -62,18 +62,17 @@ describe("the bills card", () => {
     ])
     await page.show(<BillsCard now={NOW} />)
     expect(page.rows("Next bills and dates")).toEqual([
-      "Old invoiceHarbor Marina, 2 days overdue$412.80Paid",
-      "Slip feeHarbor Marina, Oct 26 · in 4 days$412.80Paid",
-      "Bill 4Harbor Marina, Oct 30 · in 8 days$412.80Paid",
-      "Bill 5Harbor Marina, Nov 30$412.80Paid",
+      "Old invoiceHarbor Marina, 2 d overdue$412.80Paid",
+      "Slip feeHarbor Marina, Oct 26$412.80Paid",
+      "Bill 4Harbor Marina, Oct 30$412.80Paid",
     ])
-    expect(marks()).toEqual(["stopped", "waits", "waits", "waits"])
+    expect(marks()).toEqual(["stopped", "waits", "waits"])
     expect(line()).toBe(
       "Late: Old invoice. Mon: Slip fee. Oct 30: Bill 4. Nov 30: Bill 5."
     )
     expect(page.href("Slip fee")).toBe("/?open=bills&obligation=1")
 
-    await page.press("1 more")
+    await page.press("2 more")
     expect(page.open).toHaveBeenCalledWith(
       "bills",
       { status: "open" },

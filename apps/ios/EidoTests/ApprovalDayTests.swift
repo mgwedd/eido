@@ -118,6 +118,7 @@ struct ApprovalDayTests {
         // It ends at midnight, so it is on one day.
         ("2027-01-08T03:00:00Z", "2027-01-08T05:00:00Z", "10:00 PM to 12:00 AM"),
     ])
+    @MainActor  // The view that says them is.
     func severalDays(start: String, end: String, times: String) throws {
         let day = ApprovalDay(event: try event(start, end), around: [], clock: clock)
         #expect(plain(day.blocks.first?.times) == times)

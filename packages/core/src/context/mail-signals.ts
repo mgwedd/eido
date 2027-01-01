@@ -14,7 +14,7 @@ const PHRASE: Readonly<Record<MailSignalKind, string>> = {
   mixed_script_domain: "sender domain mixes scripts",
   lookalike_domain:
     "sender domain looks like one the owner has corresponded with",
-  link_mismatch: "a link's text shows a different domain than where it goes",
+  link_mismatch: "a link may not go where its text says",
 }
 
 /** The phrases for the signals stored for one message, in the fixed signal order. */

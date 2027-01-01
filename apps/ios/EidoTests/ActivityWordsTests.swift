@@ -24,6 +24,11 @@ struct ActivityWordsTests {
         ("access.open_refused", "Refused to open access without your passkey"),
         ("push.apns_changes_sent.200", "Sent a notification about many changes in a few minutes"),
         ("push.refused_egress", "Couldn't send a notification about approvals waiting"),
+        ("mail.read.entries", "Read who the messages in a Proton Mail folder are from"),
+        ("messages.read.people.failed.busy", "Couldn't read who your open conversations are with: too many reads at once"),
+        ("routine.refused.limit", "A step of a routine did not run: it had run too often that day"),
+        ("push.apns_routine_not_run_sent.200", "Sent a notification about a routine that did not run"),
+        ("undo.refused.nothing_to_undo", "Not undone: there was nothing left to undo"),
         ("future.thing_happened", "Future thing happened"),
     ])
     func labels(action: String, words: String) {
@@ -51,6 +56,21 @@ struct ActivityWordsTests {
         #expect(issue.remedy == remedy)
         // Orange is for what waits for the owner, red for what has stopped.
         #expect(issue.state == (remedy == .sayWhether ? .waiting : .stopped))
+    }
+
+    @Test("a refusal says whether eido may not or could not", arguments: [
+        ("refused", "asks_now", "Not allowed to run"), ("refused", "root_not_allowed", "Not allowed to run"),
+        ("refused", "connector_unavailable", "Did not run"), ("failed", "not_started", "Did not run"),
+        ("failed", "not_as_written", "Did not go through"),
+    ])
+    func refusals(outcome: String, code: String, label: String) {
+        #expect(ActivityIssue(item(outcome, code)).label == label)
+    }
+
+    @Test("an email that would not have read as approved asks for plainer words")
+    func notAsWritten() {
+        #expect(ActivityIssue(item("failed", "not_as_written")).text
+            == "The email would not have read the way you approved it, so nothing was sent. Ask for it again in plainer words.")
     }
 
     @Test("a change that may have been sent never says that nothing was sent")
@@ -95,6 +115,9 @@ struct ActivityWordsTests {
         ("rejected", "gate", "closed", "Your rules no longer let this be done, so eido let it go"),
         ("rejected", "gate", "already_again", "Asked for again meanwhile, so eido let this one go"),
         ("failed", "executor", "already_again", "Asked for again meanwhile, so eido let this one go"),
+        ("proposed", "approver", "renewed", "You asked for it again"),
+        ("rejected", "gate", "lapsed_waited", "It waited too long, so eido let it go"),
+        ("failed", "gate", "lapsed_approval_old", "It could not run within a day of your approval, so eido let it go"),
     ] as [(String, String, String?, String)])
     func steps(to: String, actor: String, reason: String?, words: String) {
         let step = ActivityStep(at: "2026-05-01T10:00:00.000Z", to: to, actor: actor, reason: reason)

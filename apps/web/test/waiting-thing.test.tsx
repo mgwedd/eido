@@ -9,6 +9,7 @@ import {
   ThingTitleProvider,
   type ThingProps,
 } from "../components/things/context"
+import { forgetQueue } from "../lib/queue/api"
 import type { PendingIntent } from "../lib/today"
 import { press, ready, stubBatchGate } from "./batch-gate-stub"
 import { batchQueue } from "./fixtures/queue-batch"
@@ -76,6 +77,7 @@ async function show(
   intents: readonly PendingIntent[],
   props: Partial<ThingProps> = {}
 ) {
+  forgetQueue()
   stubBatchGate({ intents })
   await draw(props)
   await waitUntil(

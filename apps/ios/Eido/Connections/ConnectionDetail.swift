@@ -37,6 +37,9 @@ struct ConnectionDetail: View {
             .accessibilityAddTraits(.isHeader)
             if let problem = node.problem {
                 Text(verbatim: problem.step).foregroundStyle(Palette.ink)
+                if let connector, let drift = connector.pausedByChange, connector.difference == nil {
+                    ForEach(ConnectionReview.named(drift), id: \.self) { Text(verbatim: $0).modifier(Aside()) }
+                }
                 if let at = lastSync { Text(verbatim: "Last sync \(at)").modifier(Aside()) }
             } else if connector?.waitingUpdate != nil {
                 Text("It keeps working as it is. The changes start once you allow them.").foregroundStyle(Palette.ink)

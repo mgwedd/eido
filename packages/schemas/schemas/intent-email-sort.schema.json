@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EmailSortIntent",
+  "description": "Clear mail in groups with one approval. The messages are the ones on the list the gate holds under `listSha256`, exactly; mail that arrives later is on no list. The list is not in the payload because it can name thousands of messages: the hash binds it.",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "const": "email.sort"
+    },
+    "sensitivity": {
+      "type": "string",
+      "enum": ["sensitive"],
+      "maxLength": 20,
+      "description": "When 'sensitive', core's classifier flagged the text as sensitive. Inside the hashed payload."
+    },
+    "connector": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "description": "Pinned connector to run this on (gmail or proton-mail)."
+    },
+    "args": {
+      "type": "object",
+      "properties": {
+        "listSha256": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20000,
+          "description": "How many messages the list names."
+        },
+        "groups": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 30,
+          "items": {
+            "title": "EmailSortGroup",
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "description": "What the card calls the group."
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 20000
+              },
+              "change": {
+                "$ref": "mail-sort-change.schema.json"
+              }
+            },
+            "required": ["name", "count", "change"],
+            "additionalProperties": false
+          },
+          "description": "In the order of the list's groups."
+        }
+      },
+      "required": ["listSha256", "count", "groups"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["kind", "connector", "args"],
+  "additionalProperties": false
+}

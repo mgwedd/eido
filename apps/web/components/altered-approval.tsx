@@ -16,6 +16,7 @@ import { ReadProblem } from "@/components/day-section"
 import { useReachability } from "@/components/reachability"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, FlowLine } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { useRefreshOnReturn, keepShown } from "@/hooks/use-refresh-on-return"
 import { dayTimeWithin, formatDayTime } from "@/lib/activity"
 import {
@@ -25,6 +26,7 @@ import {
   failureText,
   loadAltered,
   prepareResend,
+  readFirst,
   resendNotice,
   settledNotice,
   type AlteredField,
@@ -211,12 +213,15 @@ function Choice({ intentId, onSettled }: AlteredApprovalProps) {
     setAction({ status: "busy", doing: "send" })
     const prepared = await prepareResend(altered)
     if (!prepared.ok) return failed(prepared.error)
+    const { injection, rationale } = prepared.value
     if (
-      altered.approved?.cut ||
-      prepared.value.injection !== undefined ||
+      readFirst(altered) ||
+      injection !== undefined ||
+      rationale !== undefined ||
       saysMore(prepared.value)
     ) {
-      // There is more to read than is on screen (ADR 0024): nothing is signed unseen.
+      // There is more to it than is on screen, or the gate warns of something that is not (ADR
+      // 0024): nothing is signed unseen.
       setAction({ status: "idle" })
       return open("waiting", { intent: prepared.value.intentId })
     }
@@ -271,11 +276,11 @@ function Choice({ intentId, onSettled }: AlteredApprovalProps) {
         </p>
         <NotShown />
         <div className="flex flex-wrap gap-2">
-          {view.again === undefined ? null : altered.approved?.cut ? (
-            // Too long to show whole here: it is read and signed among what waits.
+          {view.again === undefined ? null : readFirst(altered) ? (
+            // There is more to it than is on screen: it is read and signed among what waits.
             <Button
               type="button"
-              className="min-h-11 flex-1 @md:flex-none"
+              className="min-h-11 flex-1 basis-full @md:flex-none"
               disabled={busy || offline}
               aria-busy={doing === "send"}
               onClick={() => void send()}
@@ -288,7 +293,7 @@ function Choice({ intentId, onSettled }: AlteredApprovalProps) {
               type="button"
               strength="passkey"
               action={view.again}
-              className="min-h-11 flex-1 @md:flex-none"
+              className="min-h-11 flex-1 basis-full @md:flex-none"
               disabled={busy || offline}
               busy={doing === "send"}
               onConfirm={send}
@@ -297,7 +302,7 @@ function Choice({ intentId, onSettled }: AlteredApprovalProps) {
           <Button
             type="button"
             variant="outline"
-            className="min-h-11"
+            className="min-h-11 flex-1 @md:flex-none"
             disabled={busy || offline}
             aria-busy={doing === "discard"}
             onClick={() => void discard()}
@@ -307,9 +312,7 @@ function Choice({ intentId, onSettled }: AlteredApprovalProps) {
         </div>
       </Folds>
       {action.status === "failed" && (
-        <p role="alert" className="text-sm text-destructive">
-          {action.message}
-        </p>
+        <ProblemLine>{action.message}</ProblemLine>
       )}
     </section>
   )

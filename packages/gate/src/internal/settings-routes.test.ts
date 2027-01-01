@@ -26,12 +26,18 @@ import {
   prepareSettingsToolsRoute,
   settingsDataRoute,
 } from "./settings-routes"
-import { prepareSettingsTools, setSettingsTools } from "./settings-tools"
+import {
+  approvedSettingsTools,
+  prepareSettingsTools,
+  setSettingsTools,
+  settingsTools,
+} from "./settings-tools"
 import {
   getOrCreateWebSessionKeys,
   signWebSession,
   verifyWebSession,
 } from "./web-sessions"
+import { startSession } from "./sessions"
 import {
   SupervisorRequestError,
   SupervisorUnavailableError,
@@ -143,7 +149,6 @@ function supervisorWith(
 ): SupervisorClient {
   const unexpected = () => Promise.reject(new Error("unexpected call"))
   return {
-    doctor: unexpected,
     jobs: unexpected,
     start: unexpected,
     stop: unexpected,
@@ -155,6 +160,15 @@ function supervisorWith(
     writeSettings: unexpected,
     loginItem: unexpected,
     setLoginItem: unexpected,
+    update: unexpected,
+    lookForUpdate: unexpected,
+    offerUpdateAgain: unexpected,
+    updateSeen: unexpected,
+    startUpdate: unexpected,
+    setup: unexpected,
+    recordSetup: unexpected,
+    changeSettings: unexpected,
+    repair: unexpected,
   }
 }
 
@@ -329,6 +343,37 @@ describe("GET /web-session/key", () => {
     expect(
       await settingsDataRoute(request("POST", "/web-session/key"), env)
     ).toBeUndefined()
+  })
+})
+
+describe("POST /web-session/live", () => {
+  const live = async (token: unknown) =>
+    settingsDataRoute(request("POST", "/web-session/live", { token }), env)
+
+  it("invariant: says that a session has ended once its device is removed", async () => {
+    env.db
+      .prepare(
+        "INSERT INTO credentials (credential_id, public_key, sign_count, created_at) VALUES ('phone', 'k', 0, '2026-01-01T00:00:00.000Z')"
+      )
+      .run()
+    const { webSessionToken } = startSession(env.db, "phone", new Date())
+    expect(await live(webSessionToken)).toEqual({
+      status: 200,
+      body: { live: true },
+    })
+    env.db
+      .prepare("UPDATE credentials SET revoked_at = '2026-01-02T00:00:00.000Z'")
+      .run()
+    expect(await live(webSessionToken)).toEqual({
+      status: 200,
+      body: { live: false },
+    })
+  })
+
+  it("refuses a body that is not a token without repeating it", async () => {
+    const reply = await live("not a token; at all")
+    expect(reply?.status).toBe(400)
+    expect(JSON.stringify(reply?.body)).not.toContain("not a token")
   })
 })
 
@@ -582,9 +627,99 @@ describe("POST /audit/tool-call", () => {
 })
 
 describe("phone listener tool limit ceremony", () => {
+  /** A change made from the table in force, as the phone sends it. */
+  const asked = (table: unknown) => ({
+    table,
+    replaces: payloadHash(approvedSettingsTools(env.db)),
+  })
+
+  it("prepares nothing for a table made from one that is no longer in force", async () => {
+    const stale = asked({ tools: [] })
+    setSettingsTools(
+      env.db,
+      TABLE,
+      controlAuthorization(env.db, prepareSettingsTools(env.db, TABLE))
+    )
+    const waiting = () =>
+      env.db
+        .prepare(
+          "SELECT COUNT(*) AS n FROM control_approvals WHERE target = 'settings-tools' AND used_at IS NULL"
+        )
+        .get()?.["n"]
+    const before = waiting()
+    expect(
+      await prepareSettingsToolsRoute(
+        request("POST", "/permissions/tools/prepare", stale),
+        env
+      )
+    ).toEqual({
+      status: 409,
+      body: {
+        code: "stale",
+        message: "the tool limits changed since you opened them",
+      },
+    })
+    expect(waiting()).toBe(before)
+  })
+
+  it("refuses a body that does not say what it replaces", async () => {
+    const reply = await prepareSettingsToolsRoute(
+      request("POST", "/permissions/tools/prepare", { table: TABLE }),
+      env
+    )
+    expect(reply).toMatchObject({
+      status: 400,
+      body: { code: "invalid_request" },
+    })
+  })
+
+  it("refuses the signature when the table was tightened after it was prepared", async () => {
+    const both: GateSettingsTools = {
+      tools: [
+        { name: "docs", enabled: true, approval: "none" },
+        { name: "tools", enabled: true, approval: "none" },
+      ],
+    }
+    setSettingsTools(
+      env.db,
+      both,
+      controlAuthorization(env.db, prepareSettingsTools(env.db, both))
+    )
+    const prepared = validateGateSettingsToolsPrepared(
+      (
+        await prepareSettingsToolsRoute(
+          request("POST", "/permissions/tools/prepare", asked(TABLE)),
+          env
+        )
+      ).body
+    )
+    if (!prepared.ok) throw new Error(prepared.errors.join("; "))
+    const { request: authorization } = controlAuthorization(env.db, {
+      ...prepared.value,
+      payload: canonicalize(TABLE),
+    })
+    const tighter: GateSettingsTools = {
+      tools: [
+        { name: "docs", enabled: false, approval: "none" },
+        { name: "tools", enabled: true, approval: "none" },
+      ],
+    }
+    settingsTools.narrow(env.db, tighter)
+    expect(
+      await completeSettingsToolsRoute(
+        request("POST", "/permissions/tools/complete", {
+          table: TABLE,
+          authorization,
+        }),
+        { db: env.db, webAuthn: WEBAUTHN }
+      )
+    ).toMatchObject({ status: 409, body: { code: "stale" } })
+    expect(approvedSettingsTools(env.db)).toEqual(tighter)
+  })
+
   it("prepares the exact table, then stores it only with a signature over it", async () => {
     const prepared = await prepareSettingsToolsRoute(
-      request("POST", "/permissions/tools/prepare", TABLE),
+      request("POST", "/permissions/tools/prepare", asked(TABLE)),
       env
     )
     expect(prepared.status).toBe(200)
@@ -633,9 +768,15 @@ describe("phone listener tool limit ceremony", () => {
 
   it("refuses to prepare a table naming a forbidden tool and prepares nothing", async () => {
     const reply = await prepareSettingsToolsRoute(
-      request("POST", "/permissions/tools/prepare", {
-        tools: [{ name: "passkey_revoke", enabled: true, approval: "signed" }],
-      }),
+      request(
+        "POST",
+        "/permissions/tools/prepare",
+        asked({
+          tools: [
+            { name: "passkey_revoke", enabled: true, approval: "signed" },
+          ],
+        })
+      ),
       env
     )
     expect(reply).toEqual({

@@ -8,11 +8,17 @@ import { Button, buttonVariants } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { goToUnlock } from "@/components/approval-parts"
 import { ReadProblem } from "@/components/day-section"
-import { Exact } from "@/components/exact"
+import { Exact, ExactTitle } from "@/components/exact"
 import { InjectionFlag } from "@/components/injection-flag"
 import { MailSignals } from "@/components/mail-signals"
 import { ApprovalCard, type Decision } from "@/components/queue-approval"
 import { QueueBatch } from "@/components/queue-batch"
+import {
+  LapsedFold,
+  ProposeAgain,
+  RowWithAgain,
+  type AgainHandlers,
+} from "@/components/queue-lapsed"
 import { useReachability } from "@/components/reachability"
 import { usePasskeyEnrolled } from "@/hooks/use-passkey-enrolled"
 import {
@@ -20,23 +26,40 @@ import {
   useThingTitle,
   type ThingSize,
 } from "@/components/things/context"
-import { Dot, FlowLine, ThingRow, type Mark } from "@/components/things/marks"
+import {
+  Dot,
+  FlowLine,
+  RestMark,
+  ThingRow,
+  type Mark,
+} from "@/components/things/marks"
 import { OutcomeLine } from "@/components/trace-lines"
 import { UndoControl } from "@/components/undo-control"
 import { useCardKeys } from "@/hooks/use-card-keys"
 import { keepShown, useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useThingsTodos } from "@/hooks/use-things-todos"
+import { useStillFirst } from "@/hooks/use-second-press"
 import { useWorkChanged } from "@/hooks/use-work-changed"
 import { CLOSED_TEXT, ruleOf } from "@/lib/access/stop"
 import { loadAudit } from "@/lib/activity"
-import { queueBanner } from "@/lib/exec-outcome"
-import { askedText } from "@/lib/queue/acts"
+import { queueBanner, RUNNING_TEXT } from "@/lib/exec-outcome"
+import { askedBriefly, askedText } from "@/lib/queue/acts"
 import { loadQueue } from "@/lib/queue/api"
-import { canBatch as enoughToBatch } from "@/lib/queue/batch"
+import { canBatch as enoughToBatch, CLEARING_TEXT } from "@/lib/queue/batch"
 import type { Waiting } from "@/lib/queue/batch-stop"
-import { isKeyForCard, mayTakeFocus } from "@/lib/card-keys"
+import { hasFocus, isKeyForCard, mayTakeFocus } from "@/lib/card-keys"
+import {
+  canProposeAgain,
+  lapsedText,
+  type LapsedIntent,
+} from "@/lib/queue/lapsed"
 import type { ThingsTodos } from "@/lib/queue/todos"
-import { kindAction, pendingWords, type PendingIntent } from "@/lib/today"
+import {
+  describeKind,
+  kindAction,
+  pendingWords,
+  type PendingIntent,
+} from "@/lib/today"
 
 type ListState =
   | { status: "loading" }
@@ -69,6 +92,9 @@ function useQueue(held: boolean) {
                 status: "ready",
                 intents: result.value,
                 ...(result.total === undefined ? {} : { total: result.total }),
+                ...(result.lapsed === undefined
+                  ? {}
+                  : { lapsed: result.lapsed }),
               }
             : { status: "unreachable" }
         )
@@ -126,6 +152,8 @@ function outcomeOf({ intent, decision, at }: Decided): {
 } {
   if (decision.kind === "already-decided")
     return { mark: "past", text: "Already decided", alert: false }
+  if (decision.kind === "lapsed")
+    return { mark: "past", text: lapsedText(decision.why), alert: false }
   if (decision.kind === "let-go")
     return {
       mark: "stopped",
@@ -138,6 +166,12 @@ function outcomeOf({ intent, decision, at }: Decided): {
       text: decision.act.sends
         ? "Turned down. Nothing was sent."
         : "Turned down. Nothing changed.",
+      alert: false,
+    }
+  if (decision.execution === "running")
+    return {
+      mark: "past",
+      text: intent.kind === "email.sort" ? CLEARING_TEXT : RUNNING_TEXT,
       alert: false,
     }
   const banner = queueBanner(decision.execution, intent.kind)
@@ -179,6 +213,7 @@ function UndoDone({ intentId, name }: { intentId: string; name: string }) {
       executionId={intentId}
       name={name}
       projection={projection}
+      cameUp
       onSettled={settled}
       onSignedOut={goToUnlock}
     />
@@ -197,14 +232,14 @@ function DecidedRow({ item, latest }: { item: Decided; latest: boolean }) {
     <div data-decided={intent.id} className="flex flex-col gap-2 py-1.5">
       <ThingRow
         mark={<Dot mark={mark} />}
-        title={<Exact>{decision.title}</Exact>}
+        title={<ExactTitle>{decision.title}</ExactTitle>}
         detail={
           <span role={latest ? (alert ? "alert" : "status") : undefined}>
             <Exact>{text}</Exact>
           </span>
         }
       >
-        {alert ? (
+        {alert || decision.kind === "already-decided" ? (
           <Button
             variant="outline"
             className="min-h-11 @md:pointer-fine:min-h-9"
@@ -215,7 +250,7 @@ function DecidedRow({ item, latest }: { item: Decided; latest: boolean }) {
               })
             }
           >
-            See why
+            {alert ? "See why" : "What happened"}
           </Button>
         ) : null}
         {rule === undefined ? null : (
@@ -229,18 +264,29 @@ function DecidedRow({ item, latest }: { item: Decided; latest: boolean }) {
             {rule.label}
           </Link>
         )}
+        {decision.kind === "approved" &&
+        decision.execution === "running" &&
+        intent.kind === "email.sort" ? (
+          <Button
+            variant="outline"
+            className="min-h-11 @md:pointer-fine:min-h-9"
+            onClick={() => openThing("inbox")}
+          >
+            See progress
+          </Button>
+        ) : null}
         {decision.kind === "approved" && decision.execution === "executed" ? (
           <UndoDone intentId={decision.intentId} name={decision.title} />
         ) : null}
       </ThingRow>
       {latest && decision.kind === "approved" ? (
-        <FlowLine from="You" to={decision.act.to} mark={mark} />
+        <FlowLine from="You" to={decision.act.to} mark={mark} waited />
       ) : null}
     </div>
   )
 }
 
-/** One line for a waiting proposal: what it is, who asked and when. It opens in place. */
+/** One line for a waiting proposal: what it is and who asked. It opens in place. */
 function WaitingRow({
   intent,
   title,
@@ -272,7 +318,7 @@ function WaitingRow({
         <Dot mark="waits" />
         <span className="flex min-w-0 flex-1 flex-col">
           <span data-row-title className="font-medium break-words">
-            <Exact>{title}</Exact>
+            <ExactTitle>{title}</ExactTitle>
           </span>
           {detail === "" ? null : (
             <span className="text-sm break-words text-muted-foreground">
@@ -306,8 +352,8 @@ const CARD_ROWS = 5
 const DECIDED_ROWS = 3
 
 /**
- * Its title, and under it the rest with who asked and when. Once it is open, the approval under it
- * says who asked and shows the address whole.
+ * Its title, and under it the rest with who asked, and when if not today. Once it is open, the approval under it
+ * says who asked and shows the address whole, or for a reading the document and how sure eido is.
  */
 function rowWords(
   intent: PendingIntent,
@@ -319,16 +365,24 @@ function rowWords(
   const { title, address, about } = pendingWords(
     intent,
     todos,
-    read.get(intent.id)
+    read.get(intent.id),
+    kindAction
   )
   const asked = askedText(intent, now)
+  if (open && intent.kind === "confirm.field")
+    return { title: read.get(intent.id) ?? title, asked, detail: "" }
   const detail = open
     ? about
-    : [...(address === undefined ? [] : [address]), ...about, asked]
+    : [
+        ...(address === undefined ? [] : [address]),
+        ...about,
+        askedBriefly(intent, now),
+      ]
   return { title, asked, detail: detail.join(" · ") }
 }
 
 const NONE: readonly PendingIntent[] = []
+const NONE_LAPSED: readonly LapsedIntent[] = []
 
 /**
  * What waits for the owner, oldest first, one open at a time. A card holds a few rows and opens
@@ -352,12 +406,16 @@ export function QueueView({
   const [selectedId, setSelectedId] = React.useState<string | null | undefined>(
     initialId
   )
+  /** The one the owner went to; what is open else came up by itself. */
+  const [picked, setPicked] = React.useState<string | null>(initialId ?? null)
   const [decided, setDecided] = React.useState<readonly Decided[]>([])
   /** What an edit whose signature did not complete says; the proposal still waits. */
   const [notice, setNotice] = React.useState<string | null>(null)
   const [read, setRead] = React.useState<ReadonlyMap<string, string>>(
     () => new Map()
   )
+  /** Undefined shows what lapsed only when a link led to one of them. */
+  const [lapsedOpen, setLapsedOpen] = React.useState<boolean>()
   const root = React.useRef<HTMLDivElement>(null)
   /** The one shown next takes the focus, because the open one goes away with it. */
   const refocus = React.useRef(false)
@@ -369,6 +427,8 @@ export function QueueView({
           ({ id }) => !decided.some(({ intent }) => intent.id === id)
         )
       : NONE
+  const allLapsed =
+    (state.status === "ready" ? state.lapsed : undefined) ?? NONE_LAPSED
   const todos = useThingsTodos(intents, held)
   const count = intents.length
   /** The gate lists the newest; the rest come up as these are decided. */
@@ -384,16 +444,29 @@ export function QueueView({
         : `${String(total)} waiting for you`
   )
 
-  // The one a link named, or the one open when they left, is no longer waiting: say so before
-  // another stands in its place.
+  const full = size === "full"
+  // The one a link named, or the one open when they left, lapsed: its row below says why, and in
+  // a card nothing else opens above it.
+  const named = intents.some((intent) => intent.id === selectedId)
+    ? undefined
+    : allLapsed.find((item) => item.id === selectedId)
+  // It is no longer waiting for another reason: say so before another stands in its place.
   const gone =
     typeof selectedId === "string" &&
     state.status === "ready" &&
+    named === undefined &&
     !intents.some((intent) => intent.id === selectedId)
   const selected =
-    selectedId === null
+    selectedId === null || (named !== undefined && !full)
       ? undefined
       : (intents.find((intent) => intent.id === selectedId) ?? intents[0])
+  const stillFirst = useStillFirst(
+    state.status !== "ready"
+      ? undefined
+      : batching
+        ? null
+        : (selected?.id ?? null)
+  )
   const readAgain = () => {
     if (selected !== undefined) setSelectedId(selected.id)
     refresh()
@@ -401,6 +474,7 @@ export function QueueView({
   useRefreshOnReturn(
     () => {
       setDecided([])
+      setLapsedOpen((open) => open || undefined)
       readAgain()
     },
     { paused: held }
@@ -427,6 +501,7 @@ export function QueueView({
         root.current
           ?.querySelector("article")
           ?.contains(document.activeElement) === true
+      setPicked(intents[next]?.id ?? null)
       setSelectedId(intents[next]?.id)
     } else if (
       event.key === "Escape" &&
@@ -469,11 +544,15 @@ export function QueueView({
       : undefined
 
   const decide = (intent: PendingIntent, decision: Decision) => {
-    refocus.current = true
+    // One can lapse as it opens, which is nothing the owner did: then the focus moves only from here.
+    refocus.current =
+      decision.kind !== "lapsed" ||
+      (root.current !== null && hasFocus(root.current))
     setNotice(null)
     // A payload that holds only a to-do's id has no name for it; the row has the one Things gave.
     const title =
-      decision.title === kindAction(intent.kind)
+      decision.title === kindAction(intent.kind) ||
+      decision.title === describeKind(intent.kind)
         ? rowWords(intent, now, todos, read).title
         : decision.title
     setDecided((current) => [
@@ -482,19 +561,43 @@ export function QueueView({
     ])
     remove(intent.id)
     changed()
+    setPicked(null)
     setSelectedId(nextAfter(intent.id))
   }
 
   const replaced = (id: string, text: string) => {
     pendingRefocusId.current = id
     setNotice(text)
+    setPicked(null)
     setSelectedId(id)
     reload()
     changed()
   }
 
+  /** What a lapsed one leaves behind here goes, since another proposal took its place. */
+  const forget = (id: string) =>
+    setDecided((current) =>
+      current.filter(
+        ({ decision }) => decision.kind !== "lapsed" || decision.intentId !== id
+      )
+    )
+  const againFor = (id: string): AgainHandlers => ({
+    onProposed: (intentId) => {
+      forget(id)
+      replaced(intentId, "Proposed again.")
+    },
+    onOver: (why) => {
+      forget(id)
+      refocus.current = true
+      setNotice(why)
+      refresh()
+      changed()
+    },
+  })
+
   const skip = (id: string) => {
     refocus.current = true
+    setPicked(null)
     setSelectedId(nextAfter(id))
   }
 
@@ -510,7 +613,13 @@ export function QueueView({
     changed()
   }
 
-  const full = size === "full"
+  // One that lapsed just now stands where it waited, not in the fold too.
+  const lapsed = allLapsed.filter(
+    ({ id }) =>
+      !decided.some(
+        ({ decision }) => decision.kind === "lapsed" && decision.intentId === id
+      )
+  )
   const rows = [
     ...intents
       .filter(
@@ -526,6 +635,14 @@ export function QueueView({
   const listed = rows.filter(({ item }) => item === undefined).length
   const hidden = full ? 0 : total - listed
   const latest = decided.at(-1)
+  const lapsedAgain = (decision: Decision) =>
+    decision.kind === "lapsed" && canProposeAgain(decision.why) ? (
+      <ProposeAgain
+        intentId={decision.intentId}
+        title={decision.title}
+        {...againFor(decision.intentId)}
+      />
+    ) : null
 
   return (
     <div
@@ -550,13 +667,11 @@ export function QueueView({
         />
       ) : null}
       {notice !== null ? (
-        <OutcomeLine role="status" icon={<CircleAlert />}>
-          {notice}
-        </OutcomeLine>
+        <OutcomeLine icon={<CircleAlert />}>{notice}</OutcomeLine>
       ) : null}
       {gone && !batching ? (
         <div className="flex flex-wrap items-center gap-x-3">
-          <OutcomeLine role="status" icon={<CircleAlert />}>
+          <OutcomeLine icon={<CircleAlert />}>
             That one is no longer waiting.
           </OutcomeLine>
           <Button
@@ -569,7 +684,7 @@ export function QueueView({
         </div>
       ) : null}
       {offline && count > 0 ? (
-        <OutcomeLine role="status" icon={<CircleAlert />}>
+        <OutcomeLine icon={<CircleAlert />}>
           Can&apos;t reach your Mac, so nothing here can be approved. This is
           from {clock(now)}.
         </OutcomeLine>
@@ -609,7 +724,11 @@ export function QueueView({
                   key={intent.id}
                   className="min-w-0 @3xl:in-data-full:col-start-1"
                 >
-                  <DecidedRow item={item} latest={item === latest} />
+                  <RowWithAgain
+                    row={<DecidedRow item={item} latest={item === latest} />}
+                  >
+                    {lapsedAgain(item.decision)}
+                  </RowWithAgain>
                 </li>
               )
             const open = intent === selected
@@ -627,6 +746,7 @@ export function QueueView({
                     open={open}
                     staysOpen={full}
                     onToggle={() => {
+                      setPicked(intent.id)
                       if (!open) setSelectedId(intent.id)
                       else if (!full) setSelectedId(null)
                     }}
@@ -640,6 +760,11 @@ export function QueueView({
                       asked={words.asked}
                       todos={todos}
                       size={size}
+                      cameUp={
+                        gone ||
+                        named !== undefined ||
+                        (!stillFirst && intent.id !== picked)
+                      }
                       passkeyEnrolled={passkeyEnrolled !== false}
                       isKey={isKey}
                       onTitle={(title) =>
@@ -665,10 +790,16 @@ export function QueueView({
         </p>
       ) : null}
       {state.status === "ready" && count === 0 && !batching ? (
-        <div ref={clearMessage} tabIndex={-1} className="outline-none">
+        <div
+          ref={clearMessage}
+          tabIndex={-1}
+          className="flex items-center gap-3 outline-none"
+        >
           <p role="status" className="sr-only">
             Nothing is waiting
           </p>
+          {/* After a decision its own row says how it ended. */}
+          {rows.length === 0 ? <RestMark /> : null}
           <Button
             variant="ghost"
             className="-ml-3 min-h-11 text-muted-foreground"
@@ -709,6 +840,16 @@ export function QueueView({
             </Button>
           ) : null}
         </div>
+      ) : null}
+      {lapsed.length > 0 && !batching ? (
+        <LapsedFold
+          items={lapsed}
+          namedId={named?.id}
+          now={now}
+          open={lapsedOpen ?? named !== undefined}
+          onOpenChange={setLapsedOpen}
+          againFor={againFor}
+        />
       ) : null}
     </div>
   )

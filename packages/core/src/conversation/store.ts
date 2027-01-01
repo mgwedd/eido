@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
-import type { AskRoute } from "@eido/schemas"
+import { validateAskReader } from "@eido/schemas"
+import type { AskReader, AskRoute } from "@eido/schemas"
 import { writeQueueFor } from "../db/write-queue"
 import { deriveDigestFingerprint, fingerprintTurns } from "./fingerprint"
 import type { SummaryStart } from "./compact"
+import { TURN_IN_USE_SQL, isLeftOut } from "./left-out"
 import {
+  dropPassages,
   ensureIndex,
   indexTurn,
   replaceDigestPassages,
@@ -36,14 +39,26 @@ export interface ConversationStore {
   /** The conversation's row, or undefined when it does not exist. */
   getConversation(conversationId: string): ConversationInfo | undefined
   /**
-   * Add a raw turn, once. It is never edited or deleted. Creates the conversation on its first
-   * turn. An assistant turn may carry the `route` Ask took.
+   * Add a raw turn, once. It is never edited, and deleted only as an answer that cites a text that
+   * was removed or edited. Creates the conversation on its first turn. An assistant turn may carry
+   * the `route` Ask took, who wrote it and who else was sent items for it. `documents` are the ids of
+   * what an answer cites: one that cites a text that was removed or edited while it was written is
+   * refused, and nothing is stored.
    */
-  appendTurn(conversationId: string, turn: RawTurn): Promise<void>
+  appendTurn(
+    conversationId: string,
+    turn: RawTurn,
+    documents?: readonly string[]
+  ): Promise<void>
   /** Whether a turn with this id is stored, in any conversation. */
   hasTurn(turnId: string): boolean
-  /** The raw turns of a conversation in order; empty when it does not exist. */
+  /**
+   * The raw turns of a conversation in order; empty when it does not exist. This is the transcript
+   * the owner reads. A prompt or a digest takes `turnsForModel`.
+   */
   getTurns(conversationId: string): RawTurn[]
+  /** The turns a model may read: the transcript without those left out (`leaveOutTurns`). */
+  turnsForModel(conversationId: string): RawTurn[]
   /**
    * The owner's own turns (role `user`) across every conversation, oldest first, strictly after
    * `since` when given. A turn at exactly `since` is cleared with the rest of that moment's history.
@@ -55,14 +70,18 @@ export interface ConversationStore {
   leaningsResetAt(): string | undefined
   /** Count leanings again from `at` (ISO 8601). No turn is deleted. */
   resetLeanings(at: string): Promise<void>
-  /** Fingerprint of the raw turns (#48), or undefined for an unknown conversation. */
+  /** Fingerprint of the turns for the model (#48), or undefined when there are none. */
   fingerprint(conversationId: string): string | undefined
-  /** Best first. */
+  /** Best first. A turn that was left out is never found. */
   searchConversations(query: string, opts?: SearchOptions): SearchHit[]
+  /** Brings the search index in line after texts were removed, with the answers that cite them. */
+  refreshIndex(): void
   /**
    * Store the final compaction of `turns` as the conversation's digest, replacing the old one
    * and its index entry. `parentRawFingerprint` is the fingerprint of the turns it summarized;
    * `start` is the model's summary of them before references were appended, and their count.
+   * Undefined, with nothing stored, when one of those turns was removed or left out while it was
+   * written.
    */
   putDigest(
     conversationId: string,
@@ -70,14 +89,19 @@ export interface ConversationStore {
     parentRawFingerprint: string,
     createdAt: string,
     start: SummaryStart
-  ): Promise<ConversationDigest>
+  ): Promise<ConversationDigest | undefined>
   getConversationDigest(conversationId: string): ConversationDigest | undefined
   /** The stored digest's summary and turn count, for the next build to fold new turns into. */
   digestStart(conversationId: string): SummaryStart | undefined
   /** Digests matching `query`, best first, one per conversation, with their parent link. */
   retrieveContext(query: string, opts?: { limit?: number }): ContextHit[]
-  /** Idle for at least `ttlMinutes` at `now`, and no digest of its current raw transcript. */
+  /** Idle for at least `ttlMinutes` at `now`, and no digest of its current turns for the model. */
   dueForDigest(now: Date, ttlMinutes: number): string[]
+  /**
+   * Takes out of the search index what `leaveOutTurns` left out. Called after its transaction has
+   * committed. Safe to repeat, and opening the store does the same after a stop in between.
+   */
+  dropLeftOut(): void
   /** The tag of `sourceRef` in this conversation: the existing one, or the next unused `M<n>`. */
   allocateSourceTag(conversationId: string, sourceRef: string): Promise<string>
   resolveSourceTag(conversationId: string, tag: string): string | undefined
@@ -107,8 +131,22 @@ const ROUTES = [
   "chat",
 ] as const satisfies readonly AskRoute[]
 
+function reader(value: unknown): AskReader[] {
+  const checked = validateAskReader(value)
+  return checked.ok ? [checked.value] : []
+}
+
+/** The readers a column holds, one or a list of them. */
+function readReaders(json: unknown): AskReader[] {
+  if (typeof json !== "string") return []
+  const parsed: unknown = JSON.parse(json)
+  return Array.isArray(parsed) ? parsed.flatMap(reader) : reader(parsed)
+}
+
 function toTurn(row: Record<string, unknown>): RawTurn {
   const route = ROUTES.find((r) => r === row["route"])
+  const [readBy] = readReaders(row["read_by_json"])
+  const alsoAsked = readReaders(row["also_asked_json"])
   return {
     id: String(row["id"]),
     role: row["role"] === "assistant" ? "assistant" : "user",
@@ -116,10 +154,13 @@ function toTurn(row: Record<string, unknown>): RawTurn {
     at: String(row["at"]),
     sources: readSources(String(row["sources_json"])),
     ...(route === undefined ? {} : { route }),
+    ...(readBy === undefined ? {} : { readBy }),
+    ...(alsoAsked.length === 0 ? {} : { alsoAsked }),
   }
 }
 
-const TURN_COLUMNS = "id, role, text, at, sources_json, route"
+const TURN_COLUMNS =
+  "id, role, text, at, sources_json, route, read_by_json, also_asked_json"
 
 function toConversation(row: Record<string, unknown>): ConversationInfo {
   const collectionId = row["collection_id"]
@@ -161,6 +202,32 @@ function transaction<T>(db: DatabaseSync, work: () => T): Promise<T> {
   })
 }
 
+/** Whether an answer cites a text that is gone, or `documents` holds an earlier version of one. */
+function citesRemovedText(
+  db: DatabaseSync,
+  conversationId: string,
+  tags: readonly string[],
+  documents: readonly string[]
+): boolean {
+  return (
+    db
+      .prepare(
+        `SELECT 1 FROM conversation_source_tags t
+         JOIN document_heads h ON h.source = 'messages' AND h.source_ref = t.source_ref
+         WHERE t.conversation_id = ? AND t.tag IN (SELECT value FROM json_each(?))
+           AND h.sha256 IS NULL
+         UNION ALL
+         SELECT 1 FROM documents d
+         JOIN document_heads h ON h.source = d.source AND h.source_ref = d.source_ref
+         WHERE d.source = 'messages' AND d.sha256 IN (SELECT value FROM json_each(?))
+           AND h.sha256 IS NOT d.sha256
+         LIMIT 1`
+      )
+      .get(conversationId, JSON.stringify(tags), JSON.stringify(documents)) !==
+    undefined
+  )
+}
+
 export function createConversationStore(
   deps: ConversationStoreDeps
 ): ConversationStore {
@@ -170,6 +237,15 @@ export function createConversationStore(
     return db
       .prepare(
         `SELECT ${TURN_COLUMNS} FROM conversation_turns WHERE conversation_id = ? ORDER BY seq`
+      )
+      .all(conversationId)
+      .map(toTurn)
+  }
+
+  function turnsForModel(conversationId: string): RawTurn[] {
+    return db
+      .prepare(
+        `SELECT ${TURN_COLUMNS} FROM conversation_turns WHERE conversation_id = ? AND ${TURN_IN_USE_SQL} ORDER BY seq`
       )
       .all(conversationId)
       .map(toTurn)
@@ -187,30 +263,32 @@ export function createConversationStore(
   }
 
   function fingerprint(conversationId: string): string | undefined {
-    const turns = getTurns(conversationId)
+    const turns = turnsForModel(conversationId)
     return turns.length === 0 ? undefined : fingerprintTurns(turns)
   }
 
-  ensureIndex(index, {
-    turns: db
-      .prepare(
-        "SELECT conversation_id, id, seq, text FROM conversation_turns ORDER BY conversation_id, seq"
-      )
-      .all()
-      .map((r) => ({
-        conversationId: String(r["conversation_id"]),
-        turnId: String(r["id"]),
-        seq: Number(r["seq"]),
-        text: String(r["text"]),
-      })),
-    digests: db
-      .prepare("SELECT conversation_id, text FROM conversation_digests")
-      .all()
-      .map((r) => ({
-        conversationId: String(r["conversation_id"]),
-        text: String(r["text"]),
-      })),
-  })
+  const refreshIndex = (): void =>
+    ensureIndex(index, {
+      turns: db
+        .prepare(
+          `SELECT conversation_id, id, seq, text FROM conversation_turns WHERE ${TURN_IN_USE_SQL} ORDER BY conversation_id, seq`
+        )
+        .all()
+        .map((r) => ({
+          conversationId: String(r["conversation_id"]),
+          turnId: String(r["id"]),
+          seq: Number(r["seq"]),
+          text: String(r["text"]),
+        })),
+      digests: db
+        .prepare("SELECT conversation_id, text FROM conversation_digests")
+        .all()
+        .map((r) => ({
+          conversationId: String(r["conversation_id"]),
+          text: String(r["text"]),
+        })),
+    })
+  refreshIndex()
 
   function getConversation(
     conversationId: string
@@ -261,11 +339,13 @@ export function createConversationStore(
 
     getConversation,
 
-    async appendTurn(conversationId, turn) {
+    async appendTurn(conversationId, turn, documents = []) {
       if (Number.isNaN(Date.parse(turn.at))) {
         throw new RangeError("a turn's `at` must be an ISO 8601 timestamp")
       }
       const seq = await transaction(db, () => {
+        if (citesRemovedText(db, conversationId, turn.sources, documents))
+          throw new Error("a cited text was removed while it was read")
         const stamp = now().toISOString()
         db.prepare(
           "INSERT OR IGNORE INTO conversations (id, created_at, last_activity_at) VALUES (?, ?, ?)"
@@ -278,7 +358,7 @@ export function createConversationStore(
             .get(conversationId)?.["next"] ?? 0
         )
         db.prepare(
-          "INSERT INTO conversation_turns (id, conversation_id, seq, role, text, at, sources_json, route) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+          "INSERT INTO conversation_turns (id, conversation_id, seq, role, text, at, sources_json, route, read_by_json, also_asked_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         ).run(
           turn.id,
           conversationId,
@@ -287,13 +367,17 @@ export function createConversationStore(
           turn.text,
           turn.at,
           JSON.stringify(turn.sources),
-          turn.route ?? null
+          turn.route ?? null,
+          turn.readBy === undefined ? null : JSON.stringify(turn.readBy),
+          turn.alsoAsked === undefined ? null : JSON.stringify(turn.alsoAsked)
         )
         db.prepare(
           "UPDATE conversations SET last_activity_at = ? WHERE id = ?"
         ).run(stamp, conversationId)
         return next
       })
+      // The memory it was written with can be gone before it is stored.
+      if (isLeftOut(db, turn.id)) return
       indexTurn(index, {
         conversationId,
         turnId: turn.id,
@@ -311,6 +395,7 @@ export function createConversationStore(
     },
 
     getTurns,
+    turnsForModel,
     fingerprint,
 
     userTurnsSince(since) {
@@ -339,8 +424,16 @@ export function createConversationStore(
       })
     },
 
+    refreshIndex,
+
     searchConversations(query, opts) {
-      return searchIndex(index, query, opts)
+      // The index is a file of its own, so it can be behind the database: a write to it that failed
+      // must not bring back what the owner had left out.
+      return searchIndex(index, query, opts).filter((hit) =>
+        hit.turnId === undefined
+          ? getConversationDigest(hit.conversationId) !== undefined
+          : !isLeftOut(db, hit.turnId)
+      )
     },
 
     async putDigest(
@@ -357,7 +450,12 @@ export function createConversationStore(
         text,
         createdAt,
       }
-      await transaction(db, () => {
+      const stored = await transaction(db, () => {
+        const covered = turnsForModel(conversationId).slice(
+          0,
+          start.coveredTurns
+        )
+        if (fingerprintTurns(covered) !== parentRawFingerprint) return false
         db.prepare(
           "DELETE FROM conversation_digests WHERE conversation_id = ?"
         ).run(conversationId)
@@ -372,8 +470,15 @@ export function createConversationStore(
           start.summary,
           start.coveredTurns
         )
+        return true
       })
-      replaceDigestPassages(index, conversationId, text)
+      if (!stored) return undefined
+      // As it is stored now: it can be gone again.
+      replaceDigestPassages(
+        index,
+        conversationId,
+        getConversationDigest(conversationId)?.text
+      )
       return digest
     },
 
@@ -420,6 +525,20 @@ export function createConversationStore(
           (id) =>
             getConversationDigest(id)?.parentRawFingerprint !== fingerprint(id)
         )
+    },
+
+    dropLeftOut() {
+      dropPassages(
+        index,
+        db
+          .prepare("SELECT turn_id FROM conversation_turns_left_out")
+          .all()
+          .map((row) => String(row["turn_id"])),
+        db
+          .prepare("SELECT conversation_id FROM conversation_digests")
+          .all()
+          .map((row) => String(row["conversation_id"]))
+      )
     },
 
     allocateSourceTag(conversationId, sourceRef) {

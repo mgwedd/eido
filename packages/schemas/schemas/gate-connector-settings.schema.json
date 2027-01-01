@@ -67,6 +67,7 @@
           },
           "clientIdConfigured": { "type": "boolean" },
           "drift": {
+            "description": "Present on a connector the gate turned off because its pin no longer fits: the names of the tools that come and go. Empty when only a host, a route or a limit changed; update lists everything.",
             "type": "object",
             "properties": {
               "added": {
@@ -84,7 +85,7 @@
             "additionalProperties": false
           },
           "update": {
-            "description": "Present when eido's reviewed manifest is newer than the pin and could replace it now: what a signed re-pin would add to and take from what the connector may do, a line each (manifestFacts). A connector that is on keeps running on its pin until the owner signs. One that `drift` turned off stays off until then, and these lines are its whole difference where `drift` has only the names of tools.",
+            "description": "Present when eido's reviewed manifest is newer than the pin and can replace it: everything a signed re-pin would add to and take from what the connector may do, a line each (manifestFacts). A connector that is on keeps running on its pin until the owner signs; one with drift stays off until then.",
             "type": "object",
             "properties": {
               "manifestHash": {

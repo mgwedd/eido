@@ -12,6 +12,8 @@ import {
   routeRequestContent,
 } from "./route"
 
+const TODAY = "Today is Saturday, 2030-06-01."
+
 describe("parseRoute", () => {
   test("a search route carries its plan, with terms trimmed", () => {
     expect(
@@ -77,8 +79,8 @@ describe("ROUTE_SCHEMA", () => {
 
 describe("routeContent", () => {
   test("gives the date the plan's relative dates resolve against", () => {
-    expect(routeContent("2030-06-01", "hi")).toBe(
-      "Today is 2030-06-01.\nMessage: hi"
+    expect(routeContent(TODAY, "hi")).toBe(
+      "Today is Saturday, 2030-06-01.\nMessage: hi"
     )
   })
 })
@@ -161,23 +163,30 @@ describe("routeRequestContent", () => {
   const fixedTokens =
     estimateTokens(ROUTE_SYSTEM, CHARS) +
     estimateTokens(JSON.stringify(ROUTE_SCHEMA), CHARS) +
-    estimateTokens(routeContent("2030-06-01", MESSAGE), CHARS)
+    estimateTokens(routeContent(TODAY, MESSAGE), CHARS)
 
   test("no history is the plain message content", () => {
     expect(
-      routeRequestContent("2030-06-01", MESSAGE, undefined, 40_000, CHARS)
-    ).toBe("Today is 2030-06-01.\nMessage: what about last week?")
+      routeRequestContent(TODAY, MESSAGE, undefined, 40_000, CHARS, "Etc/UTC")
+    ).toBe("Today is Saturday, 2030-06-01.\nMessage: what about last week?")
   })
 
   test("history with no turns and no digest is the plain message content too", () => {
     expect(
-      routeRequestContent("2030-06-01", MESSAGE, { turns: [] }, 40_000, CHARS)
-    ).toBe("Today is 2030-06-01.\nMessage: what about last week?")
+      routeRequestContent(
+        TODAY,
+        MESSAGE,
+        { turns: [] },
+        40_000,
+        CHARS,
+        "Etc/UTC"
+      )
+    ).toBe("Today is Saturday, 2030-06-01.\nMessage: what about last week?")
   })
 
   test("prior turns, the digest and the message are laid out in order, model text fenced", () => {
     const content = routeRequestContent(
-      "2030-06-01",
+      TODAY,
       MESSAGE,
       {
         turns: [
@@ -194,7 +203,8 @@ describe("routeRequestContent", () => {
         digest: "Earlier: talked about invoices.",
       },
       40_000,
-      CHARS
+      CHARS,
+      "Etc/UTC"
     )
     expect(render(content)).toBe(
       [
@@ -204,13 +214,13 @@ describe("routeRequestContent", () => {
         '</material id="00000000000000000000000000000000">',
         "",
         "Conversation so far:",
-        "[user 2030-05-11T09:00:00Z] any invoices?",
-        "[assistant 2030-05-12T09:00:00Z route=search]",
+        "[user Sat, May 11, 2030, 9:00 AM] any invoices?",
+        "[assistant Sun, May 12, 2030, 9:00 AM route=search]",
         '<material id="00000000000000000000000000000000" source="assistant">',
         "Two found.",
         '</material id="00000000000000000000000000000000">',
         "",
-        "Today is 2030-06-01.",
+        TODAY,
         "Message: what about last week?",
       ].join("\n")
     )
@@ -218,7 +228,7 @@ describe("routeRequestContent", () => {
 
   test("an assistant turn from before routes carries no route label", () => {
     const content = routeRequestContent(
-      "2030-06-01",
+      TODAY,
       MESSAGE,
       {
         turns: [
@@ -232,16 +242,19 @@ describe("routeRequestContent", () => {
         ],
       },
       40_000,
-      CHARS
+      CHARS,
+      "Etc/UTC"
     )
-    expect(render(content)).toContain("[assistant 2030-05-12T09:00:00Z]\n")
+    expect(render(content)).toContain(
+      "[assistant Sun, May 12, 2030, 9:00 AM]\n"
+    )
   })
 
   test("the raw window is a quarter of the budget: the newest turns stay, the oldest are dropped", () => {
     // Four turns of about 2000 tokens fit in a quarter (10 000 tokens); a fifth would not.
     const turns = [1, 2, 3, 4, 5, 6].map(bigTurn)
     const text = render(
-      routeRequestContent("2030-06-01", MESSAGE, { turns }, 40_000, CHARS)
+      routeRequestContent(TODAY, MESSAGE, { turns }, 40_000, CHARS, "Etc/UTC")
     )
     expect(
       [1, 2, 3, 4, 5, 6].filter((n) => text.includes(`TURN${String(n)}-`))
@@ -251,11 +264,12 @@ describe("routeRequestContent", () => {
   test("a digest larger than a quarter of the budget is left out; the raw turns stay", () => {
     const text = render(
       routeRequestContent(
-        "2030-06-01",
+        TODAY,
         MESSAGE,
         { turns: [bigTurn(1)], digest: `DIGEST-${"y".repeat(31_000)}` },
         40_000,
-        CHARS
+        CHARS,
+        "Etc/UTC"
       )
     )
     expect(text).not.toContain("DIGEST-")
@@ -265,14 +279,15 @@ describe("routeRequestContent", () => {
   test("a digest that fits is kept beside a full raw window", () => {
     const text = render(
       routeRequestContent(
-        "2030-06-01",
+        TODAY,
         MESSAGE,
         {
           turns: [1, 2, 3, 4].map(bigTurn),
           digest: `DIGEST-${"y".repeat(2000)}`,
         },
         40_000,
-        CHARS
+        CHARS,
+        "Etc/UTC"
       )
     )
     expect(text).toContain("DIGEST-")
@@ -282,32 +297,35 @@ describe("routeRequestContent", () => {
   test("history never crowds out the message: with no room past the fixed part it is the plain content", () => {
     expect(
       routeRequestContent(
-        "2030-06-01",
+        TODAY,
         MESSAGE,
         { turns: [userTurn(1, "any invoices?")], digest: "A digest." },
         fixedTokens + 3,
-        CHARS
+        CHARS,
+        "Etc/UTC"
       )
-    ).toBe("Today is 2030-06-01.\nMessage: what about last week?")
+    ).toBe("Today is Saturday, 2030-06-01.\nMessage: what about last week?")
   })
 
   test("a message that does not fit the budget returns null, with or without history", () => {
     expect(
       routeRequestContent(
-        "2030-06-01",
+        TODAY,
         MESSAGE,
         { turns: [userTurn(1, "any invoices?")] },
         fixedTokens - 1,
-        CHARS
+        CHARS,
+        "Etc/UTC"
       )
     ).toBeNull()
     expect(
       routeRequestContent(
-        "2030-06-01",
+        TODAY,
         MESSAGE,
         undefined,
         fixedTokens - 1,
-        CHARS
+        CHARS,
+        "Etc/UTC"
       )
     ).toBeNull()
   })

@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { afterEach, beforeEach, expect, test } from "vitest"
 import { ledgerFixture, sha } from "../ledger/ledger.test-support"
-import { archivableCounts, archiveBatch } from "./archive"
+import { archiveBatch, archiveBatches, archiveIdsHash } from "./archive"
 import { letters, ME, SECOND } from "./mail.test-support"
 import type { Letter } from "./mail.test-support"
 
@@ -38,15 +38,27 @@ test("names only this sender's mail that is in the Gmail inbox, newest first", (
     ],
     left: 0,
   })
-  expect(archivableCounts(db, [NEWS, NEWS, "nobody@example.invalid"])).toEqual(
-    new Map([[NEWS, 2]])
+  const batches = archiveBatches(db, [
+    NEWS,
+    NEWS,
+    "Ada@example.invalid",
+    "nobody@example.invalid",
+  ])
+  expect(batches).toEqual(
+    new Map([
+      [NEWS, archiveBatch(db, NEWS)],
+      [
+        "ada@example.invalid",
+        { messages: [{ messageId: "other", sha256: sha("other") }], left: 0 },
+      ],
+    ])
   )
 })
 
 test("a sender with Proton mail only has nothing to archive", () => {
   store({ id: "p", from: NEWS, source: "proton", inbox: "read" })
   expect(archiveBatch(db, NEWS)).toEqual({ messages: [], left: 0 })
-  expect(archivableCounts(db, [NEWS])).toEqual(new Map())
+  expect(archiveBatches(db, [NEWS])).toEqual(new Map())
 })
 
 test("covers the 50 newest and counts the rest", () => {
@@ -71,5 +83,9 @@ test("one archive holds the mail of one account, the one with the newest", () =>
     { id: "c", from: NEWS, inbox: "read", day: "2030-01-03" }
   )
   expect(ids(NEWS)).toEqual(["c", "a"])
+  // Sorted, so the gate's order does not matter: SHA-256 of ["a","c"].
+  expect(archiveIdsHash(archiveBatch(db, NEWS))).toBe(
+    "87494a1b580146b76dc4a0a3dba956cf3dc59c5a1d1e55bc177a29f47beb0c81"
+  )
   expect(archiveBatch(db, NEWS).left).toBe(1)
 })

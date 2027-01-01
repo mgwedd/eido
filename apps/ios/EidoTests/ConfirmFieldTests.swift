@@ -18,6 +18,7 @@ private let shownValues: [(String, String, String)] = [
 struct ConfirmFieldTests {
     private static let english = Locale(identifier: "en_US")
     private static let confirmPath = "/api/core/extractions/42/confirm"
+    private static let tapPath = "/api/gate/intents/tap"
     private static let decisionPath = "/api/gate/approvals/edit-1/decision"
 
     private func payload(_ field: String, _ value: String, kind: String = "confirm.field") -> String {
@@ -36,7 +37,9 @@ struct ConfirmFieldTests {
         _ name: String, _ value: String, server: EditServer, signer: SoftwareSigner = SoftwareSigner(hasKey: true),
         confirm: String? = "tap"
     ) throws -> ConfirmFieldModel {
-        let approval = try editChecked(payload(name, value), confirm: confirm)
+        let text = payload(name, value)
+        let approval = try editChecked(text, confirm: confirm)
+        server.hold(text, confirm: confirm)
         return ConfirmFieldModel(
             session: try editSession(server.transport, signer: signer), approval: approval,
             field: try #require(ConfirmField(approval)))
@@ -72,22 +75,24 @@ struct ConfirmFieldTests {
         #expect(field.documentId == "doc-1")
     }
 
-    @Test("no other kind of proposal can be confirmed without Face ID")
+    @Test("no other kind of proposal is read as one")
     func otherKind() throws {
         #expect(ConfirmField(try editChecked(payload("amount", amountRead, kind: "email.send"))) == nil)
     }
 
     // MARK: Confirming
 
-    @Test("confirming sends back what was shown first, then closes the card, and signs nothing")
+    @Test("confirming sends back what was shown, then closes the card by the hash of it, and signs nothing")
     func confirms() async throws {
         let server = EditServer()
         let signer = SoftwareSigner(hasKey: true)
         let model = try openModel("amount", amountRead, server: server, signer: signer)
         #expect(await model.confirm())
-        #expect(server.writes.map(\.path) == [Self.confirmPath, Self.decisionPath])
+        #expect(server.writes.map(\.path) == [Self.confirmPath, Self.tapPath])
         #expect(try server.writes.first?.body == editJSON(#"{"field":"amount","shown":\#(amountRead)}"#))
-        #expect(try server.writes.last?.body == editJSON(#"{"intentId":"edit-1","decision":"approved"}"#))
+        let hash = editHash(payload("amount", amountRead))
+        #expect(try server.writes.last?.body == editJSON(
+            #"{"items":[{"intentId":"edit-1","payloadHash":"\#(hash)"}]}"#))
         #expect(signer.signCount == 0)
     }
 
@@ -98,26 +103,48 @@ struct ConfirmFieldTests {
         let model = try openModel("amount", amountRead, server: server, signer: signer, confirm: "passkey")
         #expect(await model.confirm())
         #expect(server.writes.map(\.path) == [Self.confirmPath, Self.decisionPath])
+        #expect(server.writes.last?.body["nonce"]?.string == "n-again")
         #expect(server.writes.last?.body["assertion"]?.members != nil)
         #expect(signer.signCount == 1)
     }
 
-    @Test("a flagged document is signed for when the gate does not say what it wants, and an unflagged one is not", arguments: [
-        true, false,
-    ])
-    func flaggedWithoutWord(isFlagged: Bool) async throws {
+    @Test("invariant: nothing is saved or approved once the question is not the one on screen", arguments: [false, true])
+    func changedQuestion(isCorrecting: Bool) async throws {
         let server = EditServer()
         let signer = SoftwareSigner(hasKey: true)
-        let text = payload("amount", amountRead)
-        let approval = try CheckedApproval(PreparedApproval(
-            intentId: "edit-1", kind: "confirm.field", party: "eido", origin: "task", payload: text, payloadHash: editHash(text),
-            nonce: "n", documentIds: [], editedFrom: nil, rationale: nil, rationaleFrom: nil,
-            injection: isFlagged ? InjectionFlag(reasons: ["fence-tag"]) : nil, confirm: nil))
-        let model = ConfirmFieldModel(
-            session: try editSession(server.transport, signer: signer), approval: approval,
-            field: try #require(ConfirmField(approval)))
-        #expect(await model.confirm())
-        #expect(signer.signCount == (isFlagged ? 1 : 0))
+        let model = try openModel("amount", amountRead, server: server, signer: signer)
+        model.isCorrecting = isCorrecting
+        if isCorrecting { model.text = "$1,500.00" }
+        server.hold(payload("amount", amountRead.replacingOccurrences(of: "120000", with: "990000")), confirm: "tap")
+        #expect(await model.confirm() == false)
+        #expect(server.writes.isEmpty)
+        #expect(signer.signCount == 0)
+        #expect(model.problem == ConfirmFieldProblem(
+            message: "This changed since you opened it. Nothing was saved.", asksToRead: true))
+    }
+
+    @Test("a question that changed once the value was saved is not approved, and says what was saved")
+    func changedOnceSaved() async throws {
+        let server = EditServer()
+        server.silence("tap")
+        let model = try openModel("amount", amountRead, server: server)
+        #expect(await model.confirm() == false)
+        server.silence("tap", false)
+        server.hold(payload("amount", amountRead.replacingOccurrences(of: "120000", with: "990000")), confirm: "tap")
+        #expect(await model.confirm() == false)
+        #expect(server.writes.map(\.path) == [Self.confirmPath, Self.tapPath])
+        #expect(model.problem == ConfirmFieldProblem(
+            message: "The value is saved, but this card changed since you opened it. Read it again.", asksToRead: true))
+    }
+
+    @Test("nothing is saved while the gate can't be asked")
+    func noAnswerBefore() async throws {
+        let server = EditServer()
+        let model = try openModel("amount", amountRead, server: server)
+        server.silence("nonce")
+        #expect(await model.confirm() == false)
+        #expect(server.writes.isEmpty)
+        #expect(model.problem == ConfirmFieldProblem(message: "Can't reach your Mac. Nothing was saved."))
     }
 
     @Test("a correction is sent as it was typed, and a due date as its day")
@@ -184,15 +211,15 @@ struct ConfirmFieldTests {
     @Test("when the card did not close, trying again only closes it")
     func cardStaysOpen() async throws {
         let server = EditServer()
-        server.silence("decision")
+        server.silence("tap")
         let model = try openModel("amount", amountRead, server: server)
         #expect(await model.confirm() == false)
         #expect(model.isSaved)
         #expect(model.problem?.message
             == "The value is saved, but this card may still be open. Try again to close it.")
-        server.silence("decision", false)
+        server.silence("tap", false)
         #expect(await model.confirm())
-        #expect(server.writes.map(\.path) == [Self.confirmPath, Self.decisionPath, Self.decisionPath])
+        #expect(server.writes.map(\.path) == [Self.confirmPath, Self.tapPath, Self.tapPath])
     }
 
     @Test("going back to what was read, after a correction got no answer, says the value outright")
@@ -210,12 +237,25 @@ struct ConfirmFieldTests {
         #expect(try server.writes[1].body == editJSON(#"{"field":"amount","value":"$1,200.00"}"#))
     }
 
-    @Test("a card decided meanwhile is done")
+    @Test("a card decided while its value was saved is done")
     func decidedMeanwhile() async throws {
         let server = EditServer()
-        server.refuse("decision", status: 409, code: "already_decided")
+        server.close(onceSaved: true)
         let model = try openModel("amount", amountRead, server: server)
         #expect(await model.confirm())
+        #expect(server.writes.map(\.path) == [Self.confirmPath, Self.tapPath])
+    }
+
+    @Test("a card decided before the press saves nothing, and can be cleared")
+    func decidedBefore() async throws {
+        let server = EditServer()
+        let model = try openModel("amount", amountRead, server: server)
+        server.close()
+        #expect(await model.confirm() == false)
+        #expect(server.writes.isEmpty)
+        #expect(model.problem == ConfirmFieldProblem(
+            message: "This is no longer waiting. Nothing was saved.", canClear: true))
+        #expect(await model.clear())
     }
 
     @Test("a reading that is gone can only be cleared, which turns the card down")

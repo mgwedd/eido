@@ -2,7 +2,7 @@
 
 import * as React from "react"
 
-import { Plus } from "lucide-react"
+import { Plus, X } from "lucide-react"
 
 import {
   ACCESS_AREAS,
@@ -11,7 +11,9 @@ import {
   areasInWords,
   AREA_WORDS,
   groupAreas,
+  isModelParty,
   mostAct,
+  parseThing,
   possibleAreas,
   seeInWords,
   SENDER_KINDS,
@@ -22,24 +24,23 @@ import {
 } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { Toggle } from "@eido/ui/components/toggle"
-import { dropsWords, shortList } from "@/components/access/access-bar"
+import { shortList } from "@/components/access/access-bar"
 import { AccessBench, type TryAccess } from "@/components/access/access-bench"
 import {
   AccessControls,
   CHIP,
   type EditRules,
 } from "@/components/access/access-controls"
-import type { AccessSelection } from "@/components/access/access-graph"
 import { Holdings } from "@/components/access/access-holdings"
+import { MenuRow, TickItems } from "@/components/access/access-menu"
 import { AccessSentence } from "@/components/access/access-sentence"
 import { ConfirmButton } from "@/components/confirm/confirm-button"
 import { InfoTip } from "@/components/info-tip"
-import { guessWords, ruleName } from "@/lib/access/changes"
+import { aboutWords, guessWords, ruleName } from "@/lib/access/changes"
 import {
   groupOf,
   levelAt,
   lineOf,
-  nameOf,
   onlyCloses,
   partsOf,
   placeOf,
@@ -49,17 +50,22 @@ import {
   type AccessPair,
 } from "@/lib/access/draft"
 import { holdingsOf } from "@/lib/access/holdings"
-import { kindChoice, type Filled, type RulePick } from "@/lib/access/sentence"
+import {
+  kindChoice,
+  type Filled,
+  type RulePick,
+  type ShownPair,
+} from "@/lib/access/sentence"
 
 type RuleProps = {
   saved: GateAccessRules
   draft: GateAccessRules
-  selection: AccessSelection
+  selection: ShownPair
   party: AccessParty
   parties: readonly AccessParty[]
   onEdit: EditRules
   onRelease: () => void
-  onSelect: (selection: AccessSelection) => void
+  onSelect: (selection: ShownPair) => void
   onFill: (filled: Filled) => void
   /** Adds a topic or a sender for a blank of the sentence, under the name typed there. */
   onAdd: (blank: "topic" | "who", name: string) => void
@@ -103,41 +109,36 @@ function tipsFor(
     : [...tips, { label: "About what goes without asking", text: limits }]
 }
 
-/** The rule in words, with what a wrong guess would do when it is about a topic. */
-function Sentence({
+const Tips = ({ draft, selection }: Pick<RuleProps, "draft" | "selection">) => (
+  <span className="ml-auto flex shrink-0 gap-6">
+    {tipsFor(
+      draft,
+      selection,
+      placeOf(draft, selection.thing, selection.area).area
+    ).map(({ label, text }) => (
+      <InfoTip key={label} label={label}>
+        {text}
+      </InfoTip>
+    ))}
+  </span>
+)
+
+/**
+ * Whose items the rule is about, what a wrong guess would do when it is about a topic, and what eido
+ * recommends.
+ */
+function Remarks({
   draft,
   selection,
-  parties,
   advice,
-  short = false,
-  onFill,
-  onAdd,
-}: Pick<RuleProps, "draft" | "selection" | "parties" | "onFill" | "onAdd"> & {
-  short?: boolean
-  /** What eido recommends about the rule just drawn. */
-  advice: string | null
-}) {
-  const { area } = placeOf(draft, selection.thing, selection.area)
-  const guess = guessWords(draft, selection, area)
+}: Pick<RuleProps, "draft" | "selection"> & { advice: string | null }) {
+  const guess = guessWords(
+    draft,
+    selection,
+    placeOf(draft, selection.thing, selection.area).area
+  )
   return (
     <>
-      <div className="flex items-start justify-between gap-1">
-        <AccessSentence
-          rules={draft}
-          at={{ ...selection, area }}
-          parties={parties}
-          short={short}
-          onFill={onFill}
-          onAdd={onAdd}
-        />
-        <span className="flex shrink-0 gap-6">
-          {tipsFor(draft, selection, area).map(({ label, text }) => (
-            <InfoTip key={label} label={label}>
-              {text}
-            </InfoTip>
-          ))}
-        </span>
-      </div>
       <div className="text-sm empty:hidden">
         <Holdings holdings={holdingsOf(draft, selection.thing)} />
       </div>
@@ -149,23 +150,55 @@ function Sentence({
   )
 }
 
+/** The rule in words, to change in place, with what there is to say about it. */
+function Sentence({
+  draft,
+  selection,
+  parties,
+  advice,
+  onFill,
+  onAdd,
+}: Pick<RuleProps, "draft" | "selection" | "parties" | "onFill" | "onAdd"> & {
+  /** What eido recommends about the rule just drawn. */
+  advice: string | null
+}) {
+  const { area } = placeOf(draft, selection.thing, selection.area)
+  return (
+    <>
+      <div className="flex items-start justify-between gap-1">
+        <AccessSentence
+          rules={draft}
+          at={{ ...selection, area }}
+          parties={parties}
+          onFill={onFill}
+          onAdd={onAdd}
+        />
+        <Tips draft={draft} selection={selection} />
+      </div>
+      <Remarks draft={draft} selection={selection} advice={advice} />
+    </>
+  )
+}
+
 /** "Stop all email for Claude": what the button takes away, by name. */
 function stopWords(
   rules: GateAccessRules,
   thing: string,
   party: AccessParty
 ): string {
-  const { area, item, topic, who } = partsOf(rules, thing) ?? {}
-  const whole =
-    area !== undefined &&
-    item === undefined &&
-    topic === undefined &&
-    who === undefined
-  const name = whole ? AREA_WORDS[area].toLowerCase() : nameOf(rules, thing)
-  if (!party.reads) return `Stop ${name} changes by ${party.name}`
-  return whole
-    ? `Stop all ${name} for ${party.name}`
-    : `Stop ${name} for ${party.name}`
+  const parsed = parseThing(thing)
+  const about = aboutWords(rules, thing)
+  if (parsed?.kind === "area") {
+    const area = areasInWords([parsed.area])
+    if (!party.reads) return `Stop ${party.name} changing ${area}`
+    return parsed.area === "calendar"
+      ? `Stop the whole calendar for ${party.name}`
+      : `Stop all ${area} for ${party.name}`
+  }
+  if (parsed?.kind === "item") return `Stop this item for ${party.name}`
+  return party.reads
+    ? `Stop everything ${about} for ${party.name}`
+    : `Stop ${party.name} changing anything ${about}`
 }
 
 /** "every word about Garden in email". */
@@ -197,11 +230,12 @@ export function RuleHead({
   onNew,
   onStop,
   onPutBack,
+  onClose,
   compact,
   ...props
 }: RuleProps & {
   advice: string | null
-  /** In a card: the rule, what goes on beside it and the way back. The rest is at full size. */
+  /** In a card: its name, what goes on beside it and the way back. The rest is at full size. */
   compact: boolean
   /**
    * How many waiting changes the buttons let go of; "some" when only the gate could tell which of
@@ -219,19 +253,46 @@ export function RuleHead({
   onStop: (pairs: readonly AccessPair[]) => Promise<void>
   /** Puts what was closed since the last signature in the draft. Absent when nothing here was. */
   onPutBack?: () => void
+  /** Closes this, not the access. */
+  onClose: () => void
 }) {
   const { saved, draft, selection, party, onEdit } = props
   const { thing } = selection
   const drawn = lineOf(draft, selection) !== undefined
   return (
     <>
-      <h2 className="sr-only">{ruleName(draft, selection)}</h2>
-      <Sentence {...props} advice={advice} short={compact} />
+      <div className="flex items-center justify-between gap-2">
+        <h2
+          {...(compact ? { "data-sentence": true, tabIndex: -1 } : {})}
+          className="text-base font-medium outline-none"
+        >
+          {ruleName(draft, selection)}
+        </h2>
+        {compact ? <Tips draft={draft} selection={selection} /> : null}
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Close this rule"
+          className="size-11 shrink-0"
+          onClick={onClose}
+        >
+          <X aria-hidden />
+        </Button>
+      </div>
+      {compact ? (
+        <Remarks draft={draft} selection={selection} advice={advice} />
+      ) : (
+        <Sentence {...props} advice={advice} />
+      )}
       {still.length > 0 ? (
         <div className="flex flex-wrap items-center gap-x-3 text-sm">
           <p>
             {party.name} still{" "}
-            {shortList(still.map((one) => stillWords(draft, one)))}.
+            {shortList(
+              still.map((one) => stillWords(draft, one)),
+              " and "
+            )}
+            .
           </p>
           <Button
             variant="outline"
@@ -240,15 +301,15 @@ export function RuleHead({
             disabled={busy}
             onClick={() => void onStop(still.map(({ pair }) => pair))}
           >
-            {still.length === 1 ? "Close that too" : "Close those too"}
+            {still.length === 1 ? "Stop that too" : "Stop those too"}
           </Button>
         </div>
       ) : null}
       {waiting !== undefined && waiting !== 0 ? (
         <p className="text-sm">
           {waiting === "some"
-            ? "Changes it covers that wait for you will be dropped."
-            : dropsWords(waiting)}
+            ? "Stopping it can drop changes waiting for you."
+            : `Stopping it drops ${waiting === 1 ? "1 change" : `${String(waiting)} changes`} waiting for you.`}
         </p>
       ) : null}
       <div className="flex flex-wrap gap-2 empty:hidden">
@@ -257,7 +318,7 @@ export function RuleHead({
             strength="tap"
             action={stopWords(draft, thing, party)}
             variant="outline"
-            className="h-auto min-h-11 whitespace-normal"
+            className="min-h-11"
             busy={busy}
             onConfirm={() => onStop([{ thing, party: party.id }])}
           />
@@ -289,9 +350,9 @@ export function RuleHead({
   )
 }
 
-/** What the party gets of an example, and the dials: the same rule, two more ways. */
+/** What sets the rule, and what the party gets of an example with it. */
 function RuleDetails({
-  saved,
+  compact,
   draft,
   selection,
   party,
@@ -299,13 +360,21 @@ function RuleDetails({
   onRelease,
   onSelect,
   onTry,
-}: RuleProps) {
+}: RuleProps & { compact: boolean }) {
   const { area } = placeOf(draft, selection.thing, selection.area)
   return (
     <>
-      {party.reads ? (
+      <AccessControls
+        draft={draft}
+        selection={{ ...selection, area }}
+        party={party}
+        onEdit={onEdit}
+        onRelease={onRelease}
+      />
+      {party.reads && !compact ? (
         <AccessBench
-          key={`${selection.thing} ${area}`}
+          // Another party's answer never shows under this one's name.
+          key={`${party.id} ${selection.thing} ${area}`}
           rules={draft}
           thing={selection.thing}
           area={area}
@@ -314,30 +383,23 @@ function RuleDetails({
           onArea={(next) => onSelect({ ...selection, area: next })}
         />
       ) : null}
-      <AccessControls
-        saved={saved}
-        draft={draft}
-        selection={{ ...selection, area }}
-        party={party}
-        onEdit={onEdit}
-        onRelease={onRelease}
-      />
     </>
   )
 }
 
-/** Below the rule: its test and dials, and the topic or sender it is about. */
+/** The rest of the rule: its test and settings, and the topic or sender it is about. */
 export function RuleRest({
   onChangeGroup,
   onRemoveGroup,
   ...props
 }: RuleProps & {
+  /** In a card: what sets the rule, and nothing else. */
+  compact: boolean
   onChangeGroup: (group: GateAccessGroup) => void
   onRemoveGroup: (group: GateAccessGroup) => void
 }) {
-  const { draft, selection, onEdit } = props
-  const id = React.useId()
-  const group = groupOf(draft, selection.thing)
+  const { draft, selection, compact, onEdit } = props
+  const group = compact ? undefined : groupOf(draft, selection.thing)
   const counts = group === undefined ? [] : groupAreas(group)
   const possible = group === undefined ? [] : possibleAreas(group)
   return (
@@ -346,33 +408,21 @@ export function RuleRest({
       {group === undefined ||
       // Someone who counts everywhere they can is narrowed in the sentence.
       (group.kind !== "topic" && counts.length === possible.length) ? null : (
-        <div className="flex flex-col gap-2">
-          <span id={`${id}-areas`} className="text-sm">
-            {group.kind === "topic" ? "Looked for in" : "Counts in"}
-          </span>
-          <div
-            role="group"
-            aria-labelledby={`${id}-areas`}
-            className="flex flex-wrap gap-1.5"
-          >
-            {possible.map((area) => {
-              const on = counts.includes(area)
-              return (
-                <Toggle
-                  key={area}
-                  variant="outline"
-                  pressed={on}
-                  // It has to be looked for somewhere.
-                  disabled={on && counts.length === 1}
-                  onPressedChange={() => onEdit(toggleArea(draft, group, area))}
-                  className={CHIP}
-                >
-                  {AREA_WORDS[area]}
-                </Toggle>
-              )
-            })}
-          </div>
-        </div>
+        <MenuRow
+          label={group.kind === "topic" ? "Looks in" : "Counts in"}
+          value={counts.map((area) => AREA_WORDS[area]).join(", ")}
+        >
+          <TickItems
+            options={possible.map((area) => ({
+              value: area,
+              text: AREA_WORDS[area],
+            }))}
+            picked={counts}
+            // It has to be looked for somewhere.
+            locked={counts.length === 1 ? counts : []}
+            onChange={(_, area) => onEdit(toggleArea(draft, group, area))}
+          />
+        </MenuRow>
       )}
       {group === undefined ? null : (
         <div className="flex flex-wrap gap-2">
@@ -391,7 +441,7 @@ export function RuleRest({
             onClick={() => onRemoveGroup(group)}
           >
             {group.kind === "sender"
-              ? "Remove from the graph"
+              ? "Remove this kind of sender"
               : `Remove ${group.name}`}
           </Button>
         </div>
@@ -492,9 +542,11 @@ export function AccessGuide({
   const party = parties.find((one) => one.id === pick.party) ?? props.party
   const title =
     TITLES[step - 1] ??
-    (party.reads
-      ? `How much should ${party.name} get, and do?`
-      : `What may ${party.name} do?`)
+    (isModelParty(party.id)
+      ? `How much should ${party.name} get, and when?`
+      : party.reads
+        ? `How much should ${party.name} get, and do?`
+        : `What may ${party.name} do?`)
   const topics = draft.groups.filter((group) => group.kind === "topic")
   // Where a party neither gets nor does anything, there would be nothing to set.
   const areas = ACCESS_AREAS.filter(
@@ -628,7 +680,7 @@ export function AccessGuide({
       ) : (
         <>
           <Sentence {...props} advice={advice} />
-          <RuleDetails {...props} />
+          <RuleDetails {...props} compact={false} />
         </>
       )}
       <div className="flex flex-wrap gap-2">

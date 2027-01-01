@@ -287,6 +287,7 @@ export async function runScopedEval(options: {
       },
     }
     const result = await ask(testCase.question, {
+      timezone: "Etc/UTC",
       db,
       queue: createInferenceQueue(client),
       budgetTokens: options.budgetTokens,

@@ -1,15 +1,16 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { CoreApiMailList, CoreApiMailSender } from "@eido/schemas"
-import { addDays, localParts } from "../brief/local-time"
+import { addDays, localParts } from "@eido/schemas"
 import { ownerAddresses } from "../connectors/mail/sent"
 import { personSender } from "../obligations/replies"
 import type { MailHeaders } from "../obligations/replies"
 import { looksLikePerson } from "../obligations/texts"
-import { isConversation, textTarget } from "../prepared/conversation"
+import { chatOf, isConversation, textTarget } from "../prepared/conversation"
 import { preparedState } from "../prepared/state"
 import { owedThreads } from "../prepared/thread"
 import type { OwedThread } from "../prepared/thread"
-import { archivableCounts } from "./archive"
+import { clearedReader } from "../texts/clear"
+import { archiveBatches, archiveIdsHash } from "./archive"
 import {
   defaultConditions,
   filterConditions,
@@ -261,17 +262,25 @@ class SenderGroups {
         account: this.#read.account(from.sha256),
       },
       archivable: 0,
+      archive: null,
     })
   }
 
   list(db: DatabaseSync): CoreApiMailSender[] {
     const rows = [...this.#rows.values()]
-    const counts = archivableCounts(
+    const batches = archiveBatches(
       db,
       rows.filter(({ own }) => !own).map(({ address }) => address)
     )
-    for (const row of rows)
-      if (!row.own) row.archivable = counts.get(senderKey(row.address)) ?? 0
+    for (const row of rows) {
+      const batch = batches.get(senderKey(row.address))
+      if (row.own || batch === undefined) continue
+      row.archivable = batch.messages.length + batch.left
+      row.archive = {
+        messages: batch.messages.length,
+        idsHash: archiveIdsHash(batch),
+      }
+    }
     return rows
   }
 }
@@ -335,7 +344,11 @@ export function mailList(
 
   // The matches of each thread, newest first.
   const byThread = new Map<string, typeof listed>()
+  const isCleared = clearedReader(db)
   for (const match of listed) {
+    const { key } = match
+    if (!filter.search && key !== null && isConversation(key))
+      if (isCleared(chatOf(key))) continue
     const group = byThread.get(match.ref)
     if (group === undefined) byThread.set(match.ref, [match])
     else group.push(match)

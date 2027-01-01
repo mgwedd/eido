@@ -9,6 +9,8 @@ import { FakeCredential, stubPasskey } from "./admin-webauthn"
 import {
   json,
   preparedSettings,
+  sentPart,
+  settingHash,
   stubOwnerGate,
   type GateCall,
 } from "./owner-gate"
@@ -90,7 +92,10 @@ async function open(
   const calls = stubOwnerGate({
     "/pass": json(200, view),
     "/pass/prepare": (call) =>
-      json(200, preparedSettings("proton-pass", call.body)),
+      json(
+        200,
+        preparedSettings("proton-pass", sentPart(call.body, "settings"))
+      ),
     "/pass/complete": json(200, { saved: true }),
     "/control/narrow": json(200, {}),
     ...answers,
@@ -157,7 +162,9 @@ describe("the access token", () => {
       tokenExpiresOn: "2027-03-01",
       keys: [],
     }
-    expect(sent(calls, "/pass/prepare")).toEqual([settings])
+    expect(sent(calls, "/pass/prepare")).toEqual([
+      { settings, replaces: settingHash(EMPTY.settings) },
+    ])
     expect(sent(calls, "/pass/complete")).toMatchObject([
       { settings, token: TOKEN },
     ])
@@ -189,6 +196,7 @@ describe("the access token", () => {
       {
         target: "proton-pass",
         value: { manager: "proton_pass", token: "remove", keys: [] },
+        replaces: settingHash(WITH_TOKEN.settings),
       },
     ])
     expect(sent(calls, "/pass/prepare")).toEqual([])
@@ -201,17 +209,20 @@ describe("the vendor keys", () => {
     expect(button("Save").disabled).toBe(true)
     await press("Choose from Proton Pass")
     const select = container.querySelector(
-      "select[aria-label='Item with the Lumo key']"
+      "select[aria-label='Item with the Proton Lumo key']"
     )
     expect(select?.textContent).toContain("Lumo API (eido)")
     type(select, "share-1/item-1")
     await press("Save with passkey")
     expect(sent(calls, "/pass/prepare")).toEqual([
       {
-        manager: "proton_pass",
-        token: "keep",
-        tokenExpiresOn: "2099-01-01",
-        keys: [LUMO],
+        settings: {
+          manager: "proton_pass",
+          token: "keep",
+          tokenExpiresOn: "2099-01-01",
+          keys: [LUMO],
+        },
+        replaces: settingHash(WITH_TOKEN.settings),
       },
     ])
   })
@@ -231,10 +242,12 @@ describe("the vendor keys", () => {
     expect(button("Test").disabled).toBe(true)
     await press("Save with passkey")
     expect(sent(calls, "/pass/prepare")).toMatchObject([
-      { keys: [{ ...LUMO, field: "API key" }] },
+      { settings: { keys: [{ ...LUMO, field: "API key" }] } },
     ])
     type(
-      container.querySelector("select[aria-label='Item with the Lumo key']"),
+      container.querySelector(
+        "select[aria-label='Item with the Proton Lumo key']"
+      ),
       ""
     )
     // Going back to nothing only takes the key away, so the same button is now a tap.
@@ -258,7 +271,7 @@ describe("the vendor keys", () => {
       }
     )
     await press("Test")
-    expect(text()).toContain("Lumo: the item or field could not be read")
+    expect(text()).toContain("Proton Lumo: the item or field could not be read")
   })
 
   test("say why the list could not be read, or that it is empty", async () => {
@@ -301,7 +314,7 @@ describe("choosing the manager", () => {
     type(tokenField(), `OP_SERVICE_ACCOUNT_TOKEN=${OP_TOKEN}`)
     await press("Save token with passkey")
     const settings = { manager: "onepassword", token: "set", keys: [] }
-    expect(sent(calls, "/pass/prepare")).toEqual([settings])
+    expect(sent(calls, "/pass/prepare")).toMatchObject([{ settings }])
     expect(sent(calls, "/pass/complete")).toMatchObject([
       { settings, token: OP_TOKEN },
     ])
@@ -351,16 +364,20 @@ describe("choosing the manager", () => {
     )
     await press("Choose from Bitwarden")
     type(
-      container.querySelector("select[aria-label='Item with the Lumo key']"),
+      container.querySelector(
+        "select[aria-label='Item with the Proton Lumo key']"
+      ),
       "share-1/item-1"
     )
     expect(text()).not.toContain("Field with the")
     await press("Save with passkey")
-    expect(sent(calls, "/pass/prepare")).toEqual([
+    expect(sent(calls, "/pass/prepare")).toMatchObject([
       {
-        manager: "bitwarden",
-        token: "keep",
-        keys: [{ ...LUMO, field: "value" }],
+        settings: {
+          manager: "bitwarden",
+          token: "keep",
+          keys: [{ ...LUMO, field: "value" }],
+        },
       },
     ])
   })

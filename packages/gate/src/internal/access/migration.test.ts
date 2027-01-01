@@ -13,7 +13,7 @@ import type { Intent } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { CONTROL_DB_FILE, gateConfig, runGate } from "../../main"
 import { createAssistantServer } from "../assistant/mcp"
-import { contextOf, workOf } from "../assistant/rules.test-support"
+import { contextOf, keyed, workOf } from "../assistant/rules.test-support"
 import { offeredTools } from "../assistant/tools"
 import { verifyChain } from "../audit"
 import {
@@ -36,34 +36,22 @@ import {
   THINGS_OPS,
   WEBAUTHN,
 } from "../test-fixtures"
+import { BEFORE_RULES, fields, isFields } from "./before-rules.test-support"
+import type { Fields } from "./before-rules.test-support"
 import { accessHash, accessLayers, accessState, closeAccess } from "./layers"
 import { signedAssistantAccess } from "./old-settings.test-support"
 
 // The day an owner's Mac gets the access rules. The database in fixtures/access was made by the
-// gate as it was the commit before them, and so was the list of what each party could do with it:
+// gate as it was the commit before them (its hashes and signatures are made again here, from the
+// texts that gate hashed), and so was the list of what each party could do with it:
 // Things tools of every approval mode, one of them off, email rules signed and then changed,
 // questions and reply tracking on, a kind that eido itself had to ask about, and three changes
 // that wait. Here the same calls are made of this gate.
 
-const fixture = (name: string) =>
-  readFileSync(
-    new URL(`../../../../../fixtures/access/${name}`, import.meta.url),
-    "utf8"
-  )
-
-type Fields = Readonly<Record<string, unknown>>
-const isFields = (value: unknown): value is Fields =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-function fields(value: unknown): Fields {
-  if (!isFields(value)) throw new Error("not an object")
-  return value
-}
-
 const listOf = (value: unknown): readonly unknown[] =>
   Array.isArray(value) ? value : []
 
-const SQL = fixture("before-access-rules.sql")
-const BEFORE = fields(JSON.parse(fixture("before-access-rules.json")))
+const { sql: SQL, record: RECORD, file: BEFORE } = BEFORE_RULES
 const DATA = fields(BEFORE["data"])
 const CORE = fields(BEFORE["core"])
 const CALLS = listOf(BEFORE["claude"]).map((call) => {
@@ -103,7 +91,7 @@ beforeEach(() => {
   const path = join(dir, CONTROL_DB_FILE)
   oldDatabase(path)
   store = new MemoryControlStore()
-  store.value = JSON.stringify(BEFORE["record"])
+  store.value = RECORD
   db = openControlDb(path)
   guard = attachControlCheckpoint(db, { store })
 })
@@ -159,7 +147,7 @@ async function claude(tool: string, args: Fields): Promise<unknown> {
     jsonrpc: "2.0",
     id: 1,
     method: "tools/call",
-    params: { name: tool, arguments: args },
+    params: { name: tool, arguments: keyed(tool, args) },
   })
   const row = newest()
   if (row !== undefined && row["rowid"] !== last)
@@ -192,16 +180,34 @@ const leaves = (value: unknown, at = ""): string[] =>
       : [`${at}=${JSON.stringify(value)}`]
 
 /**
- * What the update narrows, because the rules have no place that means the same (ADR 0023,
+ * What the update changes. It narrows, because the rules have no place that means the same (ADR 0023,
  * section 7). Everything else is what it was.
  */
-const NARROWER: Readonly<Record<string, (before: unknown) => unknown>> = {
+const CHANGED: Readonly<Record<string, (before: unknown) => unknown>> = {
+  // eido's own step about a mail is in a part that is closed.
+  approvals_waiting: (before) => {
+    const byKind = { ...fields(fields(before)["byKind"]) }
+    delete byKind["email.trash"]
+    return { ...fields(before), waiting: 2, byKind }
+  },
+  // How many to-dos it holds would count those that are private.
+  things_projects: (before) => ({
+    ...fields(before),
+    projects: listOf(fields(before)["projects"]).map((project) => {
+      const rest = { ...fields(project) }
+      delete rest["todos"]
+      return rest
+    }),
+  }),
   // Both draw on mail, which stays closed until the owner's own rules open it.
   reply_tracking: () => "not offered",
   ask_local: () => "not offered",
   // One tool that changes to-dos was off, and reminders have no setting of their own any more.
   propose_reminder: () => "not offered",
   propose_reminder_complete: () => "not offered",
+  // It says since whether core answers (ADR 0018), and what waits, as approvals_waiting did.
+  connector_health: (before) =>
+    isFields(before) ? { ...before, core: "away", waiting: 2 } : before,
   // Contact details are hidden, and a street address is one.
   calendar_events: (before): unknown =>
     JSON.parse(
@@ -209,21 +215,40 @@ const NARROWER: Readonly<Record<string, (before: unknown) => unknown>> = {
     ),
 }
 
+/**
+ * What eido can do since the recording, as the update shows it: a connector there was none of, off
+ * and not set up. Anything else about it, on or read from, fails here.
+ */
+const SINCE: Readonly<Record<string, (recorded: unknown) => unknown>> = {
+  connector_health: (recorded) => ({
+    // Listed after the three that are set up, by name.
+    connectors: [
+      ...listOf(fields(recorded)["connectors"]).slice(0, 3),
+      { name: "messages", enabled: false, health: "not_set_up" },
+      ...listOf(fields(recorded)["connectors"]).slice(3),
+    ],
+  }),
+}
+
 describe("invariant: the update opens nothing for anyone", () => {
-  it.each(CALLS)("claude: $tool $args", async ({ tool, args, before }) => {
-    expect(guard.denied()).toBeUndefined()
-    const after = await claude(tool, args)
-    if (typeof before === "string") {
-      expect(FREEDOM).toContain(after)
-      expect(FREEDOM.indexOf(String(after))).toBeLessThanOrEqual(
-        FREEDOM.indexOf(before)
-      )
-    } else if (after !== "not offered")
-      expect([...leaves(before), ...leaves(NARROWER[tool]?.(before))]).toEqual(
-        expect.arrayContaining(leaves(after))
-      )
-    expect(after).toEqual(NARROWER[tool]?.(before) ?? before)
-  })
+  it.each(CALLS)(
+    "claude: $tool $args",
+    async ({ tool, args, before: recorded }) => {
+      expect(guard.denied()).toBeUndefined()
+      const before = SINCE[tool]?.(recorded) ?? recorded
+      const after = await claude(tool, args)
+      if (typeof before === "string") {
+        expect(FREEDOM).toContain(after)
+        expect(FREEDOM.indexOf(String(after))).toBeLessThanOrEqual(
+          FREEDOM.indexOf(before)
+        )
+      } else if (after !== "not offered")
+        expect([...leaves(before), ...leaves(CHANGED[tool]?.(before))]).toEqual(
+          expect.arrayContaining(leaves(after))
+        )
+      expect(after).toEqual(CHANGED[tool]?.(before) ?? before)
+    }
+  )
 
   it.each(OWN)("eido: $kind", ({ kind, before }) => {
     // The owner had eido ask before it archives. Rules speak of an area, so it asks about all mail.
@@ -242,7 +267,13 @@ describe("invariant: the update opens nothing for anyone", () => {
       .offers()
       .map(({ tool }) => tool.name)
     expect(names).toContain("propose_things_todo")
-    expect(names.filter((name) => !were.has(name))).toEqual(["proposal_status"])
+    // These give nothing but what became of the party's own proposals, or pass on to the tools that
+    // were on.
+    expect(names.filter((name) => !were.has(name)).sort()).toEqual([
+      "email_replies",
+      "proposal_status",
+      "propose_group",
+    ])
     expect(
       assistant("somebody")
         .offers()
@@ -310,7 +341,7 @@ describe("what the owner had set", () => {
       chosen: false,
       carriedOver: true,
     })
-    expect(store.value).toBe(JSON.stringify(BEFORE["record"]))
+    expect(store.value).toBe(RECORD)
     expect(verifyChain(db)).toMatchObject({ ok: true })
     // Nothing was ever sent in this database: the gate stopped before the email went.
     expect(mailsSentUnasked(db)).toEqual([])

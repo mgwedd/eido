@@ -4,19 +4,23 @@ import * as React from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
 import Link from "next/link"
 
+import { LAPSE_REASONS, isLapseReason } from "@eido/schemas"
 import { Button } from "@eido/ui/components/button"
 import { AlteredApproval } from "@/components/altered-approval"
 import { ReadProblem } from "@/components/day-section"
+import { Exact } from "@/components/exact"
+import { ProposeAgain } from "@/components/queue-lapsed"
+import { useOpenThing } from "@/components/things/context"
 import { Dot, ThingRow } from "@/components/things/marks"
-import { OutcomeLine, RunningLine } from "@/components/trace-lines"
+import { ProblemLine, RunningLine } from "@/components/trace-lines"
 import { signedOut } from "@/hooks/use-read"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useThingsTodos } from "@/hooks/use-things-todos"
+import { useWorkChanged } from "@/hooks/use-work-changed"
 import { formatDayTime, intentHref } from "@/lib/activity"
 import { displayName } from "@/lib/connectors"
 import {
   RETRY_FAILURE_TEXT,
-  SENT_TEXT,
   SETTLE_FAILURE_TEXT,
   isAltered,
   loadNotRun,
@@ -29,6 +33,7 @@ import {
   type SettleFailure,
 } from "@/lib/exec-outcome"
 import { notRunCopy } from "@/lib/not-run-copy"
+import { canProposeAgain } from "@/lib/queue/lapsed"
 import { NO_TODOS, settledNote, type ThingsTodos } from "@/lib/queue/todos"
 import { thingHref } from "@/lib/things"
 import { describeKind } from "@/lib/today"
@@ -46,16 +51,25 @@ type RetryUi =
   | { phase: "settled" }
   | { phase: "unsettled"; reason: SettleFailure }
 
+/** The last answer said aloud: the write a retry ran or started, or the words for a saved answer. */
+type Notice = { ran: NotRunRow; running?: true } | { said: string }
+
 type Lookup = "idle" | "checking" | "error"
 
+/** Its own title, else what Things calls the to-do. */
+function titleOf(row: NotRunRow, todos: ThingsTodos): string | undefined {
+  const todo =
+    row.thingsTodoId === undefined ? undefined : todos.get(row.thingsTodoId)
+  return row.title ?? (todo?.title || undefined)
+}
+
 /**
- * What the write is about: its own title, else what Things calls the to-do, and what became of that
- * to-do in Things, which can be the answer to whether it happened.
+ * What the write is about, and what became of its to-do in Things, which can be the answer to whether it happened.
  */
 function nameOf(row: NotRunRow, todos: ThingsTodos): string | undefined {
   const todo =
     row.thingsTodoId === undefined ? undefined : todos.get(row.thingsTodoId)
-  const parts = [row.title ?? (todo?.title || undefined), settledNote(todo)]
+  const parts = [titleOf(row, todos), settledNote(todo)]
   return parts.filter((part) => part !== undefined).join(" · ") || undefined
 }
 
@@ -71,7 +85,7 @@ function NotRunItem({
   startOpen,
   onRetry,
   onSettle,
-  onAlteredSettled,
+  onChanged,
 }: {
   row: NotRunRow
   /** What the item is called; undefined when nothing says. */
@@ -80,10 +94,13 @@ function NotRunItem({
   startOpen: boolean
   onRetry: (id: string) => void
   onSettle: (id: string, happened: boolean) => void
-  onAlteredSettled: () => void
+  /** It was settled here in another way, so the list has to be read again. */
+  onChanged: () => void
 }) {
   const [open, setOpen] = React.useState(startOpen)
   const panel = React.useId()
+  const openThing = useOpenThing()
+  const changed = useWorkChanged()
   // A retry's answer is the gate's newest word on the intent, ahead of the list being re-read.
   const outcome = ui?.phase === "answered" ? ui.execution : row.outcome
   const retrying = ui?.phase === "retrying"
@@ -119,7 +136,7 @@ function NotRunItem({
           detail={
             <>
               <span
-                className={copy.canSettle ? "text-wait" : "text-destructive"}
+                className={copy.canSettle ? "text-wait" : "text-foreground"}
               >
                 {copy.label}
               </span>
@@ -137,7 +154,7 @@ function NotRunItem({
       {open ? (
         <div id={panel} className="flex flex-col gap-3 pb-3 text-sm">
           {altered ? (
-            <AlteredApproval intentId={row.id} onSettled={onAlteredSettled} />
+            <AlteredApproval intentId={row.id} onSettled={onChanged} />
           ) : (
             <>
               <p className="text-muted-foreground">
@@ -155,20 +172,14 @@ function NotRunItem({
           )}
           {retrying ? <RunningLine label="Retrying…" /> : null}
           {ui?.phase === "answered" && ui.execution === "refused" ? (
-            <OutcomeLine role="alert">
-              Retried. It still did not run.
-            </OutcomeLine>
+            <ProblemLine>Retried. It still did not run.</ProblemLine>
           ) : null}
           {settling ? <RunningLine label="Saving your answer…" /> : null}
           {ui?.phase === "unsettled" ? (
-            <OutcomeLine role="alert">
-              {SETTLE_FAILURE_TEXT[ui.reason]}
-            </OutcomeLine>
+            <ProblemLine>{SETTLE_FAILURE_TEXT[ui.reason]}</ProblemLine>
           ) : null}
           {ui?.phase === "failed" ? (
-            <OutcomeLine role="alert">
-              {RETRY_FAILURE_TEXT[ui.reason]}
-            </OutcomeLine>
+            <ProblemLine>{RETRY_FAILURE_TEXT[ui.reason]}</ProblemLine>
           ) : null}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             {outcome === "refused" && !altered ? (
@@ -181,6 +192,19 @@ function NotRunItem({
               >
                 Retry
               </Button>
+            ) : null}
+            {known &&
+            isLapseReason(row.code) &&
+            canProposeAgain(LAPSE_REASONS[row.code]) ? (
+              <ProposeAgain
+                intentId={row.id}
+                title={title}
+                onProposed={(intent) => {
+                  changed()
+                  onChanged()
+                  openThing("waiting", { intent })
+                }}
+              />
             ) : null}
             {copy.canSettle ? (
               <>
@@ -272,7 +296,7 @@ function NotRunSection({
               startOpen={startOpen}
               onRetry={onRetry}
               onSettle={onSettle}
-              onAlteredSettled={onCheckAgain}
+              onChanged={onCheckAgain}
             />
           ))}
         </ul>
@@ -309,7 +333,7 @@ function useNotRun(onSettled: () => void) {
   )
   const [attempt, setAttempt] = React.useState(0)
   const [retries, setRetries] = React.useState<Record<string, RetryUi>>({})
-  const [notice, setNotice] = React.useState<string | null>(null)
+  const [notice, setNotice] = React.useState<Notice | null>(null)
   // A row the gate said is no longer waiting stays, with that word, though the list drops it.
   const kept = React.useRef(new Set<string>())
   const inFlight = React.useRef(new Set<string>())
@@ -345,7 +369,8 @@ function useNotRun(onSettled: () => void) {
 
   const retry = React.useCallback(
     (id: string) => {
-      if (inFlight.current.has(id)) return
+      const row = items.find((item) => item.id === id)
+      if (row === undefined || inFlight.current.has(id)) return
       inFlight.current.add(id)
       setNotice(null)
       setRetries((current) => ({ ...current, [id]: { phase: "retrying" } }))
@@ -366,7 +391,10 @@ function useNotRun(onSettled: () => void) {
         }
         if (outcome.execution === "executed") {
           setRetries((current) => ({ ...current, [id]: { phase: "executed" } }))
-          setNotice(SENT_TEXT)
+          setNotice({ ran: row })
+        } else if (outcome.execution === "running") {
+          setRetries((current) => ({ ...current, [id]: { phase: "executed" } }))
+          setNotice({ ran: row, running: true })
         } else {
           const execution = outcome.execution
           setRetries((current) => ({
@@ -378,7 +406,7 @@ function useNotRun(onSettled: () => void) {
         onSettled()
       })
     },
-    [onSettled, reload]
+    [items, onSettled, reload]
   )
 
   const settle = React.useCallback(
@@ -402,7 +430,7 @@ function useNotRun(onSettled: () => void) {
         if (list.status === "ready") show(list.items)
         if (result.settled) {
           setRetries((current) => ({ ...current, [id]: { phase: "settled" } }))
-          setNotice(result.notice)
+          setNotice({ said: result.notice })
           onSettled()
         } else {
           setRetries((current) => ({
@@ -464,11 +492,20 @@ function ExecOutcomeSection({
   const rows = state.rows.filter(
     (row) => intentId === undefined || row.id === intentId
   )
-  const todos = useThingsTodos(rows)
+  const { notice } = state
+  const ran = notice !== null && "ran" in notice ? notice.ran : null
+  const running = notice !== null && "running" in notice
+  const todos = useThingsTodos(ran === null ? rows : [...rows, ran])
   return (
     <>
       <p role="status" className="text-sm empty:hidden">
-        {state.notice}
+        {ran === null ? null : (
+          <>
+            <Exact>{titleOf(ran, todos) ?? describeKind(ran.kind)}</Exact>{" "}
+            {running ? "is running now." : "went through."}
+          </>
+        )}
+        {notice !== null && "said" in notice ? notice.said : null}
       </p>
       <NotRunSection
         rows={rows}

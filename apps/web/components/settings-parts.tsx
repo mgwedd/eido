@@ -1,13 +1,13 @@
 "use client"
 
 import * as React from "react"
-import { ChevronRight, TriangleAlert } from "lucide-react"
+import { ChevronRight } from "lucide-react"
 
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { useAdmin } from "@/components/admin-step-up"
 import { useOpenThing } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import { remaining } from "@/lib/admin/elevation"
 import type { ThingKind } from "@/lib/things"
 
@@ -21,15 +21,9 @@ export type Notice = { role: "status" | "alert"; text: string }
 
 export function NoticeLine({ notice }: { notice: Notice | null }) {
   if (notice === null) return null
+  if (notice.role === "alert") return <ProblemLine>{notice.text}</ProblemLine>
   return (
-    <p
-      role={notice.role}
-      className={
-        notice.role === "alert"
-          ? "text-sm text-destructive"
-          : "text-sm text-muted-foreground"
-      }
-    >
+    <p role="status" className="text-sm text-muted-foreground">
       {notice.text}
     </p>
   )
@@ -38,13 +32,10 @@ export function NoticeLine({ notice }: { notice: Notice | null }) {
 /** The gate answers but the part on the Mac that starts and stops the others does not. */
 export function SupervisorDown() {
   return (
-    <Alert role={undefined}>
-      <TriangleAlert aria-hidden />
-      <AlertDescription role="alert">
-        eido cannot start, stop or change its parts right now. On the Mac, run{" "}
-        <code className="font-mono">pnpm stack:status</code>.
-      </AlertDescription>
-    </Alert>
+    <ProblemLine>
+      eido cannot start, stop or change its parts right now. On the Mac, run{" "}
+      <code className="font-mono">pnpm stack:status</code>.
+    </ProblemLine>
   )
 }
 
@@ -108,7 +99,7 @@ export function OpenFull({
     <Button
       variant="ghost"
       onClick={() => open(kind, {}, { full: true })}
-      className="min-h-11 self-start px-0 text-muted-foreground hover:bg-transparent dark:hover:bg-transparent"
+      className="h-auto min-h-11 max-w-full shrink self-start px-0 py-2 text-left whitespace-normal text-muted-foreground hover:bg-transparent dark:hover:bg-transparent"
     >
       {children}
       <ChevronRight aria-hidden />

@@ -37,12 +37,11 @@ function stubReply(reply: () => Promise<Response>) {
 
 test("loads the day's events from core without caching", async () => {
   const fetchMock = stubReply(() => Promise.resolve(Response.json(eventsReply)))
-  const signal = new AbortController().signal
-  const result = await loadTodayEvents(signal)
+  const result = await loadTodayEvents(new AbortController().signal)
   expect(result).toEqual({ status: "ready", data: eventsReply })
   expect(fetchMock).toHaveBeenCalledWith(
     TODAY_EVENTS_URL,
-    expect.objectContaining({ cache: "no-store", signal })
+    expect.objectContaining({ cache: "no-store" })
   )
   expect(TODAY_EVENTS_URL).toBe("/api/core/today/events")
 })

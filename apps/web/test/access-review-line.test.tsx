@@ -83,7 +83,7 @@ const links = () =>
 test("new defaults are one line on the day and a mark on the row, both to the list", async () => {
   await show(due)
   expect(container.querySelector("p")?.textContent).toBe(
-    "New defaults for Claude wait for your answer."
+    "New defaults for Claude"
   )
   expect(links()).toEqual([["Choose", "/?open=access&review=1"]])
   expect(row().textContent).toBe(MARKED)
@@ -91,11 +91,28 @@ test("new defaults are one line on the day and a mark on the row, both to the li
   expect(onOpen).toHaveBeenCalledWith("access", { review: "1" })
 })
 
+test.each([
+  // Whoever turned the dial up before Apple's model was on it is asked about that alone.
+  ["Apple’s model", { edition: 1, dial: 5 }],
+  ["Claude", { edition: 1, dial: 0 }],
+])("the line names %s when the defaults are for it", async (name, over) => {
+  await show(
+    accessView({
+      rules: accessRules({ groups: [], lines: [], ...over }),
+      chosen: over.dial === 5,
+      review: true,
+    })
+  )
+  expect(container.querySelector("p")?.textContent).toBe(
+    `New defaults for ${name}`
+  )
+})
+
 test("the line is put away for these defaults, and the mark stays", async () => {
   await show(due)
   act(() =>
     [...container.querySelectorAll("button")]
-      .find((one) => one.textContent === "Not now")
+      .find((one) => one.getAttribute("aria-label") === "Not now")
       ?.click()
   )
   expect(links()).toEqual([])
@@ -112,6 +129,7 @@ test("the line is put away for these defaults, and the mark stays", async () => 
 
 test.each([
   ["they were answered", accessView({ ...due, review: false })],
+  ["no assistant is linked", accessView({ ...due, nobody: true })],
   ["the rules failed their check", accessView({ ...due, verified: false })],
   ["the gate does not answer", undefined],
 ])("nothing shows when %s", async (_, view) => {

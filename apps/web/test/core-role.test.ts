@@ -33,10 +33,10 @@ type Core = {
     permissions: string[]
     exp: number
   } | null
-  createRoleGuard: (
-    publicKey: KeyObject,
-    now?: () => Date
-  ) => (request: Request, path: string) => Response | null
+  createAdmission: (options: {
+    rolePublicKey: KeyObject
+    now: () => Date
+  }) => (request: Request, path: string) => Promise<Response | { role: string }>
 }
 const core = (await import(
   /* @vite-ignore */ pathToFileURL(CORE_CALLER_ROLE).href
@@ -113,28 +113,28 @@ describe("an issued assertion, checked with core's verifier", () => {
     ).toBeNull()
   })
 
-  it("lets core's guard through for the owner and answers 403 to the assistant", () => {
-    const guard = core.createRoleGuard(corePublicKey(), () => NOW)
-    const post = (role: "owner" | "assistant", path: string) =>
-      guard(
+  it("is let in by core for the owner and answered 403 for the assistant", async () => {
+    const admit = core.createAdmission({
+      rolePublicKey: corePublicKey(),
+      now: () => NOW,
+    })
+    const post = async (path: string, cookie: string) => {
+      const caller = await admit(
         new Request(`http://core.test/api/core${path}`, {
           method: "POST",
-          headers: {
-            cookie: `${core.ROLE_COOKIE}=${issueCoreRole({ sub: "s", role }, privateKey, NOW)}`,
-          },
+          headers: { cookie },
         }),
         path
       )
-    expect(post("owner", "/ask")).toBeNull()
-    expect(post("owner", "/obligations/1/done")).toBeNull()
-    expect(post("assistant", "/ask")?.status).toBe(403)
-    expect(post("assistant", "/obligations/1/done")?.status).toBe(403)
-    expect(
-      core.createRoleGuard(corePublicKey())(
-        new Request("http://core.test/x", { method: "POST" }),
-        "/ask"
-      )?.status
-    ).toBe(401)
+      return caller instanceof Response ? caller.status : caller.role
+    }
+    const as = (role: "owner" | "assistant") =>
+      `${core.ROLE_COOKIE}=${issueCoreRole({ sub: "s", role }, privateKey, NOW)}`
+    expect(await post("/ask", as("owner"))).toBe("owner")
+    expect(await post("/obligations/1/done", as("owner"))).toBe("owner")
+    expect(await post("/ask", as("assistant"))).toBe(403)
+    expect(await post("/obligations/1/done", as("assistant"))).toBe(403)
+    expect(await post("/ask", "a=b")).toBe(401)
   })
 
   it("uses the cookie name core reads", () => {

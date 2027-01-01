@@ -3,7 +3,7 @@ import type { Metadata } from "next"
 import { EnrollView } from "@/components/enroll-view"
 import { safeEnrolNext } from "@/lib/enrol"
 
-export const metadata: Metadata = { title: "Enroll" }
+export const metadata: Metadata = { title: "Set up this device" }
 
 export default async function EnrollPage({
   searchParams,

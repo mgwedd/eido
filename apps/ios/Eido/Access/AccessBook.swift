@@ -2,7 +2,7 @@ import Foundation
 
 /// A part of the owner's life that eido holds. To-dos include Apple Reminders.
 enum AccessArea: String, CaseIterable, Sendable {
-    case email, texts, money, docs, calendar, todos
+    case email, texts, money, docs, calendar, todos, memories
 
     /// The area as a rule names it.
     var thing: String { "area:\(rawValue)" }
@@ -15,28 +15,47 @@ enum AccessHide: String, CaseIterable, Sendable {
     static func ordered(_ kinds: Set<AccessHide>) -> [AccessHide] { allCases.filter { kinds.contains($0) } }
 }
 
+/// When eido may ask an AI model that a rule opens something to, the most private first.
+enum AccessWhen: String, CaseIterable, Sendable {
+    case fails, first, only
+
+    /// How often the model is asked, seldom first.
+    var asked: Int {
+        switch self {
+        case .fails: 0
+        case .first: 1
+        case .only: 2
+        }
+    }
+}
+
 /// How much gets through, what is hidden from it, and what may be done: 0 nothing, 1 asks every
 /// time, 2 asks when it matters.
 struct AccessLevel: Equatable, Sendable {
     var see: Int
     var hide: Set<AccessHide>
     var act: Int
+    /// For an AI model that eido can ask. Nil is `fails`.
+    var when: AccessWhen?
+
+    private var asked: Int { (when ?? .fails).asked }
 
     static let nothing = AccessLevel(see: 0, hide: Set(AccessHide.allCases), act: 0)
     static let full = AccessLevel(see: 100, hide: [], act: 2)
 
     /// Whether this lets through no more to read than `other`.
     func readsNoMore(than other: AccessLevel) -> Bool {
-        see == 0 || (see <= other.see && other.hide.isSubset(of: hide))
+        see == 0 || (see <= other.see && other.hide.isSubset(of: hide) && asked <= other.asked)
     }
 
     /// The more private of the two in what is read.
     func readingJoined(_ other: AccessLevel) -> AccessLevel {
-        AccessLevel(see: min(see, other.see), hide: hide.union(other.hide), act: act)
+        AccessLevel(
+            see: min(see, other.see), hide: hide.union(other.hide), act: act, when: asked < other.asked ? when : other.when)
     }
 
     func isSame(as other: AccessLevel) -> Bool {
-        see == other.see && act == other.act && (see == 0 || hide == other.hide)
+        see == other.see && act == other.act && (see == 0 || (hide == other.hide && asked == other.asked))
     }
 }
 
@@ -50,6 +69,8 @@ struct AccessGroup: Equatable, Sendable {
     let match: [String]
     let about: String
     let areas: [AccessArea]
+    /// A person or company whose real name always shows, also where a rule hides people.
+    var showName = false
 }
 
 /// One rule: what one party gets from one thing. What it leaves out comes from the next wider rule.
@@ -59,6 +80,7 @@ struct AccessLine: Equatable, Sendable {
     var see: Int?
     var hide: [AccessHide]?
     var act: Int?
+    var when: AccessWhen?
 
     var pair: AccessPair { AccessPair(thing: thing, party: party) }
 }
@@ -111,15 +133,19 @@ extension AccessGroup {
               let name = json["name"]?.string, let match = json["match"]?.strings, let about = json["about"]?.string,
               let areas = json["areas"]?.strings
         else { return nil }
-        self.init(id: id, kind: kind, name: name, match: match, about: about, areas: areas.compactMap(AccessArea.init(rawValue:)))
+        self.init(
+            id: id, kind: kind, name: name, match: match, about: about, areas: areas.compactMap(AccessArea.init(rawValue:)),
+            showName: json["showName"]?.bool == true)
     }
 
     var json: JSONValue {
-        [
+        var members: [String: JSONValue] = [
             "id": .string(id), "kind": .string(kind.rawValue), "name": .string(name),
             "match": .array(match.map { .string($0) }), "about": .string(about),
             "areas": .array(areas.map { .string($0.rawValue) }),
         ]
+        if showName { members["showName"] = true }
+        return .object(members)
     }
 }
 
@@ -128,7 +154,8 @@ extension AccessLine {
         guard let party = json["party"]?.string, let thing = json["thing"]?.string, AccessThing(thing) != nil else { return nil }
         self.init(
             party: party, thing: thing, see: json["see"]?.whole,
-            hide: json["hide"]?.strings?.compactMap(AccessHide.init(rawValue:)), act: json["act"]?.whole)
+            hide: json["hide"]?.strings?.compactMap(AccessHide.init(rawValue:)), act: json["act"]?.whole,
+            when: json["when"]?.string.flatMap(AccessWhen.init(rawValue:)))
     }
 
     var json: JSONValue {
@@ -136,6 +163,7 @@ extension AccessLine {
         if let see { members["see"] = JSONValue(whole: see) }
         if let hide { members["hide"] = .array(hide.map { .string($0.rawValue) }) }
         if let act { members["act"] = JSONValue(whole: act) }
+        if let when { members["when"] = .string(when.rawValue) }
         return .object(members)
     }
 }
@@ -188,24 +216,43 @@ enum AccessThing: Equatable, Sendable {
     }
 }
 
+/// How far outside the Mac a party is.
+enum AccessZone: Sendable { case mac, near, outside }
+
 /// Who receives or changes something.
 struct AccessParty: Equatable, Identifiable, Sendable {
     let id: String
     let name: String
-    let isOnMac: Bool
+    let zone: AccessZone
     /// Whether how much it sees can be set. eido itself reads what the owner connected.
     let reads: Bool
+    /// An AI model that eido itself asks. It only ever reads, and a rule for it also says when.
+    var isModel = false
+
+    var isOnMac: Bool { zone == .mac }
 
     static let known = [
-        AccessParty(id: "eido", name: "eido", isOnMac: true, reads: false),
-        AccessParty(id: "claude", name: "Claude", isOnMac: false, reads: true),
+        AccessParty(id: "eido", name: "eido", zone: .mac, reads: false),
+        AccessParty(id: "claude", name: "Claude", zone: .outside, reads: true),
+        AccessParty(id: "apple", name: "Apple\u{2019}s model", zone: .near, reads: true, isModel: true),
+        AccessParty(id: "lumo", name: "Proton Lumo", zone: .outside, reads: true, isModel: true),
+        AccessParty(id: "anthropic", name: "Anthropic", zone: .outside, reads: true, isModel: true),
+        AccessParty(id: "openai", name: "OpenAI", zone: .outside, reads: true, isModel: true),
+        AccessParty(id: "gemini", name: "Gemini", zone: .outside, reads: true, isModel: true),
     ]
+
+    /// The least an AI model is asked with: who an item is from and when. A count answers nothing.
+    static let leastToAsk = 11
+
+    static func isModel(_ id: String) -> Bool { known.contains { $0.id == id && $0.isModel } }
+
+    static func name(_ id: String) -> String { known.first { $0.id == id }?.name ?? ApprovalText.line(id) }
 
     /// Every party eido knows, then any other that the rules name.
     static func all(in books: AccessBook...) -> [AccessParty] {
         var found = known
         for line in books.flatMap(\.lines) where !found.contains(where: { $0.id == line.party }) {
-            found.append(AccessParty(id: line.party, name: ApprovalText.line(line.party), isOnMac: false, reads: true))
+            found.append(AccessParty(id: line.party, name: ApprovalText.line(line.party), zone: .outside, reads: true))
         }
         return found
     }
@@ -232,7 +279,16 @@ struct AccessDial: Equatable, Sendable {
         return stops[book.dial].parties[party]?[area] ?? .nothing
     }
 
-    static let editions: [[AccessDial]] = [first]
+    static let editions: [[AccessDial]] = [first, second]
+
+    /// Edition 2 adds one thing: at Relay, Apple's model reads every word, never a sensitive subject.
+    private static let second: [AccessDial] = first.enumerated().map { index, stop in
+        guard index == first.count - 1 else { return stop }
+        // No setting opens memories (ADR 0027).
+        let areas = AccessArea.allCases.filter { $0 != .memories }
+        let row = Dictionary(uniqueKeysWithValues: areas.map { ($0, level(100, some, 0)) })
+        return AccessDial(name: stop.name, says: stop.says, parties: stop.parties.merging(["apple": row]) { $1 })
+    }
 
     private static let most: Set<AccessHide> = [.numbers, .sensitive, .contact, .amounts]
     private static let some: Set<AccessHide> = [.numbers, .sensitive]
@@ -249,11 +305,11 @@ struct AccessDial: Equatable, Sendable {
         AccessDial(name: "Privacy gateway", says: "Almost nothing gets through.", parties: ["claude": [
             .email: count, .texts: .nothing, .money: .nothing, .docs: .nothing, .calendar: count, .todos: level(15, most, 1),
         ]]),
-        AccessDial(name: "Guarded", says: "Who, when and what about. You approve each change.", parties: ["claude": [
+        AccessDial(name: "Guarded", says: "Who, when and what it\u{2019}s about. You approve each change.", parties: ["claude": [
             .email: level(25, most, 1), .texts: count, .money: count, .docs: level(25, most, 0),
             .calendar: level(25, most, 1), .todos: level(100, some, 1),
         ]]),
-        AccessDial(name: "Balanced", says: "Short summaries, private details out.", parties: ["claude": [
+        AccessDial(name: "Balanced", says: "Short summaries, private details hidden. To-dos change without asking.", parties: ["claude": [
             .email: level(45, most, 1), .texts: level(25, most, 0), .money: level(25, most, 0), .docs: level(45, most, 0),
             .calendar: level(80, some, 1), .todos: level(100, some, 2),
         ]]),
@@ -261,7 +317,7 @@ struct AccessDial: Equatable, Sendable {
             .email: level(80, some, 2), .texts: level(45, most, 0), .money: level(80, some, 0), .docs: level(80, some, 0),
             .calendar: level(100, some, 1), .todos: level(100, some, 2),
         ]]),
-        AccessDial(name: "Relay", says: "Word for word. Codes stay hidden.", parties: ["claude": [
+        AccessDial(name: "Relay", says: "Every word but passwords, codes and account numbers.", parties: ["claude": [
             .email: level(100, few, 2), .texts: level(100, few, 0), .money: level(100, few, 0), .docs: level(100, few, 0),
             .calendar: level(100, few, 1), .todos: level(100, few, 2),
         ]]),
@@ -271,12 +327,15 @@ struct AccessDial: Equatable, Sendable {
 /// What eido can do in an area at all.
 enum AccessKinds {
     static func mostAct(_ party: String, _ area: AccessArea) -> Int {
-        switch (party, area) {
+        if AccessParty.isModel(party) { return 0 }
+        return switch (party, area) {
+        // No change is made in this area.
+        case (_, .memories): 0
         case ("eido", .money): 0
         case ("eido", .texts): 1
         case ("eido", _): 2
         case ("claude", .email), ("claude", .todos): 2
-        case (_, .email), (_, .calendar), (_, .todos): 1
+        case (_, .email), (_, .texts), (_, .calendar), (_, .todos): 1
         default: 0
         }
     }

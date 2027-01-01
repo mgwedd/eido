@@ -2,6 +2,7 @@
 
 import type * as React from "react"
 import { cn } from "@eido/ui/lib/utils"
+import { ProblemLine } from "@/components/trace-lines"
 import { plain } from "@/lib/replies/plain"
 
 /** Text from outside: never markup or a link, and its writing direction stays its own. */
@@ -29,14 +30,10 @@ export function Note({
   alert?: boolean
   children: React.ReactNode
 }) {
-  return (
-    <p
-      role={alert ? "alert" : "status"}
-      className={cn(
-        "text-sm",
-        alert ? "text-destructive" : "text-muted-foreground"
-      )}
-    >
+  return alert ? (
+    <ProblemLine>{children}</ProblemLine>
+  ) : (
+    <p role="status" className="text-sm text-muted-foreground">
       {children}
     </p>
   )

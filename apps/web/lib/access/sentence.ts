@@ -10,6 +10,7 @@ import {
   type AccessArea,
   type AccessDecision,
   type AccessHide,
+  type AccessWhen,
   type GateAccessGroup,
   type GateAccessRules,
   type RuleBlank,
@@ -23,10 +24,13 @@ import {
   partiesOf,
   partsOf,
   placeOf,
+  readLimit,
   removeLine,
   saveGroup,
   setAct,
   setReading,
+  setSee,
+  setWhen,
   thingOf,
   withLine,
   type AccessPair,
@@ -35,7 +39,7 @@ import {
 import { MAX_GROUPS, senderGroup } from "@/lib/access/group-draft"
 
 // A rule as a sentence with blanks (ADR 0023), and what filling or clearing one does to the draft.
-// The words come from the shared `ruleSentence`; the dials and the graph edit the same line.
+// The words come from the shared `ruleSentence`; the choices beside it edit the same line.
 
 /** The line on screen, and the area it is looked at in. */
 export type ShownPair = AccessPair & { area: AccessArea }
@@ -81,7 +85,7 @@ export function sentenceOf(rules: GateAccessRules, at: ShownPair): RulePart[] {
   return parts.flatMap((part, index): RulePart[] => {
     if (line.see === undefined && see >= 0) {
       if (index === see)
-        return [{ blank: "see", text: "as much as it does now", empty: true }]
+        return [{ blank: "see", text: "as much as usual", empty: true }]
       if (index === see + 1) return [{ text: " of " }]
       // What is hidden goes with how much gets through.
       if (hide >= 0 && Math.abs(index - hide) <= 1) return []
@@ -89,35 +93,13 @@ export function sentenceOf(rules: GateAccessRules, at: ShownPair): RulePart[] {
     if (line.act === undefined && act >= 0) {
       if (index === act - 1) return [{ text: ", and " }]
       if (index === act)
-        return [{ blank: "act", text: "asks as it does now", empty: true }]
+        return [{ blank: "act", text: "asks as usual", empty: true }]
     }
     return [part]
   })
 }
 
-/**
- * The same sentence for a card: a blank that means any goes, with the words before it, and three
- * or more hidden kinds are counted. Full size has every blank.
- */
-export const shortSentence = (
-  parts: readonly RulePart[],
-  hidden: number
-): RulePart[] => {
-  const any = (part: RulePart | undefined) =>
-    part !== undefined &&
-    "blank" in part &&
-    part.empty === true &&
-    (part.blank === "topic" || part.blank === "who")
-  return parts
-    .filter((part, index) => !any(part) && !any(parts[index + 1]))
-    .map((part) =>
-      "blank" in part && part.blank === "hide" && hidden > 2
-        ? { ...part, text: `${String(hidden)} kinds of detail` }
-        : part
-    )
-}
-
-/** The stops the amount can be set to in the sentence. The slider sets anything between. */
+/** The stops the amount can be set to. A rule from before can stand anywhere between two. */
 export const seeStops = (
   area: AccessArea
 ): readonly { see: number; text: string }[] =>
@@ -125,6 +107,30 @@ export const seeStops = (
     see,
     text: seeInWords(see, area),
   }))
+
+const STOPS = seeStops("email").map(({ see }) => see)
+
+/** How many stops there are, for a control that goes by their order. */
+export const LAST_STOP = STOPS.length - 1
+
+/** Where an amount stands among the stops, from 0. */
+export const stopIndex = (see: number): number => STOPS.indexOf(stopOf(see))
+
+/**
+ * The rules with a pair moved to a stop, from those a drag began at. Back where it began they are
+ * the same rules again, so that a slip of the finger leaves nothing behind.
+ */
+export function moveTo(
+  from: GateAccessRules,
+  at: ShownPair,
+  index: number
+): GateAccessRules {
+  const level = levelAt(from, placeOf(from, at.thing, at.area), at.party)
+  const stop = STOPS[Math.min(Math.max(index, 0), LAST_STOP)] ?? 0
+  if (stop === stopOf(level.see)) return from
+  const most = readLimit(from, at, at.area)?.see ?? 100
+  return setSee(from, at, Math.min(stop, most), at.area)
+}
 
 /** The stop an amount reads as. */
 export const stopOf = (see: number): number =>
@@ -155,6 +161,7 @@ export type Filled =
   | { blank: "who"; id?: string }
   | { blank: "hide"; hide: readonly AccessHide[] }
   | { blank: "act"; act: AccessAct }
+  | { blank: "when"; when: AccessWhen }
 
 /** What a choice in the "from whom" list stands for: a group, or a kind of sender not used yet. */
 export const kindChoice = (id: string): string => `kind:${id}`
@@ -199,7 +206,7 @@ function drawn(
   const reads = partiesOf(rules).find((one) => one.id === pair.party)?.reads
   return reads === false
     ? withLine(rules, pair, { act: level.act })
-    : setReading(rules, pair, level, area)
+    : setReading(rules, pair, { when: "fails", ...level }, area)
 }
 
 /** Moves a line to other blanks, where there is none. It keeps what it says, within the limits. */
@@ -214,7 +221,12 @@ function moved(
   const reads = partiesOf(rules).find((one) => one.id === to.party)?.reads
   let next = removeLine(rules, from)
   if (line.see !== undefined && reads !== false)
-    next = setReading(next, to, { see: line.see, hide: line.hide ?? [] }, area)
+    next = setReading(
+      next,
+      to,
+      { see: line.see, hide: line.hide ?? [], when: line.when ?? "fails" },
+      area
+    )
   if (line.act !== undefined) {
     const most = actLimit(next, to, area)
     next = setAct(next, to, line.act < most ? line.act : most, area)
@@ -307,7 +319,7 @@ export function placeRule(
     )
     return { rules: drawn(known, to, level, area), at: to }
   }
-  // Nothing is drawn at either end: look at the groups alone, which the graph has a place for.
+  // Nothing is drawn at either end: look at the groups alone, which the table has a row for.
   const plain = thingOf({ ...parts, area: undefined })
   return { rules: known, at: { ...to, thing: plain ?? thing } }
 }
@@ -326,15 +338,15 @@ export function fillBlank(
   const same = (next: GateAccessRules) => ({ rules: next, at })
   switch (filled.blank) {
     case "see":
-      return same(
-        setReading(rules, at, { see: filled.see, hide: level.hide }, at.area)
-      )
+      return same(setSee(rules, at, filled.see, at.area))
     case "hide":
       return same(
         setReading(rules, at, { see: level.see, hide: filled.hide }, at.area)
       )
     case "act":
       return same(setAct(rules, at, filled.act, at.area))
+    case "when":
+      return same(setWhen(rules, at, filled.when, at.area))
     case "party":
     case "area":
     case "topic":

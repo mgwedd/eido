@@ -56,7 +56,7 @@ eido answers on your Mac, with a model that runs there. Another company's AI, su
 - **You are asked first.** Before the first question you type that could reach one, the app asks for your yes. If you say no, your questions from this iPhone stay on your Mac.
 - **You can take it back.** Change your answer in the same place at any time. It holds from the next question on. What such an AI got before is with that company, under its own privacy terms.
 
-A question you speak never waits for this. It reaches only an AI that you said yes to before. A question asked through Siri or Shortcuts reaches none.
+A question you speak never waits for this and reaches none of them. Nor does one asked through Siri or Shortcuts.
 
 An AI that eido does not ask, but that comes to eido by itself, such as Claude when you connected it, is shown in the same place. You turn it off on the Mac.
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { GateInferenceRoutes, GatePassSettings } from "@eido/schemas"
+import type { GateMessagesAllowlist, GatePassSettings } from "@eido/schemas"
 import { changeStrength } from "@/lib/narrow"
 
 const folder = (id: string, name = id) => ({ id, name, token: "TOKEN1" })
@@ -27,6 +27,17 @@ describe("changeStrength", () => {
       changeStrength("messages-conversations", before, { conversations })
     expect(strength(["two"])).toBe("tap")
     expect(strength(["two", "three"])).toBe("passkey")
+  })
+
+  it("reads the rule for people whole: exceptions close, the rule itself opens", () => {
+    const rule = { conversations: ["group"], everyoneWrittenTo: true as const }
+    const strength = (before: GateMessagesAllowlist, after: typeof before) =>
+      changeStrength("messages-conversations", before, after)
+    expect(strength(rule, { ...rule, except: ["one"] })).toBe("tap")
+    expect(strength(rule, { conversations: ["group"] })).toBe("tap")
+    expect(strength({ ...rule, except: ["one"] }, rule)).toBe("passkey")
+    expect(strength({ conversations: ["group"] }, rule)).toBe("passkey")
+    expect(strength(rule, { conversations: ["group", "one"] })).toBe("passkey")
   })
 
   it("lets a tool limit only tighten on a tap", () => {
@@ -88,21 +99,5 @@ describe("changeStrength", () => {
     expect(
       strength({ ...before, keys: [{ ...key("lumo"), field: "other" }] })
     ).toBe("passkey")
-  })
-
-  it("does not call a reordered route list closing", () => {
-    const bucket = (
-      name: string,
-      kind: "ask.plan" | "ask.answer"
-    ): GateInferenceRoutes["buckets"][number] => ({
-      name,
-      kinds: [kind],
-      provider: "local",
-    })
-    const [a, b] = [bucket("a", "ask.plan"), bucket("b", "ask.answer")]
-    const strength = (buckets: GateInferenceRoutes["buckets"]) =>
-      changeStrength("inference-routes", { buckets: [a, b] }, { buckets })
-    expect(strength([b])).toBe("tap")
-    expect(strength([b, a])).toBe("passkey")
   })
 })

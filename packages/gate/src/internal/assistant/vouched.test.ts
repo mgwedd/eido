@@ -48,6 +48,7 @@ function gate(drawn: Partial<GateAccessRules>, over: Partial<Fact>) {
   signedAccess(s.db, drawn)
   const fact: Fact = {
     id: "m1",
+    version: "v1",
     addresses: ["eve@example.org"],
     matches: { topics: [], unjudged: [] },
     sensitive: false,

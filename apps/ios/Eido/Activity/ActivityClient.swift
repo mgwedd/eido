@@ -26,7 +26,9 @@ struct ActivityEntry: Decodable, Equatable, Identifiable, Sendable {
 
     /// A value from a newer gate reads as the gate's own.
     var actor: ActivityActor {
-        switch displayActor {
+        // A model outside eido is asked only about a question the owner typed, whoever wrote the row.
+        if action == "inference.remote" { return .you }
+        return switch displayActor {
         case "you": .you
         case "auto": .auto
         default: .gate

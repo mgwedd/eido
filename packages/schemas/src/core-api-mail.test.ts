@@ -69,6 +69,7 @@ const list = {
         account: null,
       },
       archivable: 12,
+      archive: { messages: 12, idsHash: "c".repeat(64) },
     },
   ],
   totals: { messages: 18, senders: 1 },
@@ -87,6 +88,17 @@ describe("mail list API schema", () => {
         people: [{ ...row, unread: undefined }],
       }).ok
     ).toBe(false)
+  })
+
+  test("a row can name its text conversation", () => {
+    const withChat = (chat: unknown) =>
+      validateCoreApiMailList({
+        ...list,
+        people: [{ ...row, kind: "text", chat }],
+      }).ok
+    expect(withChat("iMessage;-;+15550100100")).toBe(true)
+    expect(withChat("")).toBe(false)
+    expect(withChat(null)).toBe(false)
   })
 
   test("a deadline is a calendar day", () => {
@@ -167,6 +179,25 @@ describe("mail change API schemas", () => {
     expect(
       validateCoreApiReplyDraftRequest({ ...request, send: "yes" }).ok
     ).toBe(false)
+  })
+
+  test("a reply request names an owed reply or a conversation, never both or neither", () => {
+    const chat = "iMessage;-;+15550100100"
+    const body = "See you there"
+    const ok = (request: object) => validateCoreApiReplyDraftRequest(request).ok
+    expect(ok({ chat, body })).toBe(true)
+    expect(ok({ obligationId: 7, body })).toBe(true)
+    expect(ok({ chat, obligationId: 7, body })).toBe(false)
+    expect(ok({ body })).toBe(false)
+  })
+
+  test("a conversation takes the owner's own text only, and that is always sent", () => {
+    const chat = "iMessage;-;+15550100100"
+    const ok = (request: object) => validateCoreApiReplyDraftRequest(request).ok
+    expect(ok({ chat })).toBe(false)
+    expect(ok({ chat, body: "" })).toBe(false)
+    expect(ok({ chat, body: "Hi", send: false })).toBe(false)
+    expect(ok({ chat: "two words", body: "Hi" })).toBe(false)
   })
 
   test("draft_exists can name the live intent", () => {

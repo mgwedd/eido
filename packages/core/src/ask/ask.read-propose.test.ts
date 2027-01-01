@@ -78,6 +78,7 @@ function proposer(
   gate: ReturnType<typeof fakeGate>
 ): AskProposer {
   const propose = createProposer({
+    timezone: () => Promise.resolve("Etc/UTC"),
     db,
     gate,
     queue: () => Promise.resolve(queue),
@@ -96,6 +97,7 @@ function deps(
   propose?: AskProposer
 ): AskDeps {
   return {
+    timezone: "Etc/UTC",
     db,
     queue,
     budgetTokens: 3000,
@@ -196,7 +198,7 @@ describe("a propose route", () => {
     )
     const sent = JSON.stringify(requests[1]?.messages)
     expect(sent).toContain("Cancel the todo about the dentist")
-    expect(sent).not.toContain("Today is 2030-06-01.\\nMessage:")
+    expect(sent).not.toContain("Today is Saturday, 2030-06-01.\\nMessage:")
   })
 
   test.each([

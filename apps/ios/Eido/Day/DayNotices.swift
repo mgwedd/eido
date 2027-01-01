@@ -64,6 +64,7 @@ final class DayNoticeMemory {
     private let defaults: UserDefaults?
 
     init(defaults: UserDefaults?) { self.defaults = defaults }
+    @MainActor convenience init(for session: Session) { self.init(defaults: session.isDemo ? nil : .standard) }
 
     var hadAlerts: Bool {
         get { defaults?.bool(forKey: "hadAlerts") ?? false }
@@ -90,7 +91,7 @@ final class DayNoticesModel {
     private let memory: DayNoticeMemory
 
     init(session: Session, memory: DayNoticeMemory? = nil) {
-        let memory = memory ?? DayNoticeMemory(defaults: session.isDemo ? nil : .standard)
+        let memory = memory ?? DayNoticeMemory(for: session)
         let gate = session.gate
         self.memory = memory
         putOff = memory.putOffDefaults
@@ -100,8 +101,10 @@ final class DayNoticesModel {
 
     /// New defaults that wait, or what an update stopped until they are answered.
     var review: String? {
-        guard putOff < AccessDial.latest, let sheet = access.value?.sheet, !sheet.offers.isEmpty else { return nil }
-        return AccessLeftovers.stopped(sheet.stopped) ?? "New defaults for Claude wait for your answer."
+        // They can be put off in the setup as well.
+        guard max(putOff, memory.putOffDefaults) < AccessDial.latest, let sheet = access.value?.sheet, sheet.asksForAnswer
+        else { return nil }
+        return AccessLeftovers.stopped(sheet.stopped) ?? "New defaults for \(AccessDefaults.names(sheet)) wait for your answer."
     }
 
     var password: PasswordNotice? { passwords.loader.value.flatMap { $0.isShown ? $0 : nil } }

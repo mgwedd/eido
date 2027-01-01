@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { createHash } from "node:crypto"
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
@@ -57,6 +58,28 @@ describe("the confirm button", () => {
     act(() => root.render(<ConfirmButton strength="tap" action="Close now" />))
     expect(button().textContent).toBe("Close now")
     expect(button().querySelector("svg")).toBeNull()
+  })
+
+  test("a long name wraps in the button and never runs out of a small phone", () => {
+    act(() =>
+      root.render(
+        <ConfirmButton
+          strength="passkey"
+          action="Send what I approved"
+          className="min-h-11"
+        />
+      )
+    )
+    const classes = [...button().classList]
+    expect(classes).toEqual(
+      expect.arrayContaining([
+        "h-auto",
+        "min-h-11",
+        "max-w-full",
+        "whitespace-normal",
+      ])
+    )
+    expect(classes).not.toContain("whitespace-nowrap")
   })
 
   test("calls the passkey what this device does", () => {
@@ -149,7 +172,11 @@ describe("a waiting step that eido can undo", () => {
       act(() => press(container, "Add to-do"))
       await waitUntil(() => ready(container, "Undo"), "Undo never came")
       expect(calls.filter((call) => call.path.endsWith("/tap"))).toEqual([
-        { method: "POST", path: `/intents/${TODO}/tap`, body: {} },
+        {
+          method: "POST",
+          path: `/intents/${TODO}/tap`,
+          body: { payloadHash: hashOf("todo-1") },
+        },
       ])
       expect(get).not.toHaveBeenCalled()
       expect(container.textContent).toMatch(/Added, \d/)
@@ -185,6 +212,59 @@ test(
         ) === true,
       "never said why"
     )
+  },
+  WAITING_TEST_TIMEOUT_MS
+)
+
+test(
+  "a tap on something that changed meanwhile shows it as it is now, and approving that is another press",
+  async () => {
+    const [todo] = batchQueue
+    if (todo === undefined) throw new Error("no to-do")
+    const was = batchPrepared("todo-1", hashOf("todo-1"))
+    const payload = '{"args":{"title":"Buy paint"},"kind":"things.add_todo"}'
+    const now = {
+      ...was,
+      payload,
+      payloadHash: createHash("sha256").update(payload).digest("hex"),
+    }
+    let held = was
+    const calls = stubOwnerGate({
+      "/passkey/status": json(200, { enrolled: true, sessionExpiresAt: null }),
+      "/approvals": json(200, { intents: [todo] }),
+      "/approvals/todo-1/nonce": () => json(200, held),
+      "/intents/todo-1/tap": ({ body }) =>
+        JSON.stringify(body) ===
+        JSON.stringify({ payloadHash: held.payloadHash })
+          ? json(200, { intentId: "todo-1", state: "approved", nudge: false })
+          : json(409, {
+              code: "batch_refused",
+              reason: "changed",
+              intentId: "todo-1",
+              message: "an item no longer matches its payload hash",
+            }),
+    })
+    const taps = () => calls.filter(({ path }) => path.endsWith("/tap"))
+    act(() => root.render(<QueueView />))
+    await waitUntil(() => ready(container, "Add to-do"), "never ready")
+    held = now
+    act(() => press(container, "Add to-do"))
+    await waitUntil(
+      () =>
+        container.textContent?.includes("Changed. This is how it is now.") ===
+        true,
+      "never said that it changed"
+    )
+    expect(container.querySelector("article")?.textContent).toContain(
+      "Buy paint"
+    )
+    // A second press that was meant for what stood there before does nothing.
+    expect(ready(container, "Add to-do")).toBe(false)
+    await waitUntil(() => ready(container, "Add to-do"), "never ready again")
+    expect(taps()).toHaveLength(1)
+    act(() => press(container, "Add to-do"))
+    await waitUntil(() => taps().length === 2, "never approved")
+    expect(taps()[1]?.body).toEqual({ payloadHash: now.payloadHash })
   },
   WAITING_TEST_TIMEOUT_MS
 )

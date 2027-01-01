@@ -38,7 +38,10 @@ struct ThingView: View {
             session: session, search: ref.params["search"], conversation: ref.params["conversation"], size: size)
         case .access: AccessCard(session: session, params: ref.params, size: size)
         case .clean: CleanCard(session: session, size: size)
+        case .names: NamesCard(session: session, size: size)
         case .connections: ConnectionsCard(session: session, connector: ref.params["connector"], size: size)
+        case .routines: RoutinesCard(session: session, size: size)
+        case .memories: MemoriesCard(session: session, size: size)
         case .you: YouCard(session: session)
         case .devices: DevicesCard(session: session)
         case .pocket: if showsOutbox { PocketOutboxCard() } else { PocketCard(session: session) }
@@ -136,6 +139,7 @@ struct ThingScreen: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .background(Palette.background)
                 .demoMark(session.isDemo)
+                .solidBar()
                 .onPreferenceChange(ThingTitleKey.self) { [$title] value in $title.wrappedValue = value }
                 .navigationTitle(title ?? Thing.of(ref.kind)?.title ?? "Document")
                 .navigationBarTitleDisplayMode(.inline)

@@ -52,6 +52,88 @@ enum AskPresentation {
         result.status == .answered ? result.followUps ?? [] : []
     }
 
+    /// Where the owner's items were read for an answer, in the words the web app uses. Nil when
+    /// nothing was sent out and nothing of the owner's is in it.
+    static func readers(of result: AskAnswer) -> String? {
+        readers(
+            readBy: result.readBy, alsoAsked: result.alsoAsked, cites: !result.citations.isEmpty,
+            answered: result.status != .refused)
+    }
+
+    /// The same line for a stored answer. A question or a digest has none.
+    static func readers(of turn: Conversation.Turn) -> String? {
+        guard turn.role == .assistant else { return nil }
+        return readers(
+            readBy: turn.readBy, alsoAsked: turn.alsoAsked, cites: turn.sources?.isEmpty == false,
+            answered: !turn.text.isEmpty)
+    }
+
+    private static func readers(
+        readBy: AskReader?, alsoAsked: [AskReader]?, cites: Bool, answered: Bool
+    ) -> String? {
+        let others = alsoAsked ?? []
+        if let readBy {
+            let line = "\(partyName(readBy.party)) read \(itemCount(readBy.items)) for this answer."
+            return others.isEmpty ? line : line + " " + sent(others) { String($0) } + " too."
+        }
+        if !others.isEmpty {
+            return sent(others, count: itemCount) + "." + (answered ? " Your Mac wrote this answer." : "")
+        }
+        return cites ? "Written on your Mac" : nil
+    }
+
+    /// "OpenAI was sent 3 items, Gemini 2 and Proton Lumo 1".
+    private static func sent(_ readers: [AskReader], count: (Int) -> String) -> String {
+        var words: [String] = []
+        for reader in readers {
+            let name = partyName(reader.party)
+            words.append(
+                words.isEmpty ? "\(name) was sent \(count(reader.items))" : "\(name) \(reader.items)")
+        }
+        guard words.count > 1, let last = words.popLast() else { return words.first ?? "" }
+        return words.joined(separator: ", ") + " and " + last
+    }
+
+    private static func itemCount(_ count: Int) -> String {
+        "\(count) \(count == 1 ? "item" : "items")"
+    }
+
+    /// An AI outside eido as the access rules name it. One this app does not know shows its id.
+    private static func partyName(_ party: String) -> String {
+        switch party {
+        case "apple": "Apple’s model"
+        case "lumo": "Proton Lumo"
+        case "anthropic": "Anthropic"
+        case "openai": "OpenAI"
+        case "gemini": "Gemini"
+        default: party
+        }
+    }
+
+    /// The setting a proposed change is about, named here and not in core's words.
+    static func title(of proposal: AskAnswer.SettingsProposal) -> String {
+        if let name = connector(of: proposal) { return KnownConnector.name(name) }
+        return switch proposal.ceremony.target {
+        case "settings-tools": "Settings tools"
+        case "file-roots": "Folders"
+        default: "A setting"
+        }
+    }
+
+    /// The connection whose new rules a proposed change asks to allow. Its card here lists all of them.
+    static func connector(of proposal: AskAnswer.SettingsProposal) -> String? {
+        proposal.ceremony.purpose == "manifest.pin" ? proposal.ceremony.target : nil
+    }
+
+    /// Said of every other change to a setting. This app has no card that lists all it would do, so it
+    /// offers no button for one.
+    static let confirmedOnMac = "Nothing has changed. To read all it changes and confirm it, ask for it in eido on your Mac."
+
+    /// Whether an answer proposes a change that only eido on the Mac can confirm.
+    static func hasChangeForMac(_ result: AskAnswer) -> Bool {
+        (result.proposals ?? []).contains { connector(of: $0) == nil }
+    }
+
     /// What became of a proposed intent: it waits for the owner, or the gate ran it on its own
     /// policy. A forbidden intent was not stored, so there is nothing to open.
     static func outcome(of result: IntentProposalResult) -> AskModel.Proposal {
@@ -85,7 +167,7 @@ enum AskPresentation {
             case .unclear: return ProposalWords.unclear
             case .answered(let result):
                 return ProposalQuestion(result)?.text ?? ProposalWords.nothing(result)
-                    ?? ProposalWords.summary(result.intents)
+                    ?? [ProposalWords.summary(result.intents), ProposalWords.rest(result)].compactMap(\.self).joined(separator: ". ")
             }
         }
         switch entry.state {

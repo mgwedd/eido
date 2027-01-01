@@ -8,8 +8,9 @@ import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { canonicalize, payloadHash } from "../canonical"
+import { createSeen } from "../health/seen"
 import type { GateRequest, Reply } from "../http"
-import { getInferenceCapabilities } from "../inference/routes"
+import { getInferenceCapabilities } from "../inference/models"
 import { vendorKeyEntry } from "../inference/vendor-key"
 import {
   auditRows,
@@ -119,13 +120,19 @@ function readers(
 }
 const sessionOf = (manager: PassManager) => join(fake.dir, manager, "session")
 
+/** A change made from the settings in force, as the phone sends it. */
+const asked = (settings: unknown) => ({
+  settings,
+  replaces: payloadHash(passSettings.approved(env.db)),
+})
+
 /** Prepares and signs `settings` as the phone does, sending `token` beside them. */
 async function sign(
   settings: GatePassSettings,
   token?: string
 ): Promise<Reply> {
   const prepared = validateGatePassPrepared(
-    (await preparePassRoute(request(settings), state)).body
+    (await preparePassRoute(request(asked(settings)), state)).body
   )
   if (!prepared.ok) throw new Error(prepared.errors.join("; "))
   const authorization = controlAuthorization(env.db, {
@@ -184,7 +191,7 @@ describe("before the owner signs anything", () => {
 
 describe("the settings ceremony", () => {
   it("prepares exactly the settings, then stores them and the token with the signature", async () => {
-    const reply = await preparePassRoute(request(SET), state)
+    const reply = await preparePassRoute(request(asked(SET)), state)
     expect(reply.body).toMatchObject({
       purpose: "policy.set",
       target: "proton-pass",
@@ -222,6 +229,22 @@ describe("the settings ceremony", () => {
       expect(dump).not.toContain(FAKE_TOKEN)
       expect(dump).not.toContain(payloadHash(SECRET))
       expect(dump).not.toContain(payloadHash(FAKE_TOKEN))
+    }
+  )
+
+  unixIt(
+    "keeps how the last read of each key went, until the settings change",
+    async () => {
+      const seen = createSeen()
+      state.seen = seen
+      await sign(SET, FAKE_TOKEN)
+      await vendorKey(state, "lumo")
+      expect([...seen.pass]).toEqual([["lumo", "ok"]])
+      fake.setFields({})
+      await vendorKey(state, "lumo").catch(() => undefined)
+      expect([...seen.pass]).toEqual([["lumo", "not_readable"]])
+      await sign({ token: "keep", keys: KEYS })
+      expect([...seen.pass]).toEqual([])
     }
   )
 
@@ -275,7 +298,15 @@ describe("the settings ceremony", () => {
     ["an unknown field", { token: "keep", keys: [], secret: "x" }],
     ["text that is not JSON", "{"],
   ])("refuses to prepare %s", async (_name, settings) => {
-    expect(status(await preparePassRoute(request(settings), state))).toBe(400)
+    const body = typeof settings === "string" ? settings : asked(settings)
+    expect(status(await preparePassRoute(request(body), state))).toBe(400)
+  })
+
+  it("refuses a change made from settings that are no longer the ones in force", async () => {
+    const stale = asked(SET)
+    await sign(SET, FAKE_TOKEN)
+    const reply = await preparePassRoute(request(stale), state)
+    expect(reply).toMatchObject({ status: 409, body: { code: "stale" } })
   })
 
   it("needs a vault and a passkey setup, and a body", async () => {
@@ -298,6 +329,16 @@ describe("the settings ceremony", () => {
     })
     vi.spyOn(vault, "get").mockRejectedValue(new Error("locked"))
     expect(status(await getPass(state))).toBe(503)
+  })
+
+  it("invariant: a token removed while a new one is being stored stays removed", async () => {
+    const forget = vault.delete.bind(vault)
+    vi.spyOn(vault, "delete").mockImplementationOnce(async (key) => {
+      passSettings.narrow(env.db, { token: "remove", keys: [] })
+      await forget(key)
+    })
+    expect(status(await sign(SET, FAKE_TOKEN))).toBe(200)
+    expect(await vault.get(PASS_TOKEN_KEY)).toBeUndefined()
   })
 
   it("removes the token and its session, after which nothing is read", async () => {
@@ -354,13 +395,15 @@ describe("a vendor read from Pass", () => {
     expect(status(await passCheckRoute(state))).toBe(503)
   })
 
-  it("is offered for a bucket, though the vault holds nothing for it", async () => {
+  it("counts as a key, though the vault holds nothing for it", async () => {
     await vault.delete(vendorKeyEntry("lumo"))
     const reply = await getInferenceCapabilities({ db: env.db, vault })
     const parsed = validateGateInferenceCapabilities(reply.body)
     if (!parsed.ok) throw new Error(parsed.errors.join("; "))
     expect(
-      parsed.value.keys.filter((entry) => entry.set).map((e) => e.vendor)
+      parsed.value.providers
+        .filter(({ key }) => key)
+        .map(({ vendor }) => vendor)
     ).toEqual(["lumo"])
   })
 
@@ -473,7 +516,7 @@ describe("another password manager", () => {
   it("needs its own token: a change that keeps one is refused before it is signed", async () => {
     await sign(SET, FAKE_TOKEN)
     const reply = await preparePassRoute(
-      request({ ...OP, token: "keep" }),
+      request(asked({ ...OP, token: "keep" })),
       state
     )
     expect(reply).toEqual({
@@ -524,7 +567,7 @@ describe("another password manager", () => {
     ],
   ])("refuses to prepare %s", async (_name, settings, field) => {
     const reply = await preparePassRoute(
-      request({ ...settings, keys: [{ ...KEY, field }] }),
+      request(asked({ ...settings, keys: [{ ...KEY, field }] })),
       state
     )
     expect(reply.status).toBe(400)
@@ -535,7 +578,7 @@ describe("another password manager", () => {
     [{ ...OP, manager: "bitwarden" as const }, "value"],
   ])("prepares %j with the field %s", async (settings, field) => {
     const reply = await preparePassRoute(
-      request({ ...settings, keys: [{ ...KEY, field }] }),
+      request(asked({ ...settings, keys: [{ ...KEY, field }] })),
       state
     )
     expect(reply.status).toBe(200)

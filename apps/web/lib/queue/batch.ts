@@ -32,10 +32,16 @@ export function togetherBy(intent: PendingIntent): AccessConfirm | undefined {
   return intent.batchEligible === true ? "passkey" : undefined
 }
 
+/** Thousands of messages in one line: it never goes with anything but another of its kind. */
+const clearsInbox = (intent: PendingIntent): boolean =>
+  intent.kind === "email.sort"
+
 const allTaps = (intents: readonly PendingIntent[]) =>
   intents.every((intent) => togetherBy(intent) === "tap")
+/** Whether one passkey can cover these, as the gate has it. */
 const allSigned = (intents: readonly PendingIntent[]) =>
-  intents.every((intent) => intent.batchEligible === true)
+  intents.every((intent) => intent.batchEligible === true) &&
+  (intents.every(clearsInbox) || !intents.some(clearsInbox))
 
 /** The most that can go with these. */
 export const mostWith = (chosen: readonly PendingIntent[]): number =>
@@ -68,29 +74,41 @@ export const batchable = (
 export const canBatch = (
   intents: readonly PendingIntent[],
   passkey = true
-): boolean =>
-  [
+): boolean => {
+  const signed = batchable(intents, passkey).filter(
+    (intent) => intent.batchEligible === true
+  )
+  return [
     batchable(intents, false),
-    batchable(intents, passkey).filter(
-      (intent) => intent.batchEligible === true
-    ),
+    signed.filter((intent) => !clearsInbox(intent)),
+    signed.filter(clearsInbox),
   ].some((list) => list.length >= BATCH_MIN)
+}
 
 /**
  * What "Select all" ticks, oldest first: every change that can go together, or, when some need
- * the passkey and cannot, the ones that take a tap. One whose to-do is already done or cancelled in
- * Things is left for the owner to look at.
+ * the passkey and cannot, the ones that take a tap. The ones that clear an inbox are ticked when
+ * one of them is chosen already, or when nothing else goes together. One whose to-do is already
+ * done or cancelled in Things is left for the owner to look at.
  */
 export function selectable(
   intents: readonly PendingIntent[],
   todos: ThingsTodos,
-  passkey = true
+  passkey = true,
+  chosen: readonly PendingIntent[] = []
 ): string[] {
-  const free = batchable(intents, passkey).filter(
+  const open = batchable(intents, passkey).filter(
     ({ thingsTodoId }) =>
       thingsTodoId === undefined ||
       settledNote(todos.get(thingsTodoId)) === undefined
   )
+  const sorts = open.filter(clearsInbox)
+  const others = open.filter((intent) => !clearsInbox(intent))
+  const free =
+    sorts.length >= BATCH_MIN &&
+    (chosen.some(clearsInbox) || !canBatch(others, passkey))
+      ? sorts
+      : others
   const taps = free.filter((intent) => togetherBy(intent) === "tap")
   const signed = free.filter((intent) => intent.batchEligible === true)
   const picked =
@@ -122,6 +140,7 @@ const ALONE: Readonly<Partial<Record<Intent["kind"], string>>> = {
   "email.markRead": MAILBOX,
   "email.trash": MAILBOX,
   "email.untrash": MAILBOX,
+  "email.sort": MAILBOX,
   "file.create": FILES,
   "file.rename": FILES,
   "file.move": FILES,
@@ -140,13 +159,19 @@ export function aloneText(intent: PendingIntent): string {
   return why === undefined ? "One at a time" : `One at a time: ${why}`
 }
 
-/** Why one that may go with others cannot go with these, or not on this device. */
-export const apartText = (intent: PendingIntent, passkey = true): string =>
-  togetherBy(intent) === "passkey"
-    ? passkey
-      ? "Needs your passkey, so not with these"
-      : "Needs a passkey, and this device has none"
-    : "Takes only a tap, so not with these"
+/** Why one that may go with others cannot go with those chosen, or not on this device. */
+export const apartText = (
+  intent: PendingIntent,
+  chosen: readonly PendingIntent[],
+  passkey = true
+): string =>
+  togetherBy(intent) === "passkey" && !passkey
+    ? "Needs a passkey, and this device has none"
+    : clearsInbox(intent) !== chosen.some(clearsInbox)
+      ? "Clearing an inbox is approved apart, so not with these"
+      : togetherBy(intent) === "passkey"
+        ? "Needs your passkey, so not with these"
+        : "Takes only a tap, so not with these"
 
 /**
  * What a result or a refusal calls a change: its own title, so two of one kind can be told
@@ -163,10 +188,14 @@ export function itemName(view: CardView, todos: ThingsTodos): string {
 export type ItemExecution =
   GateBatchDecisionResult["items"][number]["execution"]
 
+/** Thousands of messages take a while, and the gate finishes them by itself. */
+export const CLEARING_TEXT = "Approved. eido is clearing it now."
+
 /** What one approved item's reply says happened. Absent means the gate reported no execution. */
-export function itemText(execution: ItemExecution): string {
+export function itemText(execution: ItemExecution, kind?: string): string {
   if (execution === undefined) return "Approved."
   if (execution === "executed") return "Done."
+  if (execution === "running" && kind === "email.sort") return CLEARING_TEXT
   if (execution === "running")
     return "Still running. What eido did says how it ends."
   return OUTCOME_TEXT[execution]

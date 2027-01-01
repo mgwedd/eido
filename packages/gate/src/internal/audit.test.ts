@@ -234,6 +234,40 @@ describe("audit chain", () => {
   })
 })
 
+describe("verifyChain over the last rows only", () => {
+  const row = (db: ReturnType<typeof openControlDb>) =>
+    append(db, {
+      actor: "system",
+      action: "policy.loaded",
+      target: "permissions",
+      detailHash: "0".repeat(64),
+    })
+
+  it("sees damage in the last rows, and leaves older damage to the whole walk", () => {
+    const db = openControlDb(":memory:")
+    for (let n = 0; n < 6; n++) row(db)
+    db.exec(
+      "DROP TRIGGER audit_log_no_update; UPDATE audit_log SET target = 'edited' WHERE seq = 2"
+    )
+    expect(verifyChain(db)).toMatchObject({ ok: false, brokenAtSeq: 3 })
+    expect(verifyChain(db, { last: 4 })).toMatchObject({
+      ok: false,
+      brokenAtSeq: 3,
+    })
+    expect(verifyChain(db, { last: 3 })).toEqual({ ok: true, rows: 3 })
+    expect(verifyChain(db, { last: 100 }).ok).toBe(false)
+    db.close()
+  })
+
+  it("walks a short or empty log whole", () => {
+    const db = openControlDb(":memory:")
+    expect(verifyChain(db, { last: 3 })).toEqual({ ok: true, rows: 0 })
+    row(db)
+    expect(verifyChain(db, { last: 3 })).toEqual({ ok: true, rows: 1 })
+    db.close()
+  })
+})
+
 describe("chainHolds", () => {
   /** Where each walk of the log started: 0 is all of it. */
   const walksFrom = () => {

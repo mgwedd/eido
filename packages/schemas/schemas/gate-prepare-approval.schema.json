@@ -61,6 +61,13 @@
         "maxLength": 128
       }
     },
+    "lapsesAt": {
+      "type": "string",
+      "format": "date-time",
+      "minLength": 20,
+      "maxLength": 40,
+      "description": "When it lapses if nobody decides it."
+    },
     "editedFrom": {
       "type": "string",
       "minLength": 1,
@@ -76,14 +83,39 @@
       "description": "`gate` when the gate wrote the rationale itself, as it does for everything a remote assistant proposes. Absent when the model wrote it.",
       "const": "gate"
     },
-    "warning": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 500,
-      "description": "The sentence of a gate-written `rationale` that warns the owner, as it stands there, so the card can mark it. Absent when nothing in it warns."
+    "warnings": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": { "type": "string", "minLength": 1, "maxLength": 1200 },
+      "description": "The sentences at the end of a gate-written `rationale` that warn the owner, in the order they stand there, so the card can mark them. One names whom eido filled in for stand-ins (ADR 0025). Absent when nothing in it warns."
     },
     "injection": {
       "$ref": "gate-intent-injection.schema.json"
+    },
+    "routine": {
+      "$ref": "gate-intent-routine.schema.json"
+    },
+    "repliesMost": {
+      "title": "GateRepliesMost",
+      "type": "object",
+      "description": "For an email that asks to hear the replies: the most the owner's rules let through of a reply from the people it goes to, whatever is chosen on the card. Whoever hears them gets no more than this and the choice together allow. Absent when the rules take nothing away. With several people it is the most that any of them leaves, and a reply on a topic the owner closed can get less. Display-only.",
+      "properties": {
+        "see": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "hide": {
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "$ref": "access-hide.schema.json"
+          }
+        }
+      },
+      "required": ["see", "hide"],
+      "additionalProperties": false
     },
     "confirm": {
       "type": "string",

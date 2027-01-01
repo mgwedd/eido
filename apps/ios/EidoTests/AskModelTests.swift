@@ -379,6 +379,45 @@ struct AskModelTests {
         #expect(answer.answer == "The invoice is due Friday [M1].")
     }
 
+    @Test("a typed question does not say that it was spoken")
+    func typedIsNotSpoken() async throws {
+        let server = try server()
+        let ask = model(server: server)
+        ask.draft = "q"
+        ask.send()
+        #expect(await waitUntil { !ask.isPending })
+        #expect(askBodies(server.transport).map { $0["spoken"] == nil } == [true])
+    }
+
+    @Test("a spoken question that failed is still a spoken one when it is asked again")
+    func retriedStaysSpoken() async throws {
+        let server = try server()
+        // Turned away, so it changed nothing and can be asked again.
+        server.configure(askStatus: 404, askBody: #"{"error":{"code":"not_found","message":"x"}}"#)
+        let ask = model(server: server)
+        #expect(await ask.sendSpoken("q") == .failed(.modelUnavailable))
+        ask.retry(try #require(ask.entries.first?.id))
+        #expect(await waitUntil { !ask.isPending })
+        #expect(askBodies(server.transport).map { $0["spoken"] as? Bool } == [true, true])
+    }
+
+    @Test("a session that ends mid-stream refuses and asks the app to recheck it")
+    func refusedMidStream() async throws {
+        let feed = StreamFeed()
+        let server = try server()
+        let rechecked = Counter()
+        let transport = FakeTransport({ _ in (404, Data()) }, stream: { _ in feed.reply })
+        let ask = AskModel(
+            core: CoreClient(api: APIClient(origin: server.origin, transport: transport)),
+            onRefused: { rechecked.increment(); return false })
+        ask.draft = "q"
+        ask.send()
+        feed.send(Self.delta("The invoice"))
+        feed.send("event: error\ndata: {\"error\":{\"code\":\"unauthenticated\",\"message\":\"x\"}}\n\n")
+        #expect(await waitUntil { ask.entries.first?.state == .failed(.refused) })
+        #expect(rechecked.value == 1)
+    }
+
     @Test("a 401 before the stream starts refuses and asks the app to recheck the session")
     func refusedBeforeStream() async throws {
         let feed = StreamFeed(status: 401, contentType: "application/json")
@@ -395,6 +434,15 @@ struct AskModelTests {
         #expect(await waitUntil { ask.entries.first?.state == .failed(.refused) })
         #expect(rechecked.value == 1)
     }
+}
+
+/// The body of each question sent to core, in order.
+func askBodies(_ transport: FakeTransport) -> [[String: Any]] {
+    transport.requests
+        .filter { $0.url?.path == "/api/core/ask" }
+        .compactMap { request in
+            request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        }
 }
 
 /// Blocks a fake transport's handler until the test opens it.

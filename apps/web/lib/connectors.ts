@@ -12,14 +12,14 @@ export type Health = Connector["health"]
 
 export const CONNECTORS_URL = "/api/gate/connector-settings"
 
-/** Where a connector is set up: Connections, opened at that connector. */
+/** Where a connector is set up: Connections, opened at that connector, or a card of its own. */
 export type ConnectorSetup = { href: string }
 
 export type CatalogEntry = {
   /** The name the gate uses for the connector. */
   id: string
   name: string
-  /** Null where nothing in the web app connects it (Messages: the reader's Full Disk Access is granted on the Mac). */
+  /** Null for a connector the catalog does not know. */
   setup: ConnectorSetup | null
 }
 
@@ -28,52 +28,48 @@ const setup = (id: string): ConnectorSetup => ({
 })
 
 /**
- * Every built-in connector, in the order Connections shows them. The gate reports only the
+ * Every built-in connector, in the order Connections shows them, and the one name it has on every
+ * card. The gate reports only the
  * connectors already pinned, so this list is what makes the rest reachable. Proton Mail and
  * Proton Calendar share Bridge, so they share its sign-in.
  */
 export const CONNECTOR_CATALOG: readonly CatalogEntry[] = [
   { id: "gmail", name: "Gmail", setup: setup("gmail") },
-  { id: "drive", name: "Drive", setup: setup("drive") },
+  { id: "drive", name: "Google Drive", setup: setup("drive") },
   {
     id: "proton-mail",
-    name: "Proton Mail (Bridge)",
+    name: "Proton Mail",
     setup: setup("proton-mail"),
   },
   {
     id: "proton-calendar",
-    name: "Proton Calendar (invitations via Bridge)",
+    name: "Proton Calendar",
     setup: setup("proton-mail"),
   },
-  { id: "simplefin", name: "SimpleFIN", setup: setup("simplefin") },
-  { id: "files", name: "Local folders", setup: setup("files") },
+  { id: "simplefin", name: "Bank", setup: setup("simplefin") },
+  { id: "files", name: "Folders", setup: setup("files") },
   { id: "things", name: "Things", setup: setup("things") },
   {
     id: "apple-eventkit",
-    name: "Apple Calendar & Reminders",
+    name: "Apple Calendar",
     setup: setup("apple-eventkit"),
   },
-  { id: "messages", name: "Messages", setup: null },
+  { id: "messages", name: "Messages", setup: { href: thingHref("messages") } },
 ]
 
-/** Display names for the built-in connectors; any other name is shown as sent. */
-const DISPLAY_NAMES: Readonly<Record<string, string>> = Object.fromEntries(
-  CONNECTOR_CATALOG.map((entry) => [entry.id, entry.name])
+const NAMES: ReadonlyMap<string, string> = new Map(
+  CONNECTOR_CATALOG.map(({ id, name }) => [id, name])
 )
 
-export function displayName(name: string): string {
-  return DISPLAY_NAMES[name] ?? name
-}
+/** True for a connector this app knows; any other goes by the name the gate gave. */
+export const isBuiltIn = (id: string): boolean => NAMES.has(id)
 
-/** The mail connectors eido can send from, and what their account is called beside its address. */
-const MAIL_NAMES: Readonly<Record<string, string>> = {
-  gmail: "Gmail",
-  "proton-mail": "Proton Mail",
-}
+export const displayName = (id: string): string => NAMES.get(id) ?? id
+
+const SENDS_MAIL: ReadonlySet<string> = new Set(["gmail", "proton-mail"])
 
 /** True for a connector eido can send email from. */
-export const sendsMail = (name: string): boolean =>
-  Object.hasOwn(MAIL_NAMES, name)
+export const sendsMail = (name: string): boolean => SENDS_MAIL.has(name)
 
 export type SendingAccount = {
   name: string
@@ -91,16 +87,15 @@ export function sendingAccounts({
   "connectors" | "googleTargets"
 >): SendingAccount[] {
   return connectors.flatMap(({ name, enabled, update, accountEmail }) => {
-    const mail = MAIL_NAMES[name]
     if (
-      mail === undefined ||
+      !sendsMail(name) ||
       !enabled ||
       (name === "gmail" && googleTargets?.gmail?.credentialStored === false)
     )
       return []
     return [
       {
-        name: mail,
+        name: displayName(name),
         ...(accountEmail === undefined ? {} : { address: accountEmail }),
         ...(update === undefined ? {} : { waits: true }),
       },
@@ -113,12 +108,7 @@ export function mailAccountLabel(
   connector: string | undefined,
   address: string | undefined
 ): string {
-  const name =
-    connector === undefined
-      ? undefined
-      : sendsMail(connector)
-        ? MAIL_NAMES[connector]
-        : displayName(connector)
+  const name = connector === undefined ? undefined : displayName(connector)
   if (address === undefined) return name ?? ""
   return name === undefined ? address : `${address} (${name})`
 }
@@ -151,12 +141,6 @@ export function catalogRows(reported: readonly Connector[]): CatalogRow[] {
 /** True when the gate reports a session-bound connector as unreachable while the owner is signed out on the Mac. */
 export function sessionUnavailable(connector: Connector): boolean {
   return connector.enabled && connector.unavailable === "session_unavailable"
-}
-
-export function healthLabel(connector: Connector): string {
-  if (!connector.enabled) return "Disabled"
-  if (sessionUnavailable(connector)) return "Unavailable"
-  return connector.health === "healthy" ? "Healthy" : "Paused"
 }
 
 /** The breaker follows the gate's health: healthy is closed, degraded backs off, open refuses reads. */
@@ -220,18 +204,6 @@ export function isSetUp(
   connector: Connector | undefined
 ): connector is Connector {
   return connector !== undefined && connector.credentialStored !== false
-}
-
-/** "A, B and C come back when you sign in on the Mac."; null when no connector waits on the session. */
-export function sessionNotice(connectors: readonly Connector[]): string | null {
-  const names = connectors
-    .filter(sessionUnavailable)
-    .map((c) => displayName(c.name))
-  const last = names.at(-1)
-  if (last === undefined) return null
-  if (names.length === 1)
-    return `${last} comes back when you sign in on the Mac.`
-  return `${names.slice(0, -1).join(", ")} and ${last} come back when you sign in on the Mac.`
 }
 
 /** True for the calendar row while Bridge is not healthy: invitations wait. */
@@ -320,14 +292,4 @@ export async function loadSyncStatus(signal: AbortSignal): Promise<SyncStatus> {
   } catch {
     return []
   }
-}
-
-/** What a failed sync reads as, by the fixed code core reports. */
-export function syncFailureMessage(
-  reason: Extract<SyncOutcome, { outcome: "failed" }>["reason"]
-): string {
-  return {
-    entity_required: "Choose what these accounts count as.",
-    run_failed: "The last sync failed.",
-  }[reason]
 }

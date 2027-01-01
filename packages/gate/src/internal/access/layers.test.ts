@@ -2,7 +2,7 @@ import { copyFileSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { decide } from "@eido/schemas"
+import { decide, isListed, MODEL_PARTIES } from "@eido/schemas"
 import type { AccessArea, GateAccessLine, GateAccessRules } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { append } from "../audit"
@@ -15,7 +15,7 @@ import {
 import { openControlDb } from "../control-db"
 import { messagesAllowlist } from "../messages/allowlist"
 import { storeNarrowing } from "../narrowing"
-import { OpensAccess, OwnerTableInvalid } from "../owner-table"
+import { OpensAccess, OwnerTableInvalid, SettingStale } from "../owner-table"
 import { auditRows, controlAuthorization } from "../test-fixtures"
 import { guardedGate } from "./guarded.test-support"
 import type { GuardedGate } from "./guarded.test-support"
@@ -23,7 +23,6 @@ import {
   accessHash,
   accessLayers,
   accessState,
-  AccessStale,
   accessTable,
   closeAccess,
   partiesIn,
@@ -160,10 +159,70 @@ describe("invariant: opening access takes the owner's passkey", () => {
         },
         request: gate.sign(prepared),
       })
-    ).toThrow(AccessStale)
+    ).toThrow(SettingStale)
     // Nothing of the refused change is left, what the owner closed included.
     expect(accessLayers(gate.db)).toEqual([OPEN, LESS])
     expect(gate.denied()).toBeUndefined()
+  })
+})
+
+describe("invariant: whose real name shows is the owner's signature too", () => {
+  const dana = {
+    id: "dana",
+    kind: "person" as const,
+    name: "Dana Whitlock",
+    match: ["dana@yard.example", "dana@whitlock.example"],
+    about: "",
+    areas: [],
+  }
+  const shown = { ...dana, showName: true as const }
+  const withDana = (group: GateAccessRules["groups"][number]) =>
+    rules([...OPEN.lines, line("group:dana", { act: 0 })], { groups: [group] })
+  const listed = (address: string) =>
+    isListed(accessLayers(gate.db), { address })
+
+  it("refuses to add a name with a tap, also while nothing is open", () => {
+    gate.open(withDana(dana))
+    expect(() => {
+      close(withDana(shown))
+    }).toThrow(OpensAccess)
+    expect(() => {
+      close(rules([], { groups: [shown] }))
+    }).toThrow(OpensAccess)
+    expect(listed("dana@yard.example")).toBe(false)
+  })
+
+  it("takes a name off with a tap, at once, and needs a signature to put it back", () => {
+    gate.open(withDana(shown))
+    expect(listed("dana@yard.example")).toBe(true)
+    close(withDana(dana))
+    expect(listed("dana@yard.example")).toBe(false)
+    expect(sees("email")).toEqual({ see: 80, act: 1 })
+    expect(() => {
+      close(withDana(shown))
+    }).toThrow(OpensAccess)
+    gate.open(withDana(shown))
+    expect(listed("dana@yard.example")).toBe(true)
+  })
+
+  it("takes one address, or the whole group, off with a tap", () => {
+    const alone = (...groups: GateAccessRules["groups"]) =>
+      rules(OPEN.lines, { groups })
+    gate.open(alone(shown))
+    close(alone({ ...shown, match: ["dana@yard.example"] }))
+    expect(listed("dana@yard.example")).toBe(true)
+    expect(listed("dana@whitlock.example")).toBe(false)
+    close(alone())
+    expect(listed("dana@yard.example")).toBe(false)
+  })
+
+  it("lets a stored layer that lists more through nowhere", () => {
+    gate.open(withDana(dana))
+    controlTransaction(gate.db, "narrowing", () => {
+      storeNarrowing(gate.db, "access-rules", withDana(shown))
+    })
+    expect(accessState(gate.db).verified).toBe(true)
+    expect(listed("dana@yard.example")).toBe(false)
   })
 })
 
@@ -229,7 +288,7 @@ describe("invariant: closing never takes a passkey", () => {
     close(LESS)
     expect(() => {
       closeAccess(gate.db, value)
-    }).toThrow(AccessStale)
+    }).toThrow(SettingStale)
   })
 
   it.each([
@@ -607,6 +666,11 @@ describe("partiesIn", () => {
   it("names the parties eido knows and every one with a line", () => {
     expect(
       partiesIn([rules([line("area:docs", { act: 0 }, "vendor:one")])])
-    ).toEqual(["eido", "claude", "vendor:one"])
+    ).toEqual([
+      "eido",
+      "claude",
+      ...MODEL_PARTIES.map(({ id }) => id),
+      "vendor:one",
+    ])
   })
 })

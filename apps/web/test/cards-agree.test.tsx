@@ -23,6 +23,7 @@ import {
   signs,
   waits,
 } from "./replies-server"
+import { stood } from "./stood"
 import { cardPage } from "./thing-harness"
 import { WAITING_TEST_TIMEOUT_MS, waitUntil } from "./wait-until"
 
@@ -88,10 +89,11 @@ test("a reply that waits, goes out or is discarded is the same in Replies, Waiti
     () => count() === "0" && waitingRows() === 0,
     "a discarded reply still waits"
   )
-  // One read for the header and one for the card.
-  expect(to("GET /api/gate/approvals").length - reads).toBe(2)
+  // One read for the header and the card.
+  expect(to("GET /api/gate/approvals").length - reads).toBe(1)
 
   signs()
+  await stood()
   await send()
   await waitUntil(() => to(DECIDE).length === 2, "it was never sent")
   await waitUntil(

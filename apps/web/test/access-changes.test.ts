@@ -2,16 +2,20 @@ import { describe, expect, test } from "vitest"
 import {
   ACCESS_AREAS,
   accessOffers,
-  type AccessAct,
+  LEAST_TO_ASK,
+  type AccessWhen,
   type GateAccessLine,
   type GateAccessRules,
 } from "@eido/schemas"
 import {
+  aboutWords,
   changeRows,
   dialWords,
   goneRules,
   guessWords,
   hiddenInAll,
+  leavesMac,
+  offeredTo,
   offerRow,
   outsideNames,
   ruleName,
@@ -24,8 +28,8 @@ import {
 } from "../lib/access/draft"
 import {
   beforeClosing,
-  offWords,
   stoppedWords,
+  toolWords,
   waitingIn,
 } from "../lib/access/extra"
 import {
@@ -33,6 +37,7 @@ import {
   accessView,
   GARDEN,
   NEW,
+  NURSERY,
   ROWAN,
   WRITTEN,
 } from "./fixtures/access"
@@ -63,8 +68,8 @@ describe("what a change does, one line for each rule", () => {
     }
     expect(said(bare(), next)).toEqual([
       "+ Email for Claude: a short summary → every word; contact details and amounts no longer hidden",
-      "- Texts for Claude: who, when and a line Eido writes about what was said → nothing",
-      "- Documents for Claude: names and places and dates hidden too",
+      "- Texts for Claude: who, when and the gist → nothing",
+      "- Documents for Claude: names, places and dates hidden too",
       "+ Calendar for Claude: sensitive subjects no longer hidden",
       "- To-dos for Claude: asks before every change",
     ])
@@ -82,9 +87,10 @@ describe("what a change does, one line for each rule", () => {
       ],
     }
     expect(said(bare(1), next)).toEqual([
-      "- Documents for Eido: may change nothing",
+      "- Documents for eido: may change nothing",
       "+ Email for Claude: sends without asking to businesses you’ve emailed before, and asks for the rest",
       "+ Rowan Hale in email for Claude: sends to them without asking, and asks for the rest",
+      "+ Rowan Hale in texts for Claude: may ask to make changes",
       "+ Calendar for Claude: may ask to make changes",
       "+ To-dos for Claude: changes them without asking",
     ])
@@ -98,7 +104,7 @@ describe("what a change does, one line for each rule", () => {
     expect(said(bare(0), next)).toEqual([
       "+ Garden in email and documents for Claude: nothing → every word",
     ])
-    // Someone is named only where Eido can know them.
+    // Someone is named only where eido can know them.
     const someone = {
       ...bare(0),
       lines: [line("group:rowan-hale", { see: 100, hide: [] })],
@@ -116,7 +122,9 @@ describe("what a change does, one line for each rule", () => {
     expect(said(at(35), at(50))).toEqual([
       "+ Email for Claude: a longer summary",
     ])
-    expect(said(at(50), at(35))).toEqual(["- Email for Claude: a shorter one"])
+    expect(said(at(50), at(35))).toEqual([
+      "- Email for Claude: a shorter summary",
+    ])
   })
 
   test("a group that means more people now is an opening, and says so", () => {
@@ -137,7 +145,46 @@ describe("what a change does, one line for each rule", () => {
     expect(
       said(own, saveGroup(own, { ...ROWAN, match: ["example.org"] }))
     ).toEqual([
-      "+ Rowan Hale in email and texts for Eido: asks before every change, for more than before",
+      "+ Rowan Hale in email and texts for eido: asks before every change, for more than before",
+    ])
+  })
+
+  test("a topic that is looked for in fewer areas is said where it no longer counts", () => {
+    const saved = accessRules({
+      dial: 4,
+      groups: [{ ...GARDEN, areas: ["email", "texts", "docs"] }],
+      lines: [line("group:garden", { see: 0, hide: [], act: 0 })],
+    })
+    const next = saveGroup(saved, { ...GARDEN, areas: ["texts", "docs"] })
+    expect(said(saved, next)).toEqual([
+      "+ Garden in email for Claude: nothing → most; sends without asking to businesses you’ve emailed before, and asks for the rest",
+    ])
+  })
+
+  test("an opening with nothing different of its own says what opens", () => {
+    // Rowan's rule held back what the one for the nursery gives.
+    const held = accessRules({
+      lines: [
+        line("area:email", { see: 0, hide: [] }),
+        line("area:texts", { see: 0, hide: [] }),
+        line("group:rowan-hale", { see: 0, hide: [] }),
+        line("group:example-nursery", { see: 100, hide: [] }),
+      ],
+    })
+    const free = {
+      ...held,
+      lines: held.lines.filter(({ thing }) => thing !== "group:rowan-hale"),
+    }
+    expect(said(held, free)).toEqual([
+      "+ Rowan Hale in email and texts for Claude: other rules let more through now",
+    ])
+    // Nothing can be changed in money yet, and a rule that says otherwise is signed.
+    const kept = {
+      ...bare(),
+      lines: [{ ...line("area:money", { act: 0 }), party: "eido" }],
+    }
+    expect(said(kept, bare())).toEqual([
+      "+ Money for eido: may do more there once eido can",
     ])
   })
 
@@ -147,13 +194,136 @@ describe("what a change does, one line for each rule", () => {
     expect(said(saved, next)).toEqual([
       "- Garden in email and documents for Claude: every word → a short summary; sensitive subjects, contact details and amounts hidden too",
     ])
-    expect(goneRules(saved, next)).toEqual(["Garden for Claude"])
+    expect(goneRules(saved, next)).toEqual(["Garden"])
     expect(goneRules(saved, saved)).toEqual([])
+  })
+
+  test("a real name that starts or stops to show has a line of its own, which holds everywhere", () => {
+    const listed = { ...ROWAN, showName: true as const }
+    // Nothing is open at all: the name waits there all the same, so the signature covers it.
+    for (const dial of [0, 3]) {
+      const off = bare(dial)
+      const on = saveGroup(off, listed)
+      expect(said(off, on)).toEqual([
+        "+ Rowan Hale for Claude: their real name always shows, everywhere",
+      ])
+      expect(said(on, off)).toEqual([
+        "- Rowan Hale for Claude: their real name no longer always shows",
+      ])
+      expect(said(on, removeGroup(on, ROWAN.id))).toEqual([
+        "- Rowan Hale for Claude: their real name no longer always shows",
+      ])
+      expect(rows(off, on)[0]?.pair).toEqual({
+        party: "claude",
+        thing: "group:rowan-hale",
+      })
+    }
+  })
+
+  test("another address for a real name that shows is told apart from what it opens", () => {
+    const saved = accessRules({
+      groups: [{ ...ROWAN, showName: true }],
+      lines: [line("group:rowan-hale", { see: 100, hide: [] })],
+    })
+    const next = saveGroup(saved, {
+      ...ROWAN,
+      showName: true,
+      match: ["rowan@example.com", "rowan@example.org"],
+    })
+    expect(said(saved, next)).toEqual([
+      "+ Rowan Hale for Claude: their real name always shows, everywhere",
+      "+ Rowan Hale in email and texts for Claude: every word of more than before",
+    ])
   })
 
   test("the dial is said by its names, and only when it turned", () => {
     expect(dialWords(bare(3), bare(4))).toBe("Balanced → Open")
     expect(dialWords(bare(3), accessRules())).toBeUndefined()
+  })
+})
+
+describe("a model eido can ask", () => {
+  const asked = (when?: AccessWhen, see = 45): GateAccessRules => ({
+    ...bare(),
+    lines: [
+      line("area:email", {
+        party: "anthropic",
+        see,
+        hide: ["numbers"],
+        ...(when === undefined ? {} : { when }),
+      }),
+    ],
+  })
+
+  test("what moving when it is asked comes to is said on its line", () => {
+    expect(said(asked(), asked("first"))).toEqual([
+      "+ Email for Anthropic: asked before your Mac",
+    ])
+    expect(said(asked("only"), asked())).toEqual([
+      "- Email for Anthropic: asked only when your Mac’s answer isn’t good enough",
+    ])
+  })
+
+  test("in place of the Mac opens more than before it, so it is told as leaving the Mac", () => {
+    expect(said(asked("first"), asked("only"))).toEqual([
+      "+ Email for Anthropic: asked in place of your Mac",
+    ])
+    expect(
+      outsideNames(asked("only"), rows(asked("first"), asked("only")))
+    ).toBe("Anthropic")
+    expect(said(asked("only"), asked("first"))).toEqual([
+      "- Email for Anthropic: asked before your Mac",
+    ])
+    expect(
+      outsideNames(asked("first"), rows(asked("only"), asked("first")))
+    ).toBeUndefined()
+  })
+
+  test("invariant: once it gets enough to be asked, any time but the usual is said", () => {
+    const COUNT = LEAST_TO_ASK - 1
+    const now = {
+      first: "asked before your Mac",
+      only: "asked in place of your Mac",
+    }
+    for (const when of ["first", "only"] as const) {
+      // The line said so already, while it was never asked.
+      for (const see of [0, COUNT])
+        expect(said(asked(when, see), asked(when))[0]).toMatch(
+          new RegExp(`^\\+ Email for Anthropic: .*; ${now[when]}$`)
+        )
+      expect(said(asked(when, 30), asked(when, 45)).join()).not.toContain(
+        "asked"
+      )
+    }
+    expect(said(asked("first", COUNT), asked("fails")).join()).not.toContain(
+      "asked"
+    )
+  })
+
+  test("invariant: when it is asked is said beside whatever else is different", () => {
+    expect(said(asked("fails", 45), asked("first", 100))).toEqual([
+      "+ Email for Anthropic: a short summary → every word; asked before your Mac",
+    ])
+    const at = { thing: "group:example-nursery", party: "anthropic" }
+    const from = {
+      ...bare(),
+      lines: [{ ...at, see: 45, hide: [], when: "first" as const }],
+    }
+    const to = saveGroup(
+      { ...from, lines: [{ ...at, see: 45, hide: [], when: "only" as const }] },
+      { ...NURSERY, match: ["example.invalid"] }
+    )
+    // The company now means someone else, which is an opening whatever moved.
+    expect(rows(from, to).every((row) => row.wider)).toBe(true)
+  })
+
+  test("on a count it is not told as being asked, and closed it is told as that alone", () => {
+    expect(said(asked("fails", 5), asked("only", 5))).toEqual([
+      "+ Email for Anthropic: not asked while it gets only a count",
+    ])
+    expect(said(asked("first"), asked("fails", 0))).toEqual([
+      "- Email for Anthropic: a short summary → nothing",
+    ])
   })
 })
 
@@ -189,7 +359,7 @@ test("invariant: whatever opens is in a line, for every setting of the dial", ()
     }
 })
 
-test("who gets more off the Mac is named, and Eido itself is not", () => {
+test("who gets more off the Mac is named, and eido itself is not", () => {
   const more = rows(bare(0), bare(3))
   expect(outsideNames(bare(3), more)).toBe("Claude")
   expect(outsideNames(bare(0), rows(bare(3), bare(0)))).toBeUndefined()
@@ -200,13 +370,21 @@ test("who gets more off the Mac is named, and Eido itself is not", () => {
   expect(outsideNames(bare(), rows(held, bare()))).toBeUndefined()
 })
 
+test("what is read leaves the Mac, and of Apple's model only that it may", () => {
+  expect(leavesMac("Claude")).toMatch(/^What Claude reads leaves your Mac and/)
+  expect(leavesMac("Claude and Apple’s model")).toContain(" leaves your Mac ")
+  expect(leavesMac("Apple’s model")).toMatch(
+    /^What Apple’s model reads may leave your Mac and/
+  )
+})
+
 test("a rule's name leaves out Claude where only Claude is off the Mac", () => {
   const rules = bare()
   const pair = { thing: "area:email", party: "claude" }
   expect(ruleName(rules, pair)).toBe("Email for Claude")
   expect(ruleName(rules, pair, undefined, false)).toBe("Email")
   expect(ruleName(rules, { ...pair, party: "eido" }, undefined, false)).toBe(
-    "Email for Eido"
+    "Email for eido"
   )
 })
 
@@ -214,8 +392,8 @@ describe("the offers of the newest defaults", () => {
   const PARTIES = ["eido", "claude"]
   const short = (rules: GateAccessRules, chosen = false) =>
     accessOffers(rules, chosen, PARTIES).map((offer) => {
-      const { name, text } = offerRow(offer)
-      return `${name}: ${text}`
+      const { name, text, closed } = offerRow(offer)
+      return `${closed ? "closed, " : ""}${name}: ${text}`
     })
   /** What the first rules are for an owner who changed nothing: to-dos and the calendar are read. */
   const PRIVATE = ["numbers", "sensitive", "contact"] as const
@@ -231,13 +409,24 @@ describe("the offers of the newest defaults", () => {
 
   test("each is one short line with only what is different from now", () => {
     expect(short(first)).toEqual([
-      "Email: nothing → a short summary. eido also answers its questions and says who’s owed a reply",
-      "Texts: nothing → who, when and a line Eido writes about what was said",
-      "Money: nothing → who, when and the subject",
-      "Documents: nothing → a short summary",
+      "closed, Email: a short summary; can ask eido questions and see who is owed a reply",
+      "closed, Texts: who, when and the gist",
+      "closed, Money: who, when and the subject",
+      "closed, Documents: a short summary",
       "Calendar: contact details no longer hidden",
       "To-dos: contact details no longer hidden; changes them without asking",
     ])
+  })
+
+  test("what gets something today is not called closed, and says from what", () => {
+    const some = accessRules({
+      dial: 0,
+      groups: [],
+      lines: [line("area:docs", { see: 5, hide: [...ALL], act: 0 })],
+    })
+    expect(short(some)[3]).toMatch(
+      /^Documents: only a count → a short summary; .* no longer hidden$/
+    )
   })
 
   test("what is hidden in all of them is said once", () => {
@@ -252,7 +441,24 @@ describe("the offers of the newest defaults", () => {
     expect(hiddenInAll([])).toEqual([])
   })
 
-  test("Eido's own is told apart, and answers come only with a summary", () => {
+  test("who they are for is said by name, once each", () => {
+    const level = { before: LEVEL(0), after: LEVEL(45) }
+    const to = (...parties: string[]) =>
+      offeredTo(
+        first,
+        parties.map((party) => ({
+          id: `${party} email`,
+          party,
+          area: "email" as const,
+          ...level,
+        }))
+      )
+    expect(to("claude", "claude")).toBe("Claude")
+    expect(to("apple")).toBe("Apple’s model")
+    expect(to("apple", "eido", "claude")).toBe("eido, Claude and Apple’s model")
+  })
+
+  test("eido's own is told apart, and answers come only with a summary", () => {
     const offer = (party: string, see: number) =>
       offerRow({
         id: "x",
@@ -261,11 +467,21 @@ describe("the offers of the newest defaults", () => {
         before: LEVEL(0),
         after: LEVEL(see),
       })
-    expect(offer("eido", 0)).toEqual({ name: "Email for Eido", text: "" })
+    expect(offer("eido", 0)).toEqual({
+      name: "Email for eido",
+      text: "",
+      closed: false,
+    })
     expect(offer("claude", 25).text).toBe(
-      "nothing → who, when and the subject. eido also says who’s owed a reply"
+      "who, when and the subject; can see who is owed a reply"
     )
-    expect(offer("claude", 5).text).toBe("nothing → only a count")
+    expect(offer("claude", 5).text).toBe("only a count")
+    // eido goes by what Claude may be told, not a model it asks itself.
+    expect(offer("apple", 45)).toEqual({
+      name: "Email for Apple’s model",
+      text: "a short summary",
+      closed: true,
+    })
   })
 })
 
@@ -301,8 +517,7 @@ describe("what a wrong guess does", () => {
   })
 
   test("a topic that closes could miss one", () => {
-    const missed =
-      "eido can miss one. What it misses follows the rule for the area."
+    const missed = "eido can miss some. Those follow the rule for the area."
     expect(
       guess([line("group:garden", { see: 0, hide: [...ALL] })], "group:garden")
     ).toBe(missed)
@@ -326,26 +541,59 @@ describe("what a wrong guess does", () => {
 })
 
 describe("what was switched off before the rules", () => {
-  const off = ["ask_local", "calendar_events", "propose_things_update"]
-  const rules = (see: NonNullable<GateAccessLine["see"]>, act: AccessAct) =>
-    accessRules({
-      lines: [
-        { party: "claude", thing: "area:calendar", see, hide: [], act },
-        { party: "claude", thing: "area:todos", see, hide: [], act },
-      ],
-    })
-  test("is said before the signature that switches it on again", () => {
-    expect(offWords({ off }, rules(100, 2))).toBe(
-      "Also back on, though you had switched it off: questions to eido, events, changing to-dos."
-    )
-    // What reads or acts where nothing is given stays off by that rule.
-    expect(offWords({ off }, rules(100, 0))).toBe(
-      "Also back on, though you had switched it off: questions to eido, events."
-    )
-    expect(offWords({ off: ["events_v2"] }, rules(0, 0))).toBe(
-      "Also back on, though you had switched it off: events v2."
-    )
-    expect(offWords({}, rules(100, 2))).toBeUndefined()
+  test("every tool there was to switch off has words of its own", () => {
+    // The gate only reads that old setting, so this list is all there will ever be.
+    const words = [
+      "approvals_waiting",
+      "proposal_status",
+      "connector_health",
+      "reply_tracking",
+      "ask_local",
+      "things_list",
+      "things_due",
+      "things_todo",
+      "things_projects",
+      "things_areas_tags",
+      "reminders_list",
+      "calendar_busy",
+      "calendar_events",
+      "calendar_list",
+      "propose_email",
+      "propose_things_todo",
+      "propose_things_schedule",
+      "propose_things_complete",
+      "propose_things_update",
+      "propose_things_cancel",
+      "propose_things_project",
+      "propose_reminder",
+      "propose_reminder_complete",
+      "propose_calendar_event",
+      "propose_calendar_event_update",
+      "propose_routine",
+    ].map(toolWords)
+    expect(new Set(words).size).toBe(words.length)
+    // "Switches on what you had off: seeing events, writing email."
+    expect(words.filter((one) => !/^[a-z]+ing /.test(one))).toEqual([])
+    // One this version does not know is named as the gate names it, never left out.
+    expect(toolWords("events_v2")).toBe("events v2")
+  })
+})
+
+describe("what a rule is about, in a sentence", () => {
+  test.each([
+    ["area:calendar", "from the calendar"],
+    ["group:garden", "about Garden"],
+    ["group:docs/garden", "about Garden in documents"],
+    ["group:rowan-hale", "from Rowan Hale"],
+    ["group:garden+written", "about Garden from anyone I’ve written to"],
+    ["item:docs:one", "from this one item"],
+  ])("%s", (thing, words) => {
+    expect(
+      aboutWords(
+        accessRules({ groups: [...accessRules().groups, WRITTEN] }),
+        thing
+      )
+    ).toBe(words)
   })
 })
 
@@ -413,5 +661,6 @@ test("every area has a name in a line", () => {
     "Documents for Claude",
     "Calendar for Claude",
     "To-dos for Claude",
+    "Memories for Claude",
   ])
 })

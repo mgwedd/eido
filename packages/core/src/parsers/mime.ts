@@ -1,6 +1,6 @@
-import { stripInvisible } from "../connectors/mail/html-text"
+import { attachmentLines, headerLines } from "../connectors/mail/message-lines"
 import { parseMessage } from "../connectors/mail/parse"
-import type { Mailbox, ParsedMessage } from "../connectors/mail/parse"
+import type { ParsedMessage } from "../connectors/mail/parse"
 import { splitLines } from "./offsets"
 import type { Section } from "./offsets"
 import { ParseFailed } from "./types"
@@ -56,39 +56,12 @@ export function splitMbox(raw: Uint8Array): Uint8Array[] {
   })
 }
 
-function mailboxList(list: Mailbox[]): string {
-  return list
-    .map((m) => (m.name === undefined ? m.address : `${m.name} <${m.address}>`))
-    .join(", ")
-}
-
-/** Untrusted names and values on one line: no line breaks, no invisible characters. */
-function oneLine(value: string): string {
-  return stripInvisible(value).replace(/[\r\n]+/g, " ")
-}
-
 function sections(message: ParsedMessage): Section[] {
   const id =
     message.messageId === undefined ? {} : { messageId: message.messageId }
-  const header = [
-    `Subject: ${oneLine(message.subject)}`,
-    ...(
-      [
-        ["From", message.from],
-        ["To", message.to],
-        ["Cc", message.cc],
-      ] as const
-    ).flatMap(([name, list]) =>
-      list.length === 0 ? [] : [`${name}: ${oneLine(mailboxList(list))}`]
-    ),
-    ...(message.date === undefined ? [] : [`Date: ${oneLine(message.date)}`]),
-  ]
-  const attachments = message.attachments.map(
-    (a) =>
-      `Attachment: ${oneLine(a.filename)} (${oneLine(a.mime)}, ${String(a.content.length)} bytes)`
-  )
+  const attachments = attachmentLines(message)
   return [
-    { ...id, part: "header", lines: [...header, ""] },
+    { ...id, part: "header", lines: [...headerLines(message), ""] },
     { ...id, part: "body", lines: splitLines(message.text) },
     ...(attachments.length === 0
       ? []

@@ -2,9 +2,10 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { Inbox, Receipt } from "lucide-react"
+import { Inbox, Newspaper, Receipt } from "lucide-react"
 
 import { buttonVariants } from "@eido/ui/components/button"
+import { Skeleton } from "@eido/ui/components/skeleton"
 import { cn } from "@eido/ui/lib/utils"
 import { AccessReviewLine } from "@/components/access-review-line"
 import { AlertsStoppedLine } from "@/components/alerts-stopped-line"
@@ -21,19 +22,20 @@ import {
 import { DoneAutomatically } from "@/components/done-automatically-card"
 import { DueSoonSection } from "@/components/due-soon-card"
 import {
-  MorningBriefLines,
   MorningBriefSection,
+  MorningBriefWarnings,
 } from "@/components/morning-brief-card"
 import { PasswordNoticeOnDay } from "@/components/password-notice"
 import { useThingTitle, type ThingSize } from "@/components/things/context"
-import { Dot, ThingRows } from "@/components/things/marks"
+import { Dot, Rest, ThingRows } from "@/components/things/marks"
 import { TodayEvents } from "@/components/today-events-card"
 import { useNotPaid } from "@/hooks/use-looks-paid"
 import { useNow } from "@/hooks/use-now"
 import { useRead } from "@/hooks/use-read"
+import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import { useThingsTodos } from "@/hooks/use-things-todos"
 import { useWorkChanged } from "@/hooks/use-work-changed"
-import { loadConnectors } from "@/lib/connectors"
+import { loadStandings } from "@/lib/connector-trouble"
 import { notRunSummary } from "@/lib/exec-outcome"
 import { NO_TODOS, type ThingsTodos } from "@/lib/queue/todos"
 import { thingHref } from "@/lib/things"
@@ -43,14 +45,13 @@ import {
   selectNeedsYou,
   type PendingIntent,
 } from "@/lib/today"
-import { loadLatestBrief } from "@/lib/today-brief"
+import { briefCount, loadLatestBrief, type BriefState } from "@/lib/today-brief"
 import { stoppedConnections } from "@/lib/today-connectors"
 import {
   formatDueText,
   loadDuePage,
   LOCAL_STORAGE_ENTITY_KEY,
   nextBill,
-  type DueSoonState,
 } from "@/lib/today-due-soon"
 import {
   dayIn,
@@ -60,8 +61,21 @@ import {
   weekdayOf,
 } from "@/lib/today-events"
 import { loadNeedsYou, type NeedsYou } from "@/lib/today-needs"
+import {
+  loadRoutineNeeds,
+  stoppedChip,
+  suggestedChip,
+  type RoutineNeeds,
+} from "@/lib/today-routines"
 
 export type NeedsYouState = { status: "loading" } | NeedsYou
+export type RoutineNeedsState =
+  { status: "loading" | "error" } | ({ status: "ready" } & RoutineNeeds)
+
+/** Nobody said whether the routines ran, though the gate may have said which are suggested. */
+const routinesUnchecked = (state: RoutineNeedsState): boolean =>
+  state.status === "error" ||
+  (state.status === "ready" && state.stopped === null)
 
 /** The business the owner picked last, kept on this device. */
 function useEntityFilter(asked: string | undefined) {
@@ -107,33 +121,55 @@ function Chip({
   )
 }
 
-/** What the day asks of the owner, each opening where it is settled. Nothing when it asks nothing. */
+/**
+ * What the day asks of the owner, each opening where it is settled. Nothing when it asks nothing.
+ * The first time they come together: one that came late would push the others from under a finger.
+ */
 export function DayChips({
   needs,
-  due,
+  routines,
+  bill,
   connectors,
-  now,
+  brief,
+  loading,
   day,
 }: {
   needs: NeedsYouState
-  due: DueSoonState
+  routines: RoutineNeedsState
+  bill: ReturnType<typeof nextBill>
   connectors: ConnectorsState
-  now: Date
+  brief: BriefState
+  /** Whether any of these is still being read. */
+  loading: boolean
   /** Any moment of the owner's day, which bills are counted from. */
   day: Date
 }) {
-  const notPaid = useNotPaid()
+  const [read, setRead] = React.useState(false)
+  if (!read) {
+    if (loading)
+      return (
+        <div aria-hidden className="flex gap-2">
+          <Skeleton className="h-11 w-40 rounded-full" />
+        </div>
+      )
+    setRead(true)
+  }
   const waiting = needs.status === "ready" ? needs.waiting : 0
   const notRun = needs.status === "ready" ? (needs.notRun ?? []) : []
-  const bill =
-    due.status === "ready" ? nextBill(due.entries, notPaid) : undefined
+  const inBrief = brief.status === "ready" ? briefCount(brief.brief) : 0
   const stopped =
     connectors.status === "ready"
-      ? stoppedConnections(connectors.connectors, now)
+      ? stoppedConnections(connectors.connectors, connectors.problems)
       : []
   const [first] = stopped
+  const [routineStopped, suggested] =
+    routines.status === "ready"
+      ? [stoppedChip(routines.stopped ?? []), suggestedChip(routines.suggested)]
+      : []
   if (
-    waiting + notRun.length === 0 &&
+    waiting + notRun.length + inBrief === 0 &&
+    routineStopped === undefined &&
+    suggested === undefined &&
     bill === undefined &&
     first === undefined
   )
@@ -145,6 +181,11 @@ export function DayChips({
           {notRunSummary(notRun).title}
         </Chip>
       ) : null}
+      {routineStopped === undefined ? null : (
+        <Chip href={routineStopped.href} icon={<Dot mark="stopped" />}>
+          {routineStopped.text}
+        </Chip>
+      )}
       {first === undefined ? null : (
         <Chip
           href={stopped.length === 1 ? first.href : thingHref("connections")}
@@ -161,6 +202,11 @@ export function DayChips({
           you
         </Chip>
       ) : null}
+      {suggested === undefined ? null : (
+        <Chip href={suggested.href} icon={<Dot mark="waits" />}>
+          {suggested.text}
+        </Chip>
+      )}
       {bill === undefined ? null : (
         <Chip
           href={thingHref("bills", { obligation: String(bill.id) })}
@@ -169,20 +215,36 @@ export function DayChips({
           {`${bill.action}, ${formatDueText(bill.dueAt, day, "short").text}`}
         </Chip>
       )}
+      {inBrief > 0 ? (
+        <Chip
+          href={thingHref("day", {}, { full: true })}
+          icon={<Newspaper aria-hidden />}
+        >
+          {`Morning brief, ${String(inBrief)}`}
+        </Chip>
+      ) : null}
     </div>
   )
 }
 
-/** What waits for approval, oldest first, after the changes that did not go through. */
+/**
+ * What waits for approval, oldest first, after the changes and the routines that did not go through,
+ * then the routines an assistant suggested.
+ */
 export function NeedsYouSection({
   state,
+  routines,
   now,
   onRetry,
+  onRetryRoutines,
   todos = NO_TODOS,
 }: {
   state: NeedsYouState
+  /** Read apart, so that what waits for approval never waits for it. */
+  routines: RoutineNeedsState
   now: Date
   onRetry: () => void
+  onRetryRoutines: () => void
   /** What Things calls the to-dos proposals name by id. */
   todos?: ThingsTodos
 }) {
@@ -191,11 +253,20 @@ export function NeedsYouSection({
   const waiting = state.status === "ready" ? state.waiting : 0
   const hidden = waiting - shown.length
   const notRun = state.status === "ready" ? state.notRun : []
+  const suggested = routines.status === "ready" ? routines.suggested : []
+  const stopped = (routines.status === "ready" && routines.stopped) || []
+  const unchecked = routinesUnchecked(routines)
   // All the changes that did not go through are one stop, so they count once.
-  const total = waiting + (notRun !== null && notRun.length > 0 ? 1 : 0)
+  const total =
+    waiting +
+    (notRun !== null && notRun.length > 0 ? 1 : 0) +
+    stopped.length +
+    suggested.length
+  const loading =
+    state.status === "loading" || (total === 0 && routines.status === "loading")
   return (
     <DaySection title="Needs you">
-      {state.status === "loading" ? (
+      {loading ? (
         <>
           <p role="status" className="sr-only">
             Loading what needs you…
@@ -206,12 +277,14 @@ export function NeedsYouSection({
       {state.status === "error" ? (
         <ReadProblem text="Couldn't load what needs you." onRetry={onRetry} />
       ) : null}
-      {state.status === "ready" && total === 0 && notRun !== null ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          Nothing waiting for you.
-        </p>
+      {state.status === "ready" &&
+      routines.status === "ready" &&
+      !unchecked &&
+      total === 0 &&
+      notRun !== null ? (
+        <Rest>Nothing waiting for you.</Rest>
       ) : null}
-      {total > 0 ? (
+      {!loading && total > 0 ? (
         <>
           <p role="status" className="sr-only">
             {needsYouSummary(total)}
@@ -226,12 +299,32 @@ export function NeedsYouSection({
                 />
               </li>
             ) : null}
+            {stopped.map(({ name, detail, href }) => (
+              <li key={href}>
+                <OpenRow
+                  href={href}
+                  mark="stopped"
+                  title={name}
+                  detail={detail}
+                />
+              </li>
+            ))}
             {shown.map((intent) => (
               <li key={intent.id}>
                 <OpenRow
                   href={thingHref("waiting", { intent: intent.id })}
                   mark="waits"
                   {...pendingLabel(intent, now, todos)}
+                />
+              </li>
+            ))}
+            {suggested.map(({ name, detail, href }) => (
+              <li key={href}>
+                <OpenRow
+                  href={href}
+                  mark="waits"
+                  title={name}
+                  detail={detail}
                 />
               </li>
             ))}
@@ -252,6 +345,12 @@ export function NeedsYouSection({
           onRetry={onRetry}
         />
       ) : null}
+      {unchecked ? (
+        <ReadProblem
+          text="Couldn't check your routines."
+          onRetry={onRetryRoutines}
+        />
+      ) : null}
     </DaySection>
   )
 }
@@ -260,8 +359,8 @@ const listed = new Intl.ListFormat("en-US", { type: "conjunction" })
 const NONE: readonly PendingIntent[] = []
 
 /**
- * The owner's day. A card is the day on a line, what asks for the owner and the first lines of the
- * brief; full size adds the rest of the brief, what is due, what eido did and the connections.
+ * The owner's day. A card is the day on a line, what asks for the owner and what the brief says is
+ * overdue; full size adds the rest of the brief, what is due, what eido did and the connections.
  */
 export function TodayView({
   size = "full",
@@ -273,13 +372,16 @@ export function TodayView({
 }) {
   const now = useNow()
   const needs = useRead(loadNeedsYou)
+  const routines = useRead(loadRoutineNeeds)
   const events = useRead(loadTodayEvents)
   const brief = useRead(loadLatestBrief)
   const due = useRead(loadDuePage)
-  const connectors = useRead(loadConnectors)
+  const connectors = useRead(loadStandings)
   const filter = useEntityFilter(entity)
+  const notPaid = useNotPaid()
   const intents = needs.state.status === "ready" ? needs.state.intents : NONE
   const todos = useThingsTodos(size === "full" ? intents : NONE)
+  useSettingsChanged(routines.refresh)
   // What was approved can be an event, and what was paid is in the brief's count.
   const changed = useWorkChanged(() => {
     for (const read of [needs, events, due, brief]) read.refresh()
@@ -298,14 +400,21 @@ export function TodayView({
     const parts = [
       { read: events, name: "your events" },
       { read: needs, name: "what waits for you" },
+      { read: routines, name: "your routines" },
       { read: brief, name: "the morning brief" },
       { read: due, name: "what is due" },
       { read: connectors, name: "your connections" },
     ]
     const failed = parts.filter(
-      ({ read: { state } }) =>
-        state.status === "error" || state.status === "offline"
+      ({ read }) =>
+        read.state.status === "error" ||
+        read.state.status === "offline" ||
+        (read === routines && routinesUnchecked(routines.state))
     )
+    const bill =
+      due.state.status === "ready"
+        ? nextBill(due.state.entries, notPaid)
+        : undefined
     const unchecked =
       needs.state.status === "ready" && needs.state.notRun === null
     return (
@@ -324,15 +433,23 @@ export function TodayView({
         )}
         <DayChips
           needs={needs.state}
-          due={due.state}
+          routines={routines.state}
+          bill={bill}
           connectors={connectors.state}
-          now={now}
+          brief={brief.state}
+          loading={[needs, due, connectors, brief].some(
+            ({ state }) => state.status === "loading"
+          )}
           day={day}
         />
-        <MorningBriefLines state={brief.state} now={day} />
+        <MorningBriefWarnings state={brief.state} now={day} bill={bill?.id} />
         {failed.length > 0 ? (
           <ReadProblem
-            text={`Couldn't load ${listed.format(failed.map(({ name }) => name))}.`}
+            text={
+              failed.length === parts.length
+                ? "Couldn't load your day."
+                : `Couldn't load ${listed.format(failed.map(({ name }) => name))}.`
+            }
             onRetry={() => failed.forEach(({ read }) => read.retry())}
           />
         ) : null}
@@ -362,8 +479,10 @@ export function TodayView({
           />
           <NeedsYouSection
             state={needs.state}
+            routines={routines.state}
             now={now}
             onRetry={needs.retry}
+            onRetryRoutines={routines.retry}
             todos={todos}
           />
           <MorningBriefSection

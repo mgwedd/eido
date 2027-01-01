@@ -13,8 +13,6 @@ export type SimpleFinSyncHealth = {
   nextSyncAt?: string
   requestsToday?: number
   requestLimit?: number
-  /** The connector's own failure summary, shown under a failed sync. */
-  lastError?: string
 }
 
 /** The row's read: "offline" carries no data; "error" leaves the button usable without counts. */
@@ -46,7 +44,6 @@ export async function loadSimpleFinHealth(
         ...(row.requestLimit === undefined
           ? {}
           : { requestLimit: row.requestLimit }),
-        ...(row.lastError === undefined ? {} : { lastError: row.lastError }),
       },
     }
   } catch (error) {
@@ -126,7 +123,7 @@ export function syncLine(health: SimpleFinSyncHealth): string {
 }
 
 export const SYNC_OFFLINE_LINE = "Offline. Syncing needs your Mac."
-export const SYNCING_MESSAGE = "Syncing SimpleFIN…"
+export const SYNCING_MESSAGE = "Syncing…"
 
 export function syncedMessage(nextSyncAt: string | undefined): string {
   return nextSyncAt === undefined
@@ -141,7 +138,7 @@ export function dailyLimitMessage(nextSyncAt: string | undefined): string {
 }
 
 export const UNAVAILABLE_MESSAGE =
-  "SimpleFIN is paused or failing. Nothing was synced."
+  "Bank is paused or failing. Nothing was synced."
 export const SYNC_FAILED_MESSAGE = "Sync failed. Nothing was synced."
 export const REQUEST_FAILED_MESSAGE =
   "No answer from your Mac. Nothing was synced."

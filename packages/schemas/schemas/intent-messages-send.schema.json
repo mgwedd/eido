@@ -38,6 +38,12 @@
           "minLength": 1,
           "maxLength": 20000,
           "description": "The full message text, sent verbatim."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "The recipient's Contacts name, set by the gate when the text is proposed and shown beside the handle. A name from any other writer is refused. The text goes to the handle."
         }
       },
       "required": ["conversation", "to", "service", "text"],

@@ -174,6 +174,7 @@ private struct AlteredReader: View {
             .demoMark(isDemo)
             .navigationTitle(reading.title)
             .navigationBarTitleDisplayMode(.inline)
+            .solidBar()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Close", systemImage: "xmark") { dismiss() }

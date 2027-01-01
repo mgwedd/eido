@@ -1,3 +1,4 @@
+import { shownTime } from "../context/owners-time"
 import { estimateTokens } from "../inference/budget"
 import {
   INJECTION_REASONS,
@@ -7,6 +8,7 @@ import {
 } from "../inference/fence"
 import type { InjectionReason } from "../inference/fence"
 import type { PromptPart } from "../inference/fence"
+import { InferenceError } from "../inference/errors"
 import type { InferenceQueue, Lane } from "../inference/queue"
 import { collectReferences, withPreservedReferences } from "./references"
 import type {
@@ -26,6 +28,8 @@ export const DEFAULT_SUMMARY_REPLY_TOKENS = 600
 export type CompactDeps = {
   /** Every model call goes through the queue (#18). */
   queue: InferenceQueue
+  /** The owner's IANA time zone: the summary says when things were said, on their clock. */
+  timezone: string
   /** An ask in flight is foreground work; the idle digest job is background. Default foreground. */
   lane?: Lane
   /** The conversation's stored summary. Unset, every compaction starts from nothing. */
@@ -41,6 +45,8 @@ export type StoredSummary = {
     covered: readonly Turn[],
     summarized: { text: string; summary: string }
   ): Promise<void>
+  /** Those of `turns` that a model may still read: the owner can have one left out at any time. */
+  inUse(turns: readonly Turn[]): Turn[]
 }
 
 const SYSTEM_PROMPT = [
@@ -74,15 +80,19 @@ function sum(turns: readonly Turn[]): number {
  * One turn in the prompt. The owner's words are trusted and sent as written. Assistant turns and
  * summaries are model output that may quote mail, so they are fenced.
  */
-function describeTurn(turn: Turn): PromptPart[] {
-  const label = `[${turn.role} ${turn.at}]`
+function describeTurn(turn: Turn, timezone: string): PromptPart[] {
+  const label = `[${turn.role} ${shownTime(turn.at, timezone)}]`
   if (turn.role === "user") return [`${label} ${turn.text}\n`]
   const source = turn.role === "summary" ? "summary" : "assistant"
   return [`${label}\n`, fence(toMaterial(turn.text, { source })), "\n"]
 }
 
 /** The running summary (fenced, it is model output), the new turns, then the task line last. */
-function summaryContent(running: string, chunk: readonly Turn[]): PromptPart[] {
+function summaryContent(
+  running: string,
+  chunk: readonly Turn[],
+  timezone: string
+): PromptPart[] {
   return [
     ...(running === ""
       ? []
@@ -91,7 +101,7 @@ function summaryContent(running: string, chunk: readonly Turn[]): PromptPart[] {
           fence(toMaterial(running, { source: "summary" })),
           "\n\nNew turns:\n",
         ]),
-    ...chunk.flatMap(describeTurn),
+    ...chunk.flatMap((turn) => describeTurn(turn, timezone)),
     `\n${TASK}`,
   ]
 }
@@ -133,6 +143,11 @@ function unchanged(turns: Turn[], error?: CompactError): CompactResult {
     ...(error === undefined ? {} : { error }),
   }
 }
+
+/** 503 is llama-server loading its model. */
+const isAway = (error: unknown): boolean =>
+  error instanceof InferenceError &&
+  (error.kind === "unreachable" || error.status === 503)
 
 function parseSummary(text: string): string | undefined {
   let parsed: unknown
@@ -181,6 +196,11 @@ export type Summarized =
 /** A summary already made of the first `coveredTurns` turns, to fold the rest into. */
 export type SummaryStart = { summary: string; coveredTurns: number }
 
+const someLeftOut = (
+  turns: readonly Turn[],
+  stored: StoredSummary | undefined
+): boolean => stored !== undefined && stored.inUse(turns).length < turns.length
+
 /**
  * Summarize `turns` into one text through the model queue. Older text goes in chunks, each call
  * folding the next chunk into the running summary, so no input is cut to fit. With `start`, the
@@ -198,18 +218,32 @@ export async function summarizeTurns(
   let running = start?.summary ?? ""
   const pending = turns.slice(start?.coveredTurns ?? 0)
   for (const chunk of chunkTurns(pending, chunkTokens)) {
-    const content = summaryContent(running, chunk)
     try {
-      const result = await deps.queue.run(lane, (client) =>
-        client.complete({
+      const result = await deps.queue.run(lane, async (client) => {
+        // Looked at here, after the wait. What was summed up so far may hold its words too.
+        if (someLeftOut(turns, deps.stored)) return undefined
+        return client.complete({
           kind: "conversation.compact",
           system: SYSTEM_PROMPT,
-          messages: [{ role: "user", content }],
+          messages: [
+            {
+              role: "user",
+              content: summaryContent(running, chunk, deps.timezone),
+            },
+          ],
           jsonSchema: SUMMARY_SCHEMA,
           temperature: 0,
           maxTokens: DEFAULT_SUMMARY_REPLY_TOKENS,
         })
-      )
+      })
+      if (result === undefined)
+        return {
+          ok: false,
+          error: {
+            kind: "left_out",
+            message: "a turn was left out while it was summed up",
+          },
+        }
       const summary =
         result.finishReason === "stop" ? parseSummary(result.text) : undefined
       if (summary === undefined) {
@@ -226,7 +260,7 @@ export async function summarizeTurns(
       return {
         ok: false,
         error: {
-          kind: "model_failed",
+          kind: isAway(error) ? "model_away" : "model_failed",
           message: `the summary call failed: ${error instanceof Error ? error.message : "unknown error"}`,
         },
       }
@@ -268,11 +302,23 @@ function fits(
  * result names the cause and the turns come back unchanged: nothing is truncated.
  *
  * With `deps.stored`, a summary kept from an earlier question is used again with no model call
- * while it and the turns after it fit, so only turns that no longer fit are ever folded in.
+ * while it and the turns after it fit, so only turns that no longer fit are ever folded in. When
+ * a turn is left out meanwhile, it starts again with those that remain.
  */
 export async function compactConversation(
   turns: Turn[],
   opts: CompactOptions = {},
+  deps: CompactDeps
+): Promise<CompactResult> {
+  const result = await compactTurns(turns, opts, deps)
+  return deps.stored !== undefined && someLeftOut(turns, deps.stored)
+    ? compactConversation(deps.stored.inUse(turns), opts, deps)
+    : result
+}
+
+async function compactTurns(
+  turns: Turn[],
+  opts: CompactOptions,
   deps: CompactDeps
 ): Promise<CompactResult> {
   const threshold = opts.thresholdTokens ?? DEFAULT_THRESHOLD_TOKENS

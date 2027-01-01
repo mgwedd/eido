@@ -22,7 +22,12 @@ struct ApprovalBar: View {
             }
             switch model.step {
             case .loading: EmptyView()
-            case .ready: if !model.isConfirm { ready }
+            case .ready:
+                if model.isUnreadableField {
+                    turnDownButton
+                } else if !model.isConfirm {
+                    ready
+                }
             case .blocked(let problem): blocked(problem)
             case .decided(let outcome): after { decided(outcome) }
             case .gone(let problem): after { gone(problem) }
@@ -40,7 +45,7 @@ struct ApprovalBar: View {
 
     private var isEmpty: Bool {
         guard model.notice == nil else { return false }
-        return model.step == .loading || (model.step == .ready && model.isConfirm)
+        return model.step == .loading || (model.step == .ready && model.isConfirm && !model.isUnreadableField)
     }
 
     private func note(_ text: String, state: FlowState, isProblem: Bool) -> some View {
@@ -63,6 +68,9 @@ struct ApprovalBar: View {
             ApprovalReach(text: facts.reach(content))
         }
         if model.waitsForOriginal, !model.isSpent { original }
+        if model.waitsForSort, !model.isSpent {
+            Text("Approve opens once you can see who the mail is from").font(.subheadline).foregroundStyle(Palette.muted)
+        }
         if model.isSpent, model.work == nil {
             if model.isSlow { LoadingNote(isSlow: true) }
             RowOrStack(stackAlignment: .center, lastOnTop: true) {
@@ -80,7 +88,7 @@ struct ApprovalBar: View {
 
     /// The gate looks once more for what this is about. Turning it down needs no wait.
     private var lookAgain: some View {
-        Button("Try again") { Task { await model.reload() } }
+        Button("Retry") { Task { await model.reload() } }
             .buttonStyle(.outlineWide)
             .disabled(model.work != nil)
     }
@@ -90,7 +98,7 @@ struct ApprovalBar: View {
     private var original: some View {
         if let loader = model.original, loader.problem != nil {
             note("The original can't be read right now.", state: .stopped, isProblem: true)
-            Button("Try again") { Task { await loader.refresh() } }
+            Button("Retry") { Task { await loader.refresh() } }
                 .buttonStyle(.outlineWide)
                 .disabled(loader.isLoading)
         }
@@ -116,13 +124,13 @@ struct ApprovalBar: View {
     }
 
     private var editButton: some View {
-        Button("Edit", action: edit).buttonStyle(.outline).disabled(!model.canEdit)
+        Button("Edit", action: edit).buttonStyle(.outline).disabled(!model.canEdit || !model.isPressable)
     }
 
     private var turnDownButton: some View {
         Button("Turn down", action: turnDown)
             .buttonStyle(EidoButtonStyle(weight: turnDownFirst ? .primary : .outline))
-            .disabled(!model.canTurnDown)
+            .disabled(!model.canTurnDown || !model.isPressable)
     }
 
     // MARK: - Nothing to approve
@@ -132,7 +140,7 @@ struct ApprovalBar: View {
         note(ApprovalModel.readingMessage(problem), state: .stopped, isProblem: true)
         RowOrStack(stackAlignment: .center, lastOnTop: true) {
             if model.canTurnDown { turnDownButton }
-            Button("Try again") { Task { await model.reload() } }.buttonStyle(.outlineWide)
+            Button("Retry") { Task { await model.reload() } }.buttonStyle(.outlineWide)
         }
         .disabled(model.work != nil)
     }
@@ -164,6 +172,10 @@ struct ApprovalBar: View {
         if problem == .closed, let approval = model.approval,
            let rule = ActivityIssue.rule(kind: approval.kind, party: approval.prepared.party) {
             ActivityRuleLink(session: session, rule: rule)
+        }
+        if problem == .lapsed {
+            if session.waiting.againFailed == model.intentId, let said = session.waiting.againProblem { note(said, state: .stopped, isProblem: true) }
+            ProposeAgainButton(waiting: session.waiting, intentId: model.intentId, weight: .outline, open: open)
         }
         if let edited = session.waiting.items.first(where: { $0.editedFrom == model.intentId }) {
             Button("Open the edited one") { open(edited.id) }.buttonStyle(.primaryWide)
@@ -234,10 +246,10 @@ struct EndingNote: View {
     var body: some View {
         FlowEnd(state: shown, isOpen: isRunning) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: head)
+                AddressText(head)
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(isProblem ? Palette.stopped : Palette.ink)
-                if let rest { Text(verbatim: rest).foregroundStyle(isProblem ? Palette.stopped : Palette.secondary) }
+                if let rest { AddressText(rest).foregroundStyle(isProblem ? Palette.stopped : Palette.secondary) }
                 if isLast { Text("Nothing else waits for you.").foregroundStyle(Palette.secondary) }
             }
             .multilineTextAlignment(.leading)

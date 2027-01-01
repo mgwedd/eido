@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import type { CalendarCreateIntent } from "@eido/schemas"
-import { addDays } from "../../brief/local-time"
+import { addDays } from "@eido/schemas"
 
 export type CalendarEventParams = {
   uid: string

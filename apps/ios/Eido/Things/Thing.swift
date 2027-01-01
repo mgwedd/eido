@@ -5,8 +5,8 @@ import Foundation
 enum ThingKind: String, CaseIterable, Sendable {
     case day, waiting, bills, replies
     case documents, document, money, done, chats
-    case access, clean, connections
-    case you, devices, pocket, look, setup, update, health, recovery
+    case access, clean, names, connections, routines
+    case you, memories, devices, pocket, look, setup, update, health, recovery
 }
 
 enum ThingGroup: String, CaseIterable, Sendable {
@@ -69,12 +69,23 @@ struct Thing: Identifiable, Sendable {
         Thing(kind: .clean, title: "Clean a text", group: .change, symbol: "eraser",
               phrases: ["clean a text", "clean this", "clean text", "clean before i share"],
               words: "redact hide share private cleaner", opensFull: true),
+        Thing(kind: .names, title: "Hidden names", group: .change, symbol: "eye.slash",
+              phrases: ["my hidden names", "who is hidden", "real names", "stand-ins", "my stand-ins"],
+              words: "people person company always show hide claude start over", opensFull: true),
         Thing(kind: .connections, title: "Connections", group: .change, symbol: "point.3.connected.trianglepath.dotted",
               phrases: ["connections", "my connections", "connectors", "my connectors", "show my connections"],
               words: "connectors gmail calendar things bank sync sign in", opensFull: true),
+        Thing(kind: .routines, title: "Routines", group: .change, symbol: "repeat",
+              phrases: ["routines", "my routines", "show my routines", "new routine", "schedules", "my schedules",
+                        "what do you do by yourself", "what does eido do by itself"],
+              words: "schedule repeat every day week month again automatic", opensFull: true),
         Thing(kind: .you, title: "You and your accounts", group: .settings, symbol: "person",
               phrases: ["profile", "my profile", "my accounts"],
               words: "profile name sign-off time zone business outside ai privacy who sees"),
+        Thing(kind: .memories, title: "What eido remembers", group: .settings, symbol: "lightbulb",
+              phrases: ["what eido remembers", "memories", "my memories", "show my memories", "what do you remember",
+                        "what do you remember about me", "what do you know about me"],
+              words: "memory remember forget preferences know about likes", opensFull: true),
         Thing(kind: .devices, title: "Passkeys and devices", group: .settings, symbol: "iphone",
               phrases: ["devices", "my devices", "passkeys", "my passkeys", "add my phone"],
               words: "enroll phone revoke code"),

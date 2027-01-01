@@ -18,6 +18,7 @@ import {
 } from "@/components/list-parts"
 import { useThingTitle, type ThingSize } from "@/components/things/context"
 import { ThingRow, ThingRows } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import {
   archiveCollection,
@@ -319,9 +320,9 @@ export function CollectionDetail({
             Cancel
           </Button>
           {panel.taken ? (
-            <p role="alert" className="basis-full text-sm text-destructive">
+            <ProblemLine className="basis-full">
               A collection named {panel.value.trim()} already exists.
-            </p>
+            </ProblemLine>
           ) : null}
         </form>
       ) : null}

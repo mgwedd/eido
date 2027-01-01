@@ -15,7 +15,8 @@ import {
   type ApprovalResult,
 } from "@/lib/approval/sign"
 import { queueBanner, sendsEmail } from "@/lib/exec-outcome"
-import { buildCard, type CardField } from "@/lib/queue/card"
+import { actOf, loadsMore } from "@/lib/queue/acts"
+import { buildCard, textRecipient, type CardField } from "@/lib/queue/card"
 import { describeKind } from "@/lib/today"
 import { tracedFetch } from "@/lib/traced-fetch"
 import { shorten, wordDiff, type Piece } from "@/lib/word-diff"
@@ -181,13 +182,22 @@ const kindOf = (payload: string): string | undefined => {
   }
 }
 
-/** The fields of a payload under the kind it names itself; undefined when it cannot be read. */
+/**
+ * The fields of a payload under the kind it names itself; undefined when it cannot be read. Versions
+ * are compared by their values, so a text's recipient has the signed name in its value too.
+ */
 function fieldsOf(payload: string): CardField[] | undefined {
   const kind = kindOf(payload)
   const card = kind === undefined ? undefined : buildCard(kind, payload)
   return card === undefined
     ? undefined
-    : [{ label: "Action", value: describeKind(kind ?? "") }, ...card.fields]
+    : [
+        { label: "Action", value: describeKind(kind ?? "") },
+        ...card.fields.map(({ name, ...field }) => ({
+          ...field,
+          value: textRecipient(name, field.value),
+        })),
+      ]
 }
 
 const plain = (fields: readonly CardField[]): AlteredField[] =>
@@ -215,6 +225,14 @@ const NOTES: Readonly<
 /** Whether the approved version was put up again and decided, which leaves nothing to choose. */
 export const decidedAgain = ({ next }: GateAlteredApproval): boolean =>
   next !== undefined && next.state !== "pending"
+
+/**
+ * Whether the approved version has more to read than this card shows before it is signed: it is too
+ * long, or part of it is on a list the gate holds. It is signed among what waits.
+ */
+export const readFirst = ({ approved }: GateAlteredApproval): boolean =>
+  approved !== undefined &&
+  (approved.cut || loadsMore(kindOf(approved.payload) ?? ""))
 
 /** Text no card can be made of, as it is. */
 const raw = (payload: string, changed: boolean): AlteredField[] => [
@@ -247,16 +265,16 @@ export function alteredView(altered: GateAlteredApproval): AlteredView {
         ? "It changed after you approved it"
         : "It changed before it ran",
     to:
-      before?.find((field) => field.label === "To")?.value ??
-      describeKind(kind).split(" · ")[0] ??
-      kind,
+      approved !== undefined && before?.some((field) => field.label === "To")
+        ? actOf(kind, approved.payload).to
+        : (describeKind(kind).split(" · ")[0] ?? kind),
     nothing: sends(kind) ? "Nothing was sent." : "Nothing was changed.",
     same: [],
     hidden: false,
     spoken: "",
     ...(open
       ? {
-          again: approved.cut
+          again: readFirst(altered)
             ? "Review it again"
             : sends(kind)
               ? "Send what I approved"

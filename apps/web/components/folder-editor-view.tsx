@@ -1,14 +1,14 @@
 "use client"
 
-import { CircleAlert, Plus, X } from "lucide-react"
+import { Plus, X } from "lucide-react"
 import * as React from "react"
 
-import { Alert, AlertDescription } from "@eido/ui/components/alert"
 import { Button } from "@eido/ui/components/button"
 import { Field, FieldLabel } from "@eido/ui/components/field"
 import { Input } from "@eido/ui/components/input"
 import { ReadProblem } from "@/components/day-section"
 import { useOpenThing } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import { goToUnlock } from "@/lib/auth/unlock"
 import { FILE_ROOTS_MESSAGES } from "@/lib/file-roots"
 import {
@@ -204,16 +204,13 @@ function FolderEditorBody({
             </p>
           ) : null}
           {problems ? (
-            <Alert variant="destructive" role="alert">
-              <CircleAlert aria-hidden />
-              <AlertDescription>
-                {problems.problems.map((problem) => (
-                  <span key={problem} className="block">
-                    {DRAFT_MESSAGES[problem]}
-                  </span>
-                ))}
-              </AlertDescription>
-            </Alert>
+            <ProblemLine>
+              {problems.problems.map((problem) => (
+                <span key={problem} className="block">
+                  {DRAFT_MESSAGES[problem]}
+                </span>
+              ))}
+            </ProblemLine>
           ) : null}
           <div className="flex flex-col gap-3">
             {folders.length > 0 ? (

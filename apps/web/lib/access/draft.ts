@@ -4,21 +4,26 @@ import {
   ACCESS_EDITIONS,
   ACCESS_HIDES,
   ACCESS_PARTIES,
-  actWords,
+  ACCESS_WHENS,
+  actShort,
   accessChanges,
   areaThing,
   AREA_WORDS,
   decide,
+  dialLevel,
   groupAreas,
   groupChanges,
   groupThing,
+  isModelParty,
   itemThing,
   joinReading,
+  LEAST_TO_ASK,
   levelWords,
   mostAct,
   noWider,
   parseThing,
   possibleAreas,
+  seeZone,
   SENDER_KINDS,
   type AccessAct,
   type AccessArea,
@@ -26,8 +31,10 @@ import {
   type AccessConfirm,
   type AccessDecision,
   type AccessHide,
+  type AccessLevel,
   type AccessParty,
   type AccessPlace,
+  type AccessWhen,
   type DialTick,
   type GateAccessGroup,
   type GateAccessLine,
@@ -38,7 +45,7 @@ import {
 // Editing the access rules (ADR 0023). Every question about who gets what goes to the shared
 // `decide` and `accessChanges`; this only changes the document they read and names what they found.
 
-/** One line of the graph: a thing and a party. */
+/** One cell of the table: a thing and a party. */
 export type AccessPair = { thing: string; party: string }
 
 /** Every party eido knows, then any other the rules draw a line to. */
@@ -62,6 +69,27 @@ export function partiesOf(
   ]
 }
 
+/**
+ * The parties that have a column. An AI model eido can ask has one once a rule or the dial gives it
+ * something, in force or in the draft, or once it is picked: five that get nothing would only be in
+ * the way. Every list to pick a party from still has them all.
+ */
+export const shownParties = (
+  parties: readonly AccessParty[],
+  layers: readonly GateAccessRules[],
+  selected: string
+): readonly AccessParty[] =>
+  parties.filter(
+    ({ id }) =>
+      !isModelParty(id) ||
+      id === selected ||
+      layers.some(
+        (rules) =>
+          rules.lines.some((line) => line.party === id) ||
+          ACCESS_AREAS.some((area) => dialLevel(rules, area, id).see > 0)
+      )
+  )
+
 /** What a line's `thing` is made of: the blanks it fills. */
 export type AccessParts = {
   area?: AccessArea
@@ -76,7 +104,8 @@ export function partsOf(
   thing: string
 ): AccessParts | undefined {
   const parsed = parseThing(thing)
-  if (parsed === undefined) return undefined
+  // The line for one conversation is drawn by the email that opened it, never on this page.
+  if (parsed === undefined || parsed.kind === "conversation") return undefined
   if (parsed.kind === "area") return { area: parsed.area }
   if (parsed.kind === "item") return { area: parsed.area, item: parsed.id }
   const groups = rules.groups.filter((group) => parsed.ids.includes(group.id))
@@ -147,7 +176,7 @@ export function placeOf(
 }
 
 /** A kind of sender reads on from the words before it. */
-const midSentence = (group: GateAccessGroup): string =>
+export const midSentence = (group: GateAccessGroup): string =>
   group.kind === "sender"
     ? group.name.charAt(0).toLowerCase() + group.name.slice(1)
     : group.name
@@ -215,6 +244,19 @@ export function withLine(
   }
 }
 
+/** The half of a level that says what gets through. */
+export type AccessReading = Pick<AccessLevel, "see" | "hide" | "when">
+
+/** The half of a line that says what gets through, as it is written in one. */
+const readingOf = ({
+  see,
+  hide,
+  when,
+}: GateAccessLine): Omit<GateAccessLine, "party" | "thing"> =>
+  see === undefined
+    ? {}
+    : { see, hide: hide ?? [], ...(when === undefined ? {} : { when }) }
+
 const inOrder = (hide: readonly AccessHide[]) =>
   ACCESS_HIDES.filter((kind) => hide.includes(kind))
 
@@ -226,27 +268,89 @@ export function readLimit(
   rules: GateAccessRules,
   pair: AccessPair,
   area: AccessArea
-): { see: number; hide: readonly AccessHide[] } | undefined {
+): AccessDecision | undefined {
   if (!onlyCloses(rules, pair.thing)) return undefined
   const without = removeLine(rules, pair)
   return levelAt(without, placeOf(without, pair.thing, area), pair.party)
 }
 
+/** When eido asks the pair's model, as things are on screen. Only a model has it. */
+const whenNow = (
+  rules: GateAccessRules,
+  pair: AccessPair,
+  area: AccessArea
+): AccessWhen => {
+  const line = lineOf(rules, pair)
+  const { when = "fails" } =
+    line?.see === undefined
+      ? levelAt(rules, placeOf(rules, pair.thing, area), pair.party)
+      : line
+  return when
+}
+
+/** Sets what gets through. Left out, `when` stays as it is on screen. */
 export function setReading(
   rules: GateAccessRules,
   pair: AccessPair,
-  reading: { see: number; hide: readonly AccessHide[] },
+  reading: AccessReading,
   area: AccessArea
 ): GateAccessRules {
   const act = lineOf(rules, pair)?.act
   const most = readLimit(rules, pair, area)
-  const { see, hide } =
-    most === undefined ? reading : joinReading(reading, most)
+  const wanted: AccessReading = {
+    see: reading.see,
+    hide: reading.hide,
+    ...(isModelParty(pair.party)
+      ? { when: reading.when ?? whenNow(rules, pair, area) }
+      : {}),
+  }
+  const { see, hide, when } =
+    most === undefined ? wanted : joinReading(wanted, most)
   return withLine(rules, pair, {
     see,
     hide: inOrder(hide),
+    // `fails` is what a line that says nothing means.
+    ...(when === undefined || when === "fails" ? {} : { when }),
     ...(act === undefined ? {} : { act }),
   })
+}
+
+/**
+ * The choices of when to ask a model that stay as they are picked, and why the others are off. For
+ * a kind of sender anyone can be, those that open no more than there is without its line.
+ */
+export function whenLimit(
+  rules: GateAccessRules,
+  pair: AccessPair,
+  area: AccessArea
+): { choices: readonly AccessWhen[]; why?: string } {
+  const most = readLimit(rules, pair, area)
+  if (most === undefined) return { choices: ACCESS_WHENS }
+  const choices = ACCESS_WHENS.filter(
+    (when) => (joinReading({ ...most, when }, most).when ?? "fails") === when
+  )
+  if (choices.length === ACCESS_WHENS.length) return { choices }
+  const from = sourceOf(rules, most.readFrom)
+  return {
+    choices,
+    why: `The rest are off. Anyone can be this, so it’s asked no more than ${from === "main dial" ? "the main dial" : from} says.`,
+  }
+}
+
+/** Sets when eido asks a model: a line of its own, with what the model gets now. */
+export function setWhen(
+  rules: GateAccessRules,
+  pair: AccessPair,
+  when: AccessWhen,
+  area: AccessArea
+): GateAccessRules {
+  if (!isModelParty(pair.party)) return rules
+  const { see, hide } = levelAt(
+    rules,
+    placeOf(rules, pair.thing, area),
+    pair.party
+  )
+  return setReading(rules, pair, { see, hide, when }, area)
 }
 
 /** Takes the pair's line out, so it follows the next wider setting again. */
@@ -263,17 +367,11 @@ export function resetPart(
 ): GateAccessRules {
   const line = lineOf(rules, pair)
   if (line === undefined) return rules
-  const { see, hide, act } = line
+  const { act } = line
   return withLine(
     rules,
     pair,
-    part === "reading"
-      ? act === undefined
-        ? {}
-        : { act }
-      : see === undefined
-        ? {}
-        : { see, hide: hide ?? [] }
+    part === "act" ? readingOf(line) : act === undefined ? {} : { act }
   )
 }
 
@@ -314,12 +412,14 @@ export function setAct(
     return without
   const line = lineOf(rules, pair)
   return withLine(rules, pair, {
-    ...(line?.see === undefined
-      ? {}
-      : { see: line.see, hide: line.hide ?? [] }),
+    ...(line === undefined ? {} : readingOf(line)),
     act,
   })
 }
+
+/** A model eido asks can never do anything, so its line has nothing to say about that. */
+const doesNothing = (party: string): Pick<GateAccessLine, "act"> =>
+  isModelParty(party) ? {} : { act: 0 }
 
 /** Nothing gets through and nothing may be done, whatever the wider settings say. */
 export const closePair = (
@@ -329,7 +429,7 @@ export const closePair = (
 ): GateAccessRules =>
   withLine(rules, pair, {
     ...(reads ? { see: 0, hide: [...ACCESS_HIDES] } : {}),
-    act: 0,
+    ...doesNothing(pair.party),
   })
 
 const readsAnything = (rules: GateAccessRules, party: string): boolean =>
@@ -346,6 +446,10 @@ function gives(rules: GateAccessRules, line: GateAccessLine): boolean {
   )
 }
 
+/** Whether to-do changes that still run from an earlier setting can be this party's. */
+export const carriedFor = (party: string, area: AccessArea): boolean =>
+  area === "todos" && party !== "eido" && !isModelParty(party)
+
 /**
  * A party gets nothing from an area any more, or with `changes` only may change nothing there.
  * Every rule of theirs that counts in the area is closed with it, because a closer one would go on
@@ -361,15 +465,14 @@ export function stopArea(
   }: { what?: "all" | "changes"; carried?: boolean } = {}
 ): GateAccessRules {
   const reads = what === "all" && readsAnything(rules, party)
-  const shut = (line: GateAccessLine | undefined) => {
-    const { see, hide } = line ?? {}
-    return reads
-      ? { see: 0, hide: [...ACCESS_HIDES], act: 0 as const }
-      : {
-          ...(see === undefined ? {} : { see, hide: hide ?? [] }),
-          act: 0 as const,
-        }
-  }
+  const shut = (line: GateAccessLine | undefined) => ({
+    ...(reads
+      ? { see: 0, hide: [...ACCESS_HIDES] }
+      : line === undefined
+        ? {}
+        : readingOf(line)),
+    ...doesNothing(party),
+  })
   let next = rules
   for (const line of rules.lines) {
     if (line.party !== party) continue
@@ -390,7 +493,7 @@ export function stopArea(
   }
   const own = { party, thing: areaThing(area) }
   next = withLine(next, own, shut(lineOf(rules, own)))
-  return carried && area === "todos" && party !== "eido"
+  return carried && carriedFor(party, area)
     ? { ...next, linesOnly: true }
     : next
 }
@@ -440,21 +543,44 @@ export function stillGives(rules: GateAccessRules, pair: AccessPair): Still[] {
   })
 }
 
-/** What a line starts with when it is drawn from nothing: who and when, all else hidden. */
-const DRAWN = 15
+/**
+ * Whether who and when is all that gets through and both are hidden, so that the words promise what
+ * nobody gets.
+ */
+export const hidesBoth = ({
+  see,
+  hide,
+}: Pick<AccessDecision, "see" | "hide">): boolean =>
+  seeZone(see) === "who" && hide.includes("people") && hide.includes("when")
 
-export function drawLine(
+/**
+ * Sets how much gets through, from what is on screen. Where no more than a count did, everything is
+ * hidden and that was nobody's choice: names and dates then come with the words that promise them.
+ */
+export function setSee(
   rules: GateAccessRules,
   pair: AccessPair,
+  see: number,
   area: AccessArea
 ): GateAccessRules {
-  const party = partiesOf(rules).find((known) => known.id === pair.party)
   const level = levelAt(rules, placeOf(rules, pair.thing, area), pair.party)
-  return party?.reads !== true ||
-    level.see > 0 ||
-    readLimit(rules, pair, area) !== undefined
-    ? rules
-    : setReading(rules, pair, { see: DRAWN, hide: ACCESS_HIDES }, area)
+  const own = lineOf(rules, pair)?.hide
+  const starts =
+    level.see < LEAST_TO_ASK &&
+    see >= LEAST_TO_ASK &&
+    // A rule that hides some and not others is what the owner picked, also while it gives nothing.
+    (own === undefined || own.length === ACCESS_HIDES.length)
+  return setReading(
+    rules,
+    pair,
+    {
+      see,
+      hide: starts
+        ? level.hide.filter((kind) => kind !== "people" && kind !== "when")
+        : level.hide,
+    },
+    area
+  )
 }
 
 /** Adds a group, or puts it in the place of the one with its id. */
@@ -614,13 +740,16 @@ export const levelText = (
     ? levelWords(level, area)
     : level.act === 0
       ? "Changes nothing"
-      : actWords(party.id, area, level.act)
+      : actShort(level.act)
 
 /** Whether two results look and work the same. */
 export const sameLevel = (a: AccessDecision, b: AccessDecision): boolean =>
   a.act === b.act &&
   a.see === b.see &&
-  (a.see === 0 || (noWider(a, b) && noWider(b, a)))
+  (a.see === 0 ||
+    (noWider(a, b) &&
+      noWider(b, a) &&
+      (a.when ?? "fails") === (b.when ?? "fails")))
 
 /** Every group, then every combination and single item with a line of its own. */
 export const extrasOf = (rules: GateAccessRules): string[] => [
@@ -645,7 +774,7 @@ const linesByThing = (
 }
 
 /**
- * The few of them the graph has room for: the one selected, then what the draft changes, then the
+ * The few of them the table has room for: the one selected, then what the draft changes, then the
  * ones with a line. The rest are in the list.
  */
 export function shownExtras(
@@ -682,7 +811,7 @@ export function shownExtras(
 }
 
 const sourceOf = (rules: GateAccessRules, from: string): string =>
-  from === "dial" ? "main dial" : `your ${nameOf(rules, from)} rule`
+  from === "dial" ? "the main dial" : `your ${nameOf(rules, from)} rule`
 
 /** Where one half of a result came from, for the rule it is shown on. Null when the main dial says it. */
 export const sourceWords = (
@@ -694,16 +823,18 @@ export const sourceWords = (
     ? "Set here"
     : from === "dial"
       ? null
-      : `From ${sourceOf(rules, from)}`
+      : `Set by ${sourceOf(rules, from)}`
 
-/** "Reading: main dial. Changes: your Email rule." */
+/** "Set by the main dial." Where two rules decide, it says which decides what. */
 export function decidedBy(
   rules: GateAccessRules,
   { readFrom, actFrom }: Pick<AccessDecision, "readFrom" | "actFrom">,
   acts: boolean
 ): string {
-  const read = `Reading: ${sourceOf(rules, readFrom)}.`
-  return acts ? `${read} Changes: ${sourceOf(rules, actFrom)}.` : read
+  const read = sourceOf(rules, readFrom)
+  return !acts || readFrom === actFrom
+    ? `Set by ${read}.`
+    : `What it gets is set by ${read}, what it may do by ${sourceOf(rules, actFrom)}.`
 }
 
 /** The group counting in one area more, or one less. All it can, for a person, is none named. */

@@ -116,6 +116,10 @@ describe("MailSignals", () => {
     )
     expect(chip?.getAttribute("aria-controls")).toBe(banner?.id)
     expect(banner?.hasAttribute("hidden")).toBe(true)
+    // 20 px tall, with 13 more from inside its 1 px border above and below: 44 to press.
+    expect([...(chip?.classList ?? [])]).toEqual(
+      expect.arrayContaining(["relative", "h-5", "after:-inset-y-3.25"])
+    )
     await settle(() => chip?.click())
     expect(chip?.getAttribute("aria-expanded")).toBe("true")
     expect(banner?.hasAttribute("hidden")).toBe(false)

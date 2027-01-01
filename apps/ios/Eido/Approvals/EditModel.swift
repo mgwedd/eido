@@ -23,7 +23,7 @@ struct EditRefusal: Equatable, Sendable {
             case "forbidden":
                 message = "eido does not allow changes to this one."
                 isLocked = true
-            case "already_decided", "not_found":
+            case "already_decided", "not_found", "lapsed":
                 message = afterNoAnswer
                     ? "Your change may already be saved. Look in Waiting for you."
                     : ApprovalProblem(error).message

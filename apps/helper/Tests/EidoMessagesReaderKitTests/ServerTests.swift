@@ -69,7 +69,9 @@ func socketServer(
 ) -> ReaderServer {
   ReaderServer(
     path: "/unused", gateUID: gateUID, ownerUID: ownerUID, credentials: FixedCredentials(value: uid),
-    handler: ReaderHandler(databasePath: fixture.path, buildSHA256: String(repeating: "a", count: 64)),
+    handler: ReaderHandler(
+      databasePath: fixture.path, buildSHA256: String(repeating: "a", count: 64),
+      contacts: directory(FakeContacts(answer: .denied))),
     responseLimit: responseLimit, ioTimeout: 5)
 }
 
@@ -98,15 +100,18 @@ final class ServerTests: XCTestCase {
     XCTAssertEqual(tailed.map { $0["guid"] as? String }, ["msg-0011"])
   }
 
-  func testTheOwnerMayUseStatusAndDoctorOnly() throws {
+  func testTheOwnerMayUseStatusDoctorAndAskContactsOnly() throws {
     let fixture = try standardFixture()
     let server = socketServer(fixture, peer: ownerUID)
     let status = exchange(server, ReaderFrame.encode(try requestBody(["op": "status"])))
     XCTAssertEqual(try result(try replyBody(status))["fullDiskAccess"] as? Bool, true)
     let doctor = exchange(server, ReaderFrame.encode(try requestBody(["op": "doctor"])))
     XCTAssertEqual(try result(try replyBody(doctor))["fullDiskAccess"] as? Bool, true)
+    let asked = exchange(server, ReaderFrame.encode(try requestBody(["op": "ask_contacts"])))
+    XCTAssertEqual(try result(try replyBody(asked))["contacts"] as? String, "denied")
     let refused: [[String: Any]] = [
       ["op": "conversations"],
+      ["op": "names", "handles": ["+15555550101"]],
       ["op": "sync", "chats": [directChat], "cursor": NSNull(), "limit": 10],
       ["op": "present", "chats": [directChat], "guids": ["msg-0001"]],
       ["op": "tail", "chat": directChat, "limit": 1],
@@ -133,7 +138,9 @@ final class ServerTests: XCTestCase {
       ReaderServer(
         path: "/unused", gateUID: ownerUID, ownerUID: ownerUID,
         credentials: FixedCredentials(value: peer),
-        handler: ReaderHandler(databasePath: fixture.path, buildSHA256: "a"), ioTimeout: 5)
+        handler: ReaderHandler(
+          databasePath: fixture.path, buildSHA256: "a", contacts: directory(FakeContacts())),
+        ioTimeout: 5)
     }
     let conversations = ReaderFrame.encode(try requestBody(["op": "conversations"]))
     let reply = exchange(shared(ownerUID), conversations)
@@ -172,7 +179,9 @@ final class ServerTests: XCTestCase {
     let server = ReaderServer(
       path: "/unused", gateUID: gateUID, ownerUID: ownerUID,
       credentials: FixedCredentials(value: gateUID),
-      handler: ReaderHandler(databasePath: fixture.path, buildSHA256: "x"), ioTimeout: 0.3)
+      handler: ReaderHandler(
+        databasePath: fixture.path, buildSHA256: "x", contacts: directory(FakeContacts())),
+      ioTimeout: 0.3)
     let done = DispatchSemaphore(value: 0)
     let serverEnd = pair[0]
     Thread {
@@ -193,7 +202,8 @@ final class ServerTests: XCTestCase {
     // The test process is the gate here; the owner is someone else.
     let server = ReaderServer(
       path: path, gateUID: getuid(), ownerUID: ownerUID,
-      handler: ReaderHandler(databasePath: fixture.path, buildSHA256: "b"))
+      handler: ReaderHandler(
+        databasePath: fixture.path, buildSHA256: "b", contacts: directory(FakeContacts())))
     try server.start()
 
     var info = stat()
@@ -219,7 +229,8 @@ final class ServerTests: XCTestCase {
     let base = try shortTempDirectory()
     defer { try? FileManager.default.removeItem(atPath: base) }
     let path = base + "/reader.sock"
-    let handler = ReaderHandler(databasePath: fixture.path, buildSHA256: "c")
+    let handler = ReaderHandler(
+      databasePath: fixture.path, buildSHA256: "c", contacts: directory(FakeContacts()))
     let first = ReaderServer(path: path, gateUID: getuid(), ownerUID: ownerUID, handler: handler)
     try first.start()
     let second = ReaderServer(path: path, gateUID: getuid(), ownerUID: ownerUID, handler: handler)
@@ -250,7 +261,8 @@ final class ServerTests: XCTestCase {
 
   func testAnOpenDirectoryOrAFileAtThePathIsRefused() throws {
     let fixture = try standardFixture()
-    let handler = ReaderHandler(databasePath: fixture.path, buildSHA256: "d")
+    let handler = ReaderHandler(
+      databasePath: fixture.path, buildSHA256: "d", contacts: directory(FakeContacts()))
     let base = try shortTempDirectory()
     defer { try? FileManager.default.removeItem(atPath: base) }
 

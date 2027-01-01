@@ -45,10 +45,10 @@ struct ConnectionsProblemTests {
     @Test("a connection that changed waits for the owner, before any other reason it is off")
     func changed() throws {
         let drift = try problem("drive", #""enabled":false,"lastError":"auth_failed","drift":{"added":["x"],"removed":[]}"#)
-        #expect(drift?.why == "What Drive can do changed since you approved it, so eido paused it.")
+        #expect(drift?.why == "What Google Drive can do changed since you approved it, so eido paused it.")
         #expect(drift?.needsOwner == true)
         let moved = try problem("drive", #""enabled":false,"drift":{"added":[],"removed":[]}"#)
-        #expect(moved?.why == "An eido update changed its rules for Drive, so eido paused it.")
+        #expect(moved?.why == "An eido update changed its rules for Google Drive, so eido paused it.")
     }
 
     @Test("eido tries again by itself and says when")
@@ -198,8 +198,18 @@ struct ConnectionsStepTests {
     @Test("a change is reviewed first, whatever else is wrong")
     func review() throws {
         let drifted = try connectionsTestConnector(
-            "things", #""enabled":false,"lastError":"auth_failed","drift":{"added":[],"removed":["x"]}"#)
+            "things", #""enabled":false,"lastError":"auth_failed","drift":{"added":[],"removed":["x"]},"update":{"manifestHash":"\#(String(repeating: "a", count: 64))","added":[],"removed":["x"]}"#)
         #expect(try step("things", drifted) == .review)
+        #expect(ConnectorProblem.of(drifted, now: now)?.step == "Review the change to turn it back on.")
+    }
+
+    @Test("a change the Mac has no new rules for offers no button, and says that there is nothing to allow")
+    func nothingToAllow() throws {
+        let drifted = try connectionsTestConnector(
+            "things", #""enabled":false,"lastError":"auth_failed","drift":{"added":[],"removed":["x"]}"#)
+        #expect(try step("things", drifted) == nil)
+        #expect(ConnectorProblem.of(drifted, now: now)?.step
+            == "eido has no set-up that fits this yet, so there is nothing to allow.")
     }
 
     @Test("a connection that needs a secret names the step on the Mac")

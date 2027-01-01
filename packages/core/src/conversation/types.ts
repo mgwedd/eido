@@ -1,4 +1,4 @@
-import type { AskRoute } from "@eido/schemas"
+import type { AskReader, AskRoute } from "@eido/schemas"
 import type { InjectionReason } from "../inference/fence"
 
 // Conversation types. The raw transcript (user and assistant turns) is authoritative and kept;
@@ -22,6 +22,10 @@ export type Turn = {
    * turns and on turns stored before routing existed.
    */
   route?: AskRoute
+  /** The AI outside eido that wrote an assistant turn. Absent, a model on this Mac did. */
+  readBy?: AskReader
+  /** The AIs outside eido that were sent items for an assistant turn and did not write it. */
+  alsoAsked?: readonly AskReader[]
 }
 
 /** A conversation's own row: its collection (write-once) and title are set when it is created. */
@@ -55,6 +59,10 @@ export type CompactErrorKind =
   | "does_not_fit"
   /** The model call failed, was refused as too large, or answered something unusable. */
   | "model_failed"
+  /** A turn was left out while the summary of it was written, so there is none. */
+  | "left_out"
+  /** The model server gave no answer, or is still loading. This says nothing about the turns. */
+  | "model_away"
 
 export type CompactError = { kind: CompactErrorKind; message: string }
 

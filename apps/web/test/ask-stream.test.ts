@@ -175,6 +175,19 @@ describe("readAskStream", () => {
     ).toEqual({ status: "error", reason: "unconfirmed" })
   })
 
+  test("a session that ended while the answer was written says so", async () => {
+    const end = await readAskStream(
+      body([
+        event("delta", { text: "The" }),
+        event("error", {
+          error: { code: "unauthenticated", message: "sign in again" },
+        }),
+      ]),
+      collect().hearing
+    )
+    expect(end).toEqual({ status: "error", reason: "unauthenticated" })
+  })
+
   test("only core's busy code says the model is not answering", async () => {
     const reasonFor = async (data: unknown) =>
       readAskStream(body([event("error", data)]), collect().hearing)

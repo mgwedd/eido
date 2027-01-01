@@ -19,6 +19,8 @@ const SOUNDEX_MIN_LENGTH = 3
 /** Open (or create) the search index file. It holds nothing that is not rebuilt from the raw tables. */
 export function openConversationIndex(path: string): DatabaseSync {
   const index = new DatabaseSync(path)
+  // As in `openIndex`: what a rebuild drops cannot be read from the file.
+  index.exec("PRAGMA secure_delete = ON")
   index.exec(
     "CREATE TABLE IF NOT EXISTS index_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
   )
@@ -55,17 +57,18 @@ export function indexTurn(index: DatabaseSync, turn: IndexedTurn): void {
   })
 }
 
-/** Replace the one digest entry of a conversation. */
+/** Replace the one digest entry of a conversation. Without a `text` it has none. */
 export function replaceDigestPassages(
   index: DatabaseSync,
   conversationId: string,
-  text: string
+  text?: string
 ): void {
   index
     .prepare(
       "DELETE FROM passages WHERE kind = 'digest' AND conversation_id = ?"
     )
     .run(conversationId)
+  if (text === undefined) return
   const insert = index.prepare(
     "INSERT INTO passages (text, kind, conversation_id, turn_id, seq, part) VALUES (?, 'digest', ?, NULL, 0, ?)"
   )
@@ -74,6 +77,22 @@ export function replaceDigestPassages(
   })
 }
 
+/** Drop the passages of these turns, and those of every digest not in `digests`. */
+export function dropPassages(
+  index: DatabaseSync,
+  turns: readonly string[],
+  digests: readonly string[]
+): void {
+  index
+    .prepare(
+      `DELETE FROM passages WHERE
+         (kind = 'raw' AND turn_id IN (SELECT value FROM json_each(?)))
+         OR (kind = 'digest' AND conversation_id NOT IN (SELECT value FROM json_each(?)))`
+    )
+    .run(JSON.stringify(turns), JSON.stringify(digests))
+}
+
+/** What the index is made from: the turns still in use and the digests as they are stored. */
 export interface RawRows {
   turns: IndexedTurn[]
   digests: { conversationId: string; text: string }[]
@@ -84,23 +103,28 @@ function indexIsCurrent(index: DatabaseSync, rows: RawRows): boolean {
     .prepare("SELECT value FROM index_meta WHERE key = 'version'")
     .get()?.["value"]
   if (version !== String(INDEX_VERSION)) return false
-  const count = (kind: SearchKind): number =>
-    Number(
-      index
-        .prepare(
-          "SELECT count(DISTINCT coalesce(turn_id, conversation_id)) AS n FROM passages WHERE kind = ?"
-        )
-        .get(kind)?.["n"] ?? 0
+  const same = (kind: SearchKind, wanted: ReadonlySet<string>): boolean => {
+    const held = index
+      .prepare(
+        "SELECT DISTINCT coalesce(turn_id, conversation_id) AS id FROM passages WHERE kind = ?"
+      )
+      .all(kind)
+    return (
+      held.length === wanted.size &&
+      held.every((row) => wanted.has(String(row["id"])))
     )
+  }
   return (
-    count("raw") === rows.turns.length &&
-    count("digest") === rows.digests.length
+    same("raw", new Set(rows.turns.map((turn) => turn.turnId))) &&
+    same("digest", new Set(rows.digests.map((digest) => digest.conversationId)))
   )
 }
 
 /**
  * Bring the index in line with the raw rows: rebuild it from them when it is new, was written
- * by another index version, or does not cover every turn and digest.
+ * by another index version, or does not hold exactly these turns and digests. A stop between a
+ * commit and the write here leaves a turn too few, or one the owner had left out, and the numbers
+ * of both can add up, so the ids are compared and not only counted.
  */
 export function ensureIndex(index: DatabaseSync, rows: RawRows): void {
   const hasTable =

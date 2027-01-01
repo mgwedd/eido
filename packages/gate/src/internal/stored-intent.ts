@@ -4,7 +4,8 @@ import { hashCanonicalString } from "./canonical"
 
 // A stored payload can be altered by whoever can write the database file, and an altered row stays
 // in the history for good. What reads many of them, or takes one for the owner's word, reads it
-// here: an altered row counts for nothing, and one that is not JSON stops nothing else.
+// here: an altered row vouches for nothing, and one that is not JSON stops nothing else. Where
+// leaving a row out would let something go, the reader has to ask instead (`email-rules.ts`).
 
 /** Whether a stored payload is still the text its hash was taken of. */
 export const isIntact = (json: unknown, hash: unknown): json is string =>

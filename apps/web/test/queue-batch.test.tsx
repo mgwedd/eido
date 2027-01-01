@@ -6,6 +6,7 @@ import { InCard } from "./in-card"
 import type { GatePrepareApproval } from "@eido/schemas"
 import { QueueView } from "../components/queue-view"
 import { OpenThingProvider } from "../components/things/context"
+import { forgetQueue } from "../lib/queue/api"
 import { hashOf, press, ready, stubBatchGate, tick } from "./batch-gate-stub"
 import { batchQueue } from "./fixtures/queue-batch"
 import { Shell } from "./thing-harness"
@@ -87,6 +88,7 @@ async function review() {
 
 describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
   test("is not offered when only one waiting proposal may be batched", async () => {
+    forgetQueue()
     stubBatchGate({ intents: batchQueue.slice(1) })
     act(() => root.render(<QueueView key="one-eligible" />))
     await waitUntil(
@@ -160,6 +162,30 @@ describe("Queue batch approval", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
         (why) => why.textContent
       )
     ).toEqual(Array(2).fill("You approve this kind of change yourself."))
+    expect(signBatch).not.toHaveBeenCalled()
+  })
+
+  test("one that lapsed stops the review, by name, and nothing is approved", async () => {
+    const gate = fetchMock.getMockImplementation()
+    fetchMock.mockImplementation((url: string) =>
+      url.endsWith("/todo-1/nonce")
+        ? Promise.resolve(
+            Response.json(
+              { code: "lapsed", message: "It waited too long" },
+              { status: 409 }
+            )
+          )
+        : (gate?.(url) ?? Promise.reject(new Error("no gate")))
+    )
+    await step(() => press(container, "Select all"))
+    await step(() => press(container, "Review 2"))
+    await waitUntil(
+      () => container.querySelector("[role=alert]") !== null,
+      "nothing said why the review stopped"
+    )
+    expect(container.querySelector("[role=alert]")?.textContent).toBe(
+      "Things · Add a to-do is no longer waiting, so nothing was approved yet."
+    )
     expect(signBatch).not.toHaveBeenCalled()
   })
 
@@ -328,6 +354,7 @@ describe("A batch that needs no passkey", () => {
     async () => {
       const [todo] = batchQueue
       if (todo === undefined) throw new Error("no to-do")
+      forgetQueue()
       fetchMock = stubBatchGate({
         intents: todos.map((id) => ({ ...todo, id })),
         payloads: {

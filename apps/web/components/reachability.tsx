@@ -2,6 +2,7 @@
 
 import * as React from "react"
 
+import { useServerFacts } from "@/components/things/server-facts"
 import {
   BACKEND_PROBE,
   backendsDown,
@@ -12,14 +13,20 @@ import {
   type Backend,
   type BackendsDown,
 } from "@/lib/backends"
+import { aboutInfo, BUILD_HEADER } from "@/lib/settings"
 import { tracedFetch } from "@/lib/traced-fetch"
 
 type Reachability = "reachable" | "unreachable"
 
 const ReachabilityContext = React.createContext<Reachability>("reachable")
 
+/** What the web server that answers now was built from; null until it said so. */
+const ServerBuildContext = React.createContext<string | null>(null)
+
 const PROBE_URL = "/healthz"
 const RETRY_MS = 15_000
+/** The web server answers this one from memory. */
+const PROBE_LIMIT_MS = 8_000
 const BACKENDS: readonly Backend[] = ["core", "gate"]
 
 const isVisible = () => document.visibilityState === "visible"
@@ -56,6 +63,8 @@ function useBackendWatch(probeWeb: () => Promise<boolean>) {
         setBackend(backend, true)
         return
       }
+      // It may only be busy, and what was sent still runs: this asks about the Mac, nothing else.
+      if (heard === "slow") return void probeWeb()
       if (isDown(backendsDown(), backend)) return
       if (checking.has(backend)) return
       checking.add(backend)
@@ -105,12 +114,15 @@ function useBackendWatch(probeWeb: () => Promise<boolean>) {
  */
 function ReachabilityProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = React.useState<Reachability>("reachable")
+  const [build, setBuild] = React.useState<string | null>(null)
 
   const probe = React.useCallback(
     () =>
-      tracedFetch(PROBE_URL, { cache: "no-store" }).then(
+      tracedFetch(PROBE_URL, { cache: "no-store" }, PROBE_LIMIT_MS).then(
         (response) => {
           setState(response.ok ? "reachable" : "unreachable")
+          const answers = response.headers.get(BUILD_HEADER)
+          if (response.ok && answers !== null) setBuild(answers)
           return response.ok
         },
         () => {
@@ -148,7 +160,9 @@ function ReachabilityProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <ReachabilityContext.Provider value={state}>
-      {children}
+      <ServerBuildContext.Provider value={build}>
+        {children}
+      </ServerBuildContext.Provider>
     </ReachabilityContext.Provider>
   )
 }
@@ -158,4 +172,12 @@ function useReachability(): Reachability {
   return React.useContext(ReachabilityContext)
 }
 
-export { ReachabilityProvider, useBackendsDown, useReachability }
+/** Which build answers now, when it is not the one this page came from (`lib/settings.ts`). */
+function useNewerBuild(): string | null {
+  const now = React.useContext(ServerBuildContext)
+  const { runningCommit } = useServerFacts()
+  const own = aboutInfo(undefined, runningCommit)?.buildId ?? null
+  return own === null || now === own ? null : now
+}
+
+export { ReachabilityProvider, useBackendsDown, useNewerBuild, useReachability }

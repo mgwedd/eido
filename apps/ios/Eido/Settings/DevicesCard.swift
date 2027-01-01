@@ -91,6 +91,7 @@ struct DevicesCard: View {
             }
             .foregroundStyle(Palette.muted)
             .frame(minHeight: 44)
+            .multilineTextAlignment(.leading)
         }
     }
 

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GatePassRequest",
+  "description": "Body of POST /pass/prepare: the whole new password manager settings, and the RFC 8785 SHA-256 of the one in force when the owner looked. When another one is in force the gate answers 409 stale and prepares nothing.",
+  "type": "object",
+  "properties": {
+    "settings": {
+      "$ref": "gate-pass-settings.schema.json"
+    },
+    "replaces": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "required": ["settings", "replaces"],
+  "additionalProperties": false
+}

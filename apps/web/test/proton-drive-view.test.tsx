@@ -9,6 +9,8 @@ import { FakeCredential, stubPasskey } from "./admin-webauthn"
 import {
   json,
   preparedSettings,
+  sentPart,
+  settingHash,
   STEP_UP,
   stubOwnerGate,
   type GateCall,
@@ -82,7 +84,10 @@ async function open(
   const calls = stubOwnerGate({
     "/proton-drive": json(200, view),
     "/proton-drive/prepare": (call) =>
-      json(200, preparedSettings("proton-drive", call.body)),
+      json(
+        200,
+        preparedSettings("proton-drive", sentPart(call.body, "settings"))
+      ),
     "/proton-drive/complete": json(200, { saved: true }),
     "/proton-drive/look": json(200, LISTING),
     "/control/narrow": json(200, {}),
@@ -147,7 +152,9 @@ describe("adding a folder", () => {
         { id: "home-papers", name: "Home papers", token: "TOKEN2" },
       ],
     }
-    expect(sent(calls, "/proton-drive/prepare")).toEqual([settings])
+    expect(sent(calls, "/proton-drive/prepare")).toEqual([
+      { settings, replaces: settingHash(ONE.settings) },
+    ])
     expect(sent(calls, "/proton-drive/complete")).toMatchObject([
       {
         settings,
@@ -215,10 +222,33 @@ describe("a signed folder", () => {
     stubPasskey(passkey)
     await press("Remove")
     expect(sent(calls, "/control/narrow")).toEqual([
-      { target: "proton-drive", value: { folders: [] } },
+      {
+        target: "proton-drive",
+        value: { folders: [] },
+        replaces: settingHash(ONE.settings),
+      },
     ])
     expect(passkey).not.toHaveBeenCalled()
     expect(text()).toContain("Done.")
+  })
+
+  test("stays, and the folders are read again, when they changed somewhere else", async () => {
+    const home = { id: "home", name: "Home papers", token: "TOKEN2" }
+    const views = [
+      ONE,
+      { ...ONE, settings: { folders: [...ONE.settings.folders, home] } },
+    ]
+    await open(ONE, {
+      "/proton-drive": () => json(200, views.shift() ?? ONE),
+      "/control/narrow": json(409, { code: "stale", message: "changed" }),
+    })
+    expect(text()).not.toContain("Home papers")
+    await press("Remove")
+    expect(text()).toContain(
+      "This changed since you opened it. Nothing was saved."
+    )
+    expect(text()).toContain("Trips")
+    expect(text()).toContain("Home papers")
   })
 
   test("stays, and says why, when the gate does not take the removal", async () => {

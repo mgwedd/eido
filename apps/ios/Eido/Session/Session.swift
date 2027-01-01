@@ -57,7 +57,7 @@ final class Session {
         core = CoreClient(api: api)
         self.signer = OwnerSigner(signer: signer, origin: origin)
         let outside = OutsideModel(
-            loader: Loader(onRefused: refused) { try await api.get("/api/gate/access/outside") },
+            loader: Loader(onRefused: refused) { try await OutsideReaders.read(api) },
             said: outsideSaid, keep: keepOutside)
         self.outside = outside
         ask = AskModel(core: core, agreed: { outside.agreed }, onRefused: refused)

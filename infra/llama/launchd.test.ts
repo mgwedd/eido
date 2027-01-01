@@ -8,6 +8,7 @@ import {
   layout,
   parsePrint,
   printArgs,
+  SMALL_LABEL,
 } from "./launchd.ts"
 
 describe("layout", () => {
@@ -60,6 +61,43 @@ describe("buildPlist", () => {
     expect(plist).toContain(
       "<key>StandardErrorPath</key>\n  <string>/Users/u/Library/Logs/eido/llama-server.err.log</string>"
     )
+  })
+})
+
+describe("the small model's agent", () => {
+  const input = {
+    home: "/Users/u",
+    node: "/opt/node",
+    launcher: "/repo/infra/llama/bin.ts",
+    env: {},
+  }
+
+  it("has its own label, plist and logs, and runs launch --small", () => {
+    const small = buildPlist({ ...input, label: SMALL_LABEL })
+    expect(layout("/Users/u", SMALL_LABEL)).toEqual({
+      plistPath:
+        "/Users/u/Library/LaunchAgents/com.eido.llama-server-small.plist",
+      logDir: "/Users/u/Library/Logs/eido",
+      outLog: "/Users/u/Library/Logs/eido/llama-server-small.out.log",
+      errLog: "/Users/u/Library/Logs/eido/llama-server-small.err.log",
+    })
+    expect(small).toContain(
+      "<key>Label</key>\n  <string>com.eido.llama-server-small</string>"
+    )
+    expect(small).toContain(
+      "    <string>launch</string>\n    <string>--small</string>\n  </array>"
+    )
+    expect(small).toContain(
+      "<string>/Users/u/Library/Logs/eido/llama-server-small.err.log</string>"
+    )
+  })
+
+  it("leaves nothing of itself in the main agent's plist", () => {
+    const main = buildPlist(input)
+    expect(main).toContain(
+      "<key>Label</key>\n  <string>com.eido.llama-server</string>"
+    )
+    expect(main).not.toContain("small")
   })
 })
 

@@ -34,7 +34,10 @@ export type Drift = {
   added: string[]
   removed: string[]
 }
-type DriftDetails = Pick<Drift, "added" | "removed">
+type DriftDetails = Pick<Drift, "added" | "removed"> & {
+  /** eido's own reviewed manifest that was newer than the pin, when that is why it is off. */
+  manifestHash?: string
+}
 
 export type ConnectorState = {
   manifest: ConnectorManifest
@@ -82,7 +85,10 @@ function parseDrift(value: unknown): DriftDetails | null {
   ) {
     throw new Error("stored connector drift is invalid")
   }
-  return { added: parsed.added, removed: parsed.removed }
+  const { added, removed } = parsed
+  return "manifestHash" in parsed && typeof parsed.manifestHash === "string"
+    ? { added, removed, manifestHash: parsed.manifestHash }
+    : { added, removed }
 }
 
 // `view` is the verified control view of the protected checkpoint. A connector is enabled only
@@ -441,7 +447,8 @@ export function hasDisabledIntentBinding(
  * Disables a connector whose pin is older than its reviewed manifest, so the owner's signed
  * re-pin (repin.ts) is the way to the new one; the pin itself does not change here. Returns
  * whether it did. The recorded drift is the difference in operation names, which is empty when
- * only what an operation may do, a host, a route or a limit changed; `pinUpdate` has all of it.
+ * only a host, route or limit changed, and the hash of the reviewed manifest: the review then lists
+ * everything (`pinUpdate`), and no server's list of tools has to match.
  */
 export function disableOutdatedPin(
   db: DatabaseSync,
@@ -460,6 +467,7 @@ export function disableOutdatedPin(
     const drift = {
       added: [...proposed].filter((tool) => !pinned.has(tool)).sort(),
       removed: [...pinned].filter((tool) => !proposed.has(tool)).sort(),
+      manifestHash: manifestHash(manifest),
     }
     db.prepare(
       "UPDATE connectors SET enabled = 0, drift_json = ? WHERE name = ?"
@@ -470,7 +478,7 @@ export function disableOutdatedPin(
       target: name,
       detailHash: payloadHash({
         manifestHash: row.hash,
-        reviewedHash: manifestHash(manifest),
+        reviewedHash: drift.manifestHash,
       }),
     })
     return true

@@ -1,8 +1,10 @@
 import type { DatabaseSync } from "node:sqlite"
 import {
+  noWider,
   validateGateDecisionRequest,
   validateGateEditRequest,
   validateGateResolveRequest,
+  validateGateTapRequest,
 } from "@eido/schemas"
 import type {
   GateDecisionResult,
@@ -10,12 +12,15 @@ import type {
   GatePrepareApproval,
   GateResolveResult,
   GateRetryResult,
+  GateTapRequest,
 } from "@eido/schemas"
 import { issueNonce, reject, tapApproval, verifyApproval } from "../approvals"
 import type { TapResult } from "../approvals"
+import { asIfSigned, givenOf, onceSent } from "../assistant/listening"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
 import { EIDO } from "../decisions/places"
+import { stepRules } from "../decisions/step-rules"
 import type { ExecutionResult } from "../executor"
 import {
   approvalCard,
@@ -24,29 +29,64 @@ import {
   expireClosed,
   intentHistory,
   intentSummary,
+  lapsedIntent,
+  lapseFor,
 } from "../intents"
 import type { EditResult } from "../intents"
 import { proposeDraftDiscard } from "../draft-discard"
 import { resolveUnknownOutcome } from "../resolve-unknown"
 import { worstOutcome } from "../push-notify"
+import { routineOf } from "../routines/record"
 import type { Clock } from "../sessions"
 import { aboutApproval } from "./about"
+import { sortActive } from "../mail-sort/runs"
 import { notRunOutcome } from "./execution-outcome"
 import type { NotRunOutcome } from "./execution-outcome"
+import { intentIn } from "../stored-intent"
+import { lapsedNow, lapsedReply } from "./lapsed"
 import { unaskedNow } from "./retry-tier"
-import { jsonBody, invalid } from "./shared"
+import { forAWhile } from "./reply-wait"
+import { approvalRefused, jsonBody, invalid } from "./shared"
 import type { PhoneState } from "./types"
+
+const ALL = { see: 100, hide: [] }
+
+/** The most the rules leave of the replies to an email that asks to hear them, when that is not all. */
+function repliesMost(
+  db: DatabaseSync,
+  party: string,
+  payload: string
+): Pick<GatePrepareApproval, "repliesMost"> {
+  const email = intentIn(payload)
+  if (email?.kind !== "email.send") return {}
+  const { replies } = email
+  if (replies === undefined) return {}
+  const { see, hide } = givenOf(
+    onceSent(stepRules(db), email),
+    asIfSigned(party, email, { ...replies, ...ALL })
+  )
+  return noWider(ALL, { see, hide })
+    ? {}
+    : { repliesMost: { see, hide: [...hide] } }
+}
 
 /**
  * Prepares an intent for approval: its payload with a fresh nonce, and what the gate can say beside
  * it. That is read first, since it can take a while, and an intent's payload never changes.
  */
-export async function prepare(state: PhoneState, id: string): Promise<Reply> {
+export async function prepared(
+  state: PhoneState,
+  id: string,
+  now: Clock
+): Promise<Reply> {
   const about =
     intentSummary(state.db, id)?.state === "pending"
-      ? await aboutApproval(state, state.about ?? {}, id)
+      ? await aboutApproval(state.db, state.about ?? {}, id)
       : undefined
-  const approval = issueNonce(state.db, id)
+  const approval = issueNonce(state.db, id, now())
+  // Its time can be up just now, while that was read.
+  const lapsed = approval.ok ? undefined : lapsedIntent(state.db, id)
+  if (lapsed !== undefined) return lapsedReply(lapsed.reason)
   if (!approval.ok) {
     return approval.code === "not_found"
       ? apiError(404, "not_found", "no such intent")
@@ -54,6 +94,8 @@ export async function prepare(state: PhoneState, id: string): Promise<Reply> {
   }
   const card = approvalCard(state.db, approval.intentId)
   if (card === undefined) return apiError(404, "not_found", "no such intent")
+  const routine = routineOf(state.db, approval.intentId)
+  const lapse = lapseFor(state.db, approval.intentId)
   const body: GatePrepareApproval = {
     intentId: approval.intentId,
     kind: card.kind,
@@ -64,6 +106,9 @@ export async function prepare(state: PhoneState, id: string): Promise<Reply> {
     payloadHash: approval.payloadHash,
     nonce: approval.nonce,
     documentIds: card.documentIds,
+    ...(lapse === undefined
+      ? {}
+      : { lapsesAt: new Date(lapse.at).toISOString() }),
     ...(card.contextPackId === null
       ? {}
       : { contextPackId: card.contextPackId }),
@@ -74,13 +119,24 @@ export async function prepare(state: PhoneState, id: string): Promise<Reply> {
           rationale: card.rationale,
           // The gate writes the note for everything another party asks for.
           ...(card.party === EIDO ? {} : { rationaleFrom: "gate" as const }),
-          ...(card.warning === null ? {} : { warning: card.warning }),
+          ...(card.warnings.length === 0 ? {} : { warnings: card.warnings }),
         }),
     ...(card.injection === null ? {} : { injection: card.injection }),
+    ...(routine === undefined ? {} : { routine }),
+    ...repliesMost(state.db, card.party, approval.payload),
     confirm: card.confirm,
     ...(about === undefined ? {} : { about }),
   }
   return { status: 200, body }
+}
+
+/** POST /approvals/:id/nonce: the card of a proposal that still waits. */
+export async function prepare(
+  state: PhoneState,
+  id: string,
+  now: Clock
+): Promise<Reply> {
+  return (await lapsedNow(state, id, now)) ?? prepared(state, id, now)
 }
 
 export function history(state: PhoneState, id: string): Reply {
@@ -94,7 +150,15 @@ export function history(state: PhoneState, id: string): Reply {
   return { status: 200, body }
 }
 
-type ExecutionOutcome = NonNullable<GateDecisionResult["execution"]>
+/** How a write that ended did. */
+type ExecutionOutcome = Exclude<
+  NonNullable<GateDecisionResult["execution"]>,
+  "running"
+>
+
+/** Clearing an inbox can take minutes: its reply does not wait for the end. */
+export const isSort = (db: DatabaseSync, id: string): boolean =>
+  intentSummary(db, id)?.kind === "email.sort"
 
 /** How an approved write ended, from the executor's answer (#913); the rule for a non-success is `notRunOutcome`. */
 function executionOutcome(
@@ -164,7 +228,8 @@ export function executeUnasked(
 /**
  * Runs several approved writes one after another. All of them count as running from this call, so
  * neither a retry nor the not-run list touches one that is waiting its turn. A write that fails,
- * or throws, does not stop the rest. `done` never rejects; `outcomes` fills as they finish. The
+ * or throws, does not stop the rest. Clearing an inbox runs beside the others, since one mailbox
+ * may be slow or away while another is not. `done` never rejects; `outcomes` fills as they finish. The
  * owner approved them as one, so one alert at the end stands for all that did not run.
  */
 export function runInOrder(
@@ -175,15 +240,18 @@ export function runInOrder(
   const running = runningIn(state.db)
   for (const id of ids) running.add(id)
   const outcomes = new Map<string, ExecutionOutcome>()
-  const run = async () => {
-    for (const id of ids) {
-      try {
-        outcomes.set(id, await runCounted(state, id, execute))
-      } catch {
-        // What the write did is not known, which is what the owner is told.
-        outcomes.set(id, "unknown")
-      }
+  const one = async (id: string) => {
+    try {
+      outcomes.set(id, await runCounted(state, id, execute))
+    } catch {
+      // What the write did is not known, which is what the owner is told.
+      outcomes.set(id, "unknown")
     }
+  }
+  const run = async () => {
+    const beside = ids.filter((id) => isSort(state.db, id)).map(one)
+    for (const id of ids) if (!isSort(state.db, id)) await one(id)
+    await Promise.all(beside)
     const worst = worstOutcome(
       [...outcomes.values()].filter((outcome) => outcome !== "executed")
     )
@@ -209,6 +277,19 @@ async function runApproved(
   const outcome = await runCounted(state, id, execute)
   if (outcome !== "executed") tellNotRun(state, outcome)
   return outcome
+}
+
+/** Runs one approved write for a reply, which does not wait long for a cleared inbox. */
+async function runForReply(
+  state: PhoneState,
+  id: string,
+  execute: (id: string) => Promise<ExecutionResult>,
+  replyMs?: number
+): Promise<NonNullable<GateDecisionResult["execution"]>> {
+  const run = runApproved(state, id, execute)
+  return isSort(state.db, id)
+    ? ((await forAWhile(run, replyMs)) ?? "running")
+    : await run
 }
 
 /** Runs the approved write and maps the executor's answer; the intent counts as running until it answers. */
@@ -245,11 +326,12 @@ function runDecided(
   state: PhoneState,
   id: string,
   kind: unknown,
-  execute?: (id: string) => Promise<ExecutionResult>
-): Promise<ExecutionOutcome | undefined> {
+  execute?: (id: string) => Promise<ExecutionResult>,
+  replyMs?: number
+): Promise<GateDecisionResult["execution"]> {
   return execute === undefined || kind === "confirm.field"
     ? Promise.resolve(undefined)
-    : runApproved(state, id, execute)
+    : runForReply(state, id, execute, replyMs)
 }
 
 const TAP_REFUSALS = {
@@ -265,12 +347,18 @@ const TAP_REFUSALS = {
     "this one is approved with your passkey"
   ),
   closed: CLOSED,
+  // `lapsedNow` answers first, with why.
+  lapsed: apiError(409, "lapsed", "its time was up"),
   mismatch: apiError(403, "verification_failed", "the approval was refused"),
-} as const satisfies Record<Extract<TapResult, { ok: false }>["code"], Reply>
+} as const satisfies Record<
+  Exclude<Extract<TapResult, { ok: false }>["code"], "changed">,
+  Reply
+>
 
 /**
  * POST /intents/:id/tap: approves a step that eido can undo and that tells nobody, then runs it.
- * The session is enough, and the gate says which kinds that is true of, never the caller.
+ * The session is enough, and the gate says which kinds that is true of, never the caller. The body
+ * names the payload the owner was shown, and another one is not approved.
  */
 export async function tap(
   state: PhoneState,
@@ -281,27 +369,29 @@ export async function tap(
 ): Promise<Reply> {
   const body = await jsonBody(request)
   if (!body.ok) return body.reply
-  if (
-    typeof body.value !== "object" ||
-    body.value === null ||
-    Array.isArray(body.value) ||
-    Object.keys(body.value).length !== 0
-  )
-    return invalid("an empty tap request", ["expected an empty object"])
+  const checked = validateGateTapRequest(body.value)
+  if (!checked.ok) return invalid("a tap", checked.errors)
   if (id.length > 64)
     return apiError(400, "invalid_request", "the intent id is invalid")
-  return approveByTap(state, id, now, execute)
+  return (
+    (await lapsedNow(state, id, now)) ??
+    approveByTap(state, id, checked.value, now, execute)
+  )
 }
 
 async function approveByTap(
   state: PhoneState,
   id: string,
+  shown: GateTapRequest,
   now: Clock,
   execute?: (id: string) => Promise<ExecutionResult>
 ): Promise<Reply> {
   const kind = intentSummary(state.db, id)?.kind
-  const result = tapApproval(state.db, id, now())
-  if (!result.ok) return TAP_REFUSALS[result.code]
+  const result = tapApproval(state.db, id, shown, now())
+  if (!result.ok)
+    return result.code === "changed"
+      ? approvalRefused(result.code, id)
+      : TAP_REFUSALS[result.code]
   const execution = await runDecided(state, id, kind, execute)
   const approved: GateDecisionResult = {
     intentId: id,
@@ -317,7 +407,8 @@ export async function decision(
   request: GateRequest,
   id: string,
   now: Clock,
-  execute?: (id: string) => Promise<ExecutionResult>
+  execute?: (id: string) => Promise<ExecutionResult>,
+  replyMs?: number
 ): Promise<Reply> {
   const body = await jsonBody(request)
   if (!body.ok) return body.reply
@@ -328,6 +419,8 @@ export async function decision(
     return apiError(400, "invalid_request", "intentId does not match the path")
   }
   if (decided.decision === "approved") {
+    const lapsed = await lapsedNow(state, id, now)
+    if (lapsed !== undefined) return lapsed
     const row = state.db
       .prepare("SELECT kind, state FROM intents WHERE id = ?")
       .get(id)
@@ -340,8 +433,8 @@ export async function decision(
     if (expireClosed(state.db, id)) return CLOSED
     if (expireAgain(state.db, id)) return AGAIN
     // With no signature it is a tap, and is held to what a tap may approve.
-    if (!("assertion" in decided) || !("nonce" in decided))
-      return approveByTap(state, id, now, execute)
+    if ("payloadHash" in decided)
+      return approveByTap(state, id, decided, now, execute)
     const result = verifyApproval(
       state.db,
       state.webAuthn,
@@ -359,7 +452,7 @@ export async function decision(
     if (!result.ok) {
       return apiError(403, "verification_failed", "the approval was refused")
     }
-    const execution = await runDecided(state, id, row["kind"], execute)
+    const execution = await runDecided(state, id, row["kind"], execute, replyMs)
     const approved: GateDecisionResult = {
       intentId: id,
       state: "approved",
@@ -370,6 +463,8 @@ export async function decision(
   }
   const result = reject(state.db, id, decided.reasonCode)
   if (!result.ok) {
+    const lapsed = lapsedIntent(state.db, id)
+    if (lapsed !== undefined) return lapsedReply(lapsed.reason)
     return result.code === "not_found"
       ? apiError(404, "not_found", "no such intent")
       : apiError(409, "already_decided", "the intent is no longer pending")
@@ -393,12 +488,15 @@ const EDIT_REFUSALS = {
 export async function edit(
   state: PhoneState,
   request: GateRequest,
-  id: string
+  id: string,
+  now: Clock
 ): Promise<Reply> {
   const body = await jsonBody(request)
   if (!body.ok) return body.reply
   const checked = validateGateEditRequest(body.value)
   if (!checked.ok) return invalid("an edit", checked.errors)
+  const lapsed = await lapsedNow(state, id, now)
+  if (lapsed !== undefined) return lapsed
   const result = editIntent(
     state.db,
     state.policy,
@@ -415,7 +513,7 @@ export async function edit(
     return apiError(status, code, detail)
   }
   state.push?.notifyPending()
-  return prepare(state, result.intentId)
+  return prepared(state, result.intentId, now)
 }
 
 export async function discardDraft(
@@ -462,7 +560,8 @@ export async function retry(
   state: PhoneState,
   request: GateRequest,
   id: string,
-  execute?: (id: string) => Promise<ExecutionResult>
+  execute?: (id: string) => Promise<ExecutionResult>,
+  replyMs?: number
 ): Promise<Reply> {
   const body = await jsonBody(request)
   if (!body.ok) return body.reply
@@ -491,7 +590,7 @@ export async function retry(
       "this intent is not an approved write waiting to run"
     )
   }
-  if (isExecuting(state.db, id)) {
+  if (isExecuting(state.db, id) || sortActive(state.db, id)) {
     return apiError(409, "already_decided", "this write is already running")
   }
   if (row["tier"] === "auto") {
@@ -510,7 +609,7 @@ export async function retry(
   try {
     const response: GateRetryResult = {
       id,
-      execution: await runApproved(state, id, execute),
+      execution: await runForReply(state, id, execute, replyMs),
     }
     return { status: 200, body: response }
   } catch {

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest"
 import type { IndexedDocument } from "../../index/ingest"
+import { openIndex } from "../../index/schema"
 import { createScheduledFiles, FILES_SYNC_EVERY_MS } from "./scheduled"
 
 const document = (sha256: string): IndexedDocument => ({
@@ -18,9 +19,12 @@ function setup(folders: Record<string, string[]>) {
     gateAway: false,
   }
   const reads: string[] = []
+  const ended: string[] = []
   const passedOn: string[][] = []
   const logged: string[] = []
+  const db = openIndex(":memory:")
   const tick = createScheduledFiles({
+    db,
     files: {
       roots: () =>
         state.gateAway
@@ -55,9 +59,14 @@ function setup(folders: Record<string, string[]>) {
     onIngested: (documents) =>
       passedOn.push(documents.map(({ sha256 }) => sha256)),
     log: (event, fields) => logged.push(`${event} ${JSON.stringify(fields)}`),
+    syncStatus: {
+      synced: (name) => ended.push(`${name} synced`),
+      failed: (name) => ended.push(`${name} failed`),
+      idle: (name) => ended.push(`${name} idle`),
+    },
     now: () => state.at,
   })
-  return { state, reads, passedOn, logged, tick }
+  return { db, state, reads, passedOn, logged, ended, tick }
 }
 
 describe("scheduled local file reads", () => {
@@ -134,6 +143,25 @@ describe("scheduled local file reads", () => {
     state.gateAway = false
     await tick()
     expect(reads).toEqual(["notes"])
+  })
+
+  test("tells how each round went: nothing picked, read, or one folder still failing", async () => {
+    const { state, ended, tick } = setup({})
+    await tick()
+    expect(ended.splice(0)).toEqual(["files idle"])
+    state.folders = { notes: ["a"], papers: ["b"] }
+    await tick()
+    expect(ended.splice(0)).toEqual(["files synced"])
+    // Nothing was due, so there is nothing to tell.
+    await tick()
+    expect(ended).toEqual([])
+    state.at += FILES_SYNC_EVERY_MS
+    state.unreadable.add("papers")
+    await tick()
+    expect(ended.splice(0)).toEqual(["files failed"])
+    state.gateAway = true
+    await tick()
+    expect(ended.splice(0)).toEqual(["files failed"])
   })
 
   test("a tick during a read joins it", async () => {

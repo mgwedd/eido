@@ -214,6 +214,14 @@ export function pendingRecoveryWindow(
   return pending === undefined ? undefined : windowOf(pending)
 }
 
+/** Whether the owner holds a recovery key that would still be taken. */
+export const hasRecoveryKey = (db: DatabaseSync): boolean =>
+  db
+    .prepare(
+      "SELECT 1 FROM recovery_keys WHERE consumed_at IS NULL AND superseded_at IS NULL"
+    )
+    .get() !== undefined
+
 function refuseStart(db: DatabaseSync, outcome: RecoveryRefusal): StartResult {
   audit(db, "gate", "recovery.start_refused", { outcome })
   return { ok: false, code: outcome }

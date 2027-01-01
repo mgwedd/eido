@@ -13,6 +13,7 @@ import {
   withListenHost,
 } from "./listen"
 import type { CoreApi } from "./listen"
+import { OWNER_COOKIE, RUNNING, ownerFetch } from "./session.test-support"
 
 const open: CoreApi[] = []
 
@@ -31,6 +32,7 @@ async function listen(
     port: 0,
     basePath: "",
     allowedHosts: [],
+    sessions: RUNNING,
     ...overrides,
   })
   open.push(api)
@@ -41,7 +43,12 @@ async function listen(
 function get(api: CoreApi, path: string, host: string): Promise<number> {
   return new Promise((resolve, reject) => {
     const req = httpRequest(
-      { host: api.host, port: api.port, path, headers: { host } },
+      {
+        host: api.host,
+        port: api.port,
+        path,
+        headers: { host, cookie: OWNER_COOKIE },
+      },
       (res) => {
         res.resume()
         resolve(res.statusCode ?? 0)
@@ -94,6 +101,7 @@ describe("listenCoreApi SimpleFIN routes (#1015)", () => {
           headers: {
             host: `127.0.0.1:${String(api.port)}`,
             "content-type": "application/json",
+            cookie: OWNER_COOKIE,
           },
         },
         (res) => {
@@ -216,14 +224,13 @@ describe("requestBodyLimit", () => {
     expect(requestBodyLimit(method, path, base)).toBe(25 * 1024 * 1024)
   })
 
-  test("gives the access test bench 1 MiB, and only that request", () => {
-    expect(requestBodyLimit("POST", "/api/core/access/try", "/api/core")).toBe(
-      1024 * 1024
-    )
-    expect(requestBodyLimit("GET", "/api/core/access/try", "/api/core")).toBe(
-      64 * 1024
-    )
-  })
+  test.each(["/api/core/access/try", "/api/core/routines/try"])(
+    "gives a try at %s 1 MiB, and only that request",
+    (path) => {
+      expect(requestBodyLimit("POST", path, "/api/core")).toBe(1024 * 1024)
+      expect(requestBodyLimit("GET", path, "/api/core")).toBe(64 * 1024)
+    }
+  )
 
   test.each([
     ["PUT", "/api/core/uploads", "/api/core"],
@@ -322,7 +329,7 @@ describe("listenCoreApi morning brief (#40)", () => {
       documents: { db: f.db },
       pendingApprovals: () => Promise.resolve(4),
     })
-    const response = await fetch(
+    const response = await ownerFetch(
       `http://127.0.0.1:${String(api.port)}/brief/latest`
     )
     expect(response.status).toBe(200)

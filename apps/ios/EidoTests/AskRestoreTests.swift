@@ -44,10 +44,11 @@ struct AskRestoreTests {
     }
 
     /// What the last question sent, without the random name each question gets.
-    private func askedBody(_ transport: FakeTransport) throws -> [String: String] {
+    private func askedBody(_ transport: FakeTransport, typed: Bool? = nil) throws -> [String: String] {
         let post = try #require(transport.requests.last { $0.httpMethod == "POST" })
         var sent = try #require(post.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
         #expect(sent.removeValue(forKey: "outside") as? [String] == [], "nothing was agreed to, and that is said")
+        #expect(sent.removeValue(forKey: "typed") as? Bool == typed, "only words typed here say so")
         var body = try #require(sent as? [String: String])
         let askId = body.removeValue(forKey: "askId")
         let name = try #require(askId)
@@ -70,6 +71,27 @@ struct AskRestoreTests {
         let list = try #require(transport.requests.first?.url)
         #expect(list.path == "/api/core/conversations")
         #expect(list.query == "limit=1")
+    }
+
+    @Test("a restored answer still says who read the items for it")
+    func restoresTheReaders() async throws {
+        func answer(_ id: String, _ rest: String) -> String {
+            #"{"id":"\#(id)","role":"assistant","text":"a","at":"2026-12-10T09:00:00.000Z","digested":false,\#(rest)}"#
+        }
+        let (ask, _) = try ask(Self.core([
+            Self.turn("t1", "user", "one"),
+            answer("t2", #""sources":["M1"]"#),
+            Self.turn("t3", "user", "two"),
+            answer("t4", #""sources":["M1"],"alsoAsked":[{"party":"openai","items":3}]"#),
+            Self.turn("t5", "user", "three"),
+            answer("t6", #""sources":[],"readBy":{"party":"lumo","items":1,"model":"example-1"}"#),
+        ]))
+        await ask.restore()
+        #expect(ask.entries.map(\.state) == [
+            .restored("a", readers: "Written on your Mac"),
+            .restored("a", readers: "OpenAI was sent 3 items. Your Mac wrote this answer."),
+            .restored("a", readers: "Proton Lumo read 1 item for this answer."),
+        ])
     }
 
     @Test("a question after a restore continues the restored thread")
@@ -121,7 +143,7 @@ struct AskRestoreTests {
         ask.draft = "q"
         ask.send()
         #expect(await waitUntil { !ask.isPending })
-        let body = try askedBody(transport)
+        let body = try askedBody(transport, typed: true)
         #expect(body == ["question": "q"])
     }
 

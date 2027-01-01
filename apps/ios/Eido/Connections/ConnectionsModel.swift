@@ -91,6 +91,9 @@ final class ConnectionsModel {
         await run(.preparing) { model in
             do {
                 model.review = try await model.control.review(connector)
+            } catch ControlProblem.refused("stale") {
+                await model.loader.refresh()
+                throw Said(text: "The change is not the one listed here any more, so nothing was allowed. Review it as it is now.")
             } catch let problem as ControlProblem {
                 throw Self.reviewFailure(problem, of: connector)
             }

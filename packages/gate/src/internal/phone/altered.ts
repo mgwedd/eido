@@ -12,10 +12,11 @@ import {
 import type { AlteredRefusal } from "../altered-approval"
 import { apiError } from "../http"
 import type { GateRequest, Reply } from "../http"
-import { messagesSendRefusal } from "../messages/refusal"
+import { sendRefusalNow } from "../messages/proposal"
 import type { MessagesSendRefusalCode } from "../messages/refusal"
-import { prepare } from "./approvals"
-import { invalid, jsonBody } from "./shared"
+import type { Clock } from "../sessions"
+import { prepared } from "./approvals"
+import { notEmptyRequest } from "./shared"
 import type { PhoneState } from "./types"
 
 /** The schema's limit on a payload shown. Every kind the owner writes text in fits whole. */
@@ -66,25 +67,6 @@ export function alteredView(state: PhoneState, id: string): Reply {
   return { status: 200, body }
 }
 
-/** The reply that refuses a POST that is not `{}` for an id that can exist. */
-async function badRequest(
-  request: GateRequest,
-  id: string
-): Promise<Reply | undefined> {
-  const body = await jsonBody(request)
-  if (!body.ok) return body.reply
-  if (
-    typeof body.value !== "object" ||
-    body.value === null ||
-    Array.isArray(body.value) ||
-    Object.keys(body.value).length !== 0
-  )
-    return invalid("an empty request", ["expected an empty object"])
-  return id.length > 64
-    ? apiError(400, "invalid_request", "the intent id is invalid")
-    : undefined
-}
-
 /**
  * POST: a new pending intent with what the owner approved, prepared as POST /approvals/:id/nonce
  * prepares any, so the device signs it through the ordinary decision route. Nothing is sent here.
@@ -92,9 +74,10 @@ async function badRequest(
 export async function resendAltered(
   state: PhoneState,
   request: GateRequest,
-  id: string
+  id: string,
+  now: Clock
 ): Promise<Reply> {
-  const bad = await badRequest(request, id)
+  const bad = await notEmptyRequest(request, id)
   if (bad !== undefined) return bad
   const intent = approvedIntent(state.db, id)
   let messagesRefusal: MessagesSendRefusalCode | undefined
@@ -102,9 +85,10 @@ export async function resendAltered(
     // The conversation may have changed since they approved it, as for a new proposal.
     try {
       if (state.messages === undefined) throw new Error("no reader")
-      messagesRefusal = messagesSendRefusal(
-        intent.args,
-        await state.messages.conversations()
+      messagesRefusal = await sendRefusalNow(
+        state.db,
+        state.messages,
+        intent.args
       )
     } catch {
       return apiError(
@@ -117,7 +101,7 @@ export async function resendAltered(
   const result = resendApproved(state.db, state.policy, id, messagesRefusal)
   if (!result.ok) return refusal(result.code)
   if (result.created) state.push?.notifyPending()
-  return prepare(state, result.intentId)
+  return prepared(state, result.intentId, now)
 }
 
 /** POST: the owner drops the altered change. */
@@ -126,7 +110,7 @@ export async function discardAlteredRoute(
   request: GateRequest,
   id: string
 ): Promise<Reply> {
-  const bad = await badRequest(request, id)
+  const bad = await notEmptyRequest(request, id)
   if (bad !== undefined) return bad
   const result = discardAltered(state.db, id)
   if (!result.ok) return refusal(result.code)

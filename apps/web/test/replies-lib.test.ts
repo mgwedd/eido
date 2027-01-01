@@ -29,8 +29,8 @@ import {
 } from "@/lib/replies/plain"
 import {
   answerBy,
-  archiveCount,
   archiveLabel,
+  dayOf,
   dayText,
   longestFirst,
   sendsFrom,
@@ -156,10 +156,23 @@ describe("days and counts", () => {
   test("a day that is none is shown as it came", () => {
     expect(dayText("whenever", NOW)).toBe("whenever")
   })
+
+  test("takes the day of a moment from this device, not from UTC", () => {
+    const zone = process.env["TZ"]
+    process.env["TZ"] = "America/New_York"
+    try {
+      expect(dayOf("2030-03-02T01:00:00.000Z")).toBe("2030-03-01")
+      expect(dayOf("2030-03-02T05:00:00.000Z")).toBe("2030-03-02")
+      expect(dayOf("2030-03-02")).toBe("2030-03-02")
+      expect(dayOf("whenever it is")).toBe("whenever it is")
+    } finally {
+      if (zone === undefined) delete process.env["TZ"]
+      else process.env["TZ"] = zone
+    }
+  })
   test("an archive says exactly how many it takes", () => {
-    expect(archiveLabel({ archivable: 18 })).toBe("Archive 18")
-    expect(archiveLabel({ archivable: 1212 })).toBe("Archive 50 of 1,212")
-    expect(archiveCount({ archivable: 1212 })).toBe(50)
+    expect(archiveLabel(18, 18)).toBe("Archive 18")
+    expect(archiveLabel(50, 1212)).toBe("Archive 50 of 1,212")
   })
 })
 
@@ -334,6 +347,7 @@ describe("what is said of a reply", () => {
     ["refused", "refused"],
     ["failed", "failed"],
     ["unknown", "unknown"],
+    ["running", "unconfirmed"],
     [undefined, "unconfirmed"],
   ] as const)("execution %s ends as %s", (execution, end) => {
     expect(endOf("email.reply", execution)).toBe(end)

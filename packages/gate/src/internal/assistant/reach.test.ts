@@ -37,7 +37,7 @@ const OWNER_ROUTES: readonly PhoneRoute[] = PHONE_ROUTES.filter(
 )
 /** Those that say who gets what, or that govern passkeys or eido itself. */
 const CONTROL_ROUTES = OWNER_ROUTES.filter(({ path }) =>
-  /^\/(?:access|control|passkeys?|auth|admin|approvals|intents\/(?:tap|:id\/tap))(?:\/|$)/.test(
+  /^\/(?:access|control|passkeys?|auth|admin|setup|update|approvals|intents\/(?:tap|:id\/tap))(?:\/|$)/.test(
     path
   )
 )
@@ -76,12 +76,15 @@ describe("what the owner's session can do", () => {
   it("lists the routes this file is about", () => {
     expect(CONTROL_ROUTES.map(({ path }) => path)).toEqual(
       expect.arrayContaining([
+        "/access/prepare/tools",
         "/access/complete",
         "/access/close",
         "/control/narrow",
         "/passkeys/revoke",
         "/admin/stack/stop",
         "/admin/login-item",
+        "/setup/repairs",
+        "/update/complete",
         "/intents/tap",
       ])
     )

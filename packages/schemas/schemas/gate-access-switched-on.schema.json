@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateAccessSwitchedOn",
+  "description": "Response of POST /access/prepare/tools: the assistant's tools that the owner had switched off before there were rules, and that signing the sent rules would switch on again, in the order they are offered. The body is the one POST /access/prepare takes, and nothing is changed. Rules that replace rules no longer in force are refused as they are there.",
+  "type": "object",
+  "properties": {
+    "tools": {
+      "type": "array",
+      "maxItems": 40,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    }
+  },
+  "required": ["tools"],
+  "additionalProperties": false
+}

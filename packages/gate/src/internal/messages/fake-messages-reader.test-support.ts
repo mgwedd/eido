@@ -5,7 +5,11 @@ import type {
   MessagesReaderSyncPage,
   MessagesSyncCursor,
 } from "@eido/schemas"
-import type { MessagesReader } from "./reader-client"
+import type {
+  MessagesContacts,
+  MessagesNames,
+  MessagesReader,
+} from "./reader-client"
 
 // An in-memory Messages reader for the gate's route tests (ADR 0017). It records every call, so a
 // test can prove what the gate asked the reader for. All data is synthetic: invented names,
@@ -75,6 +79,8 @@ export type ReaderCall =
     }
   | { op: "present"; chats: string[]; guids: string[] }
   | { op: "tail"; chat: string; limit: number }
+  | { op: "names"; handles: string[] }
+  | { op: "ask_contacts" }
 
 export type FakeReaderAnswers = {
   status?: () => MessagesReaderStatus
@@ -82,7 +88,16 @@ export type FakeReaderAnswers = {
   sync?: (chats: readonly string[]) => MessagesReaderSyncPage
   present?: (chats: readonly string[], guids: readonly string[]) => string[]
   tail?: (chat: string, limit: number) => MessagesMessage[]
+  names?: (handles: readonly string[]) => MessagesNames
+  askContacts?: () => MessagesContacts | "outdated"
 }
+
+/** `CONVERSATIONS` as a reader that knows `writtenTo` reports them, the listed ones written to. */
+export const writtenTo = (...guids: string[]): MessagesConversation[] =>
+  CONVERSATIONS.map((entry) => ({
+    ...entry,
+    writtenTo: guids.includes(entry.guid),
+  }))
 
 /**
  * A reader that answers from `answers` (each defaulting to a plausible reply) and records every
@@ -107,7 +122,11 @@ export function fakeMessagesReader(
       calls.push({ op: "status" })
       return run(
         answers.status ??
-          (() => ({ buildSha256: BUILD_SHA256, fullDiskAccess: true }))
+          (() => ({
+            buildSha256: BUILD_SHA256,
+            fullDiskAccess: true,
+            contacts: "granted" as const,
+          }))
       )
     },
     conversations: () => {
@@ -137,6 +156,18 @@ export function fakeMessagesReader(
       return run(() =>
         answers.tail === undefined ? [] : answers.tail(chat, limit)
       )
+    },
+    names: (handles) => {
+      calls.push({ op: "names", handles: [...handles] })
+      return run<MessagesNames>(() =>
+        answers.names === undefined
+          ? { contacts: "granted", names: new Map() }
+          : answers.names(handles)
+      )
+    },
+    askContacts: () => {
+      calls.push({ op: "ask_contacts" })
+      return run(answers.askContacts ?? (() => "granted" as const))
     },
   }
 }

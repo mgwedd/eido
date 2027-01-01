@@ -20,7 +20,7 @@ import { intactIntent } from "../stored-intent"
 const DAY_MS = 86_400_000
 const SUGGEST_WINDOW_MS = 30 * DAY_MS
 const RELAX_AFTER = 8
-const TIGHTEN_AFTER = 4
+export const TIGHTEN_AFTER = 4
 /** An approval faster than this after the card was opened was a reflex, so it says nothing. */
 const REFLEX_MS = 3_000
 const MOST_SUGGESTIONS = 10
@@ -31,7 +31,7 @@ type Answer = "read" | "reflex" | "rejected" | "changed"
 function answered(db: DatabaseSync, from: number) {
   return db
     .prepare(
-      `SELECT i.id, i.kind, i.payload_json, i.payload_hash, i.origin, i.injection_reasons_json, e.to_state, e.reason, a.ts,
+      `SELECT i.id, i.kind, i.payload_json, i.payload_hash, i.origin, i.injection_reasons_json, i.wording, e.to_state, e.reason, a.ts,
          (SELECT MIN(n.issued_at) FROM approval_nonces n WHERE n.intent_id = i.id AND n.nonce <>
            (SELECT f.nonce FROM approval_nonces f WHERE f.intent_id = i.id ORDER BY f.rowid LIMIT 1)) AS opened_at
        FROM intent_events e JOIN intents i ON i.id = e.intent_id JOIN audit_log a ON a.seq = e.audit_seq
@@ -106,12 +106,16 @@ export function accessSuggestions(
     const { kind } = intent
     // A question about a document, not a change someone wants to make.
     if (kind === "confirm.field") continue
+    // The owner's own button asks for it, and turning it down is how they go back to the groups.
+    if (kind === "email.sort") continue
     const answer = answerOf(row)
     // These wait whatever the rules say, so approving them says nothing about the rules.
     if (
       answer !== "rejected" &&
       answer !== "changed" &&
-      (row["origin"] === "proactive" || row["injection_reasons_json"] !== null)
+      (row["origin"] === "proactive" ||
+        row["injection_reasons_json"] !== null ||
+        row["wording"] !== null)
     )
       continue
     const { area } = KIND_ACCESS[kind]

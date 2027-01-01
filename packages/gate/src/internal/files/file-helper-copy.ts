@@ -180,6 +180,19 @@ async function checkParent(
   }
 }
 
+/**
+ * Whether the helper could be installed under `parent` now: the same checks of the source and of
+ * the directory, with nothing written. Throws what the install would throw.
+ */
+export async function checkFileHelperCopy(
+  source: { path: string; sha256: string },
+  parent: string,
+  owner: number | undefined = process.geteuid?.()
+): Promise<{ bytes: Buffer; canonical: string }> {
+  const bytes = await readSource(source.path, source.sha256)
+  return { bytes, canonical: await checkParent(parent, owner) }
+}
+
 /** Removes private directories an earlier gate left under `parent`; anything else stays. */
 async function removeStale(parent: string): Promise<void> {
   let names: string[]
@@ -254,8 +267,7 @@ export async function installFileHelperCopy(
   parent: string,
   owner: number | undefined = process.geteuid?.()
 ): Promise<FileHelperCopy> {
-  const bytes = await readSource(source.path, source.sha256)
-  const canonical = await checkParent(parent, owner)
+  const { bytes, canonical } = await checkFileHelperCopy(source, parent, owner)
   await removeStale(canonical)
   const directory = await makePrivateDirectory(canonical, owner)
   // Windows runs an executable by its extension, so the copy keeps the source's.

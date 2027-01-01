@@ -99,7 +99,7 @@ describe("sealBridgePassword", () => {
       },
     ])
     expect(shown[0]?.fields).toEqual([
-      ["Connection", "Proton Mail (Bridge)"],
+      ["Connection", "Proton Mail"],
       ["Certificate pin", "ab12 ab12"],
     ])
     expect(JSON.stringify(shown)).not.toContain("hunter2-bridge")
@@ -153,6 +153,20 @@ describe("sealBridgePassword", () => {
     passkey()
     expect(await sealBridgePassword(signer().signed, PIN, () => "x")).toEqual({
       kind: "refused",
+    })
+  })
+
+  it("passes on why a change that waited has to be asked for again", async () => {
+    const gate = fakeGate({
+      ...routes(),
+      "POST /admin/secrets/bridge": () =>
+        json(409, { code: "stale", message: "ask for it again" }),
+    })
+    vi.stubGlobal("fetch", gate.fetch)
+    passkey()
+    expect(await sealBridgePassword(signer().signed, PIN, () => "x")).toEqual({
+      kind: "failed",
+      reason: "ask for it again",
     })
   })
 
@@ -578,7 +592,7 @@ describe("startGoogle", () => {
     })
     expect(navigate).toHaveBeenCalledWith(GOOGLE_URL)
     expect(shown[0]?.fields).toEqual([
-      ["Connection", "Drive"],
+      ["Connection", "Google Drive"],
       ["Lets eido", "Read your files"],
     ])
     expect(shown[0]?.details).toEqual([
@@ -669,7 +683,7 @@ describe("removeConnector and removeCopy", () => {
       "Files already indexed",
     ])
     expect(removeCopy("proton-mail")).toEqual({
-      button: "Remove Proton Mail (Bridge)",
+      button: "Remove Proton Mail",
       fields: [
         ["Deleted", "The Bridge password in the vault"],
         ["Kept", "Mail already indexed"],
@@ -717,14 +731,14 @@ describe("the Google landing", () => {
     expect(
       landingMessage({ kind: "connected", target: "drive", health: "unpinned" })
     ).toBe(
-      "Drive signed in, but eido has no reviewed list of what it can do, so it stays off."
+      "Google Drive signed in, but eido has no reviewed list of what it can do, so it stays off."
     )
     expect(
       landingMessage({ kind: "connected", target: "drive", health: "open" })
-    ).toBe("Drive signed in, but its first check did not work.")
+    ).toBe("Google Drive signed in, but its first check did not work.")
     expect(
       landingMessage({ kind: "failed", target: "drive", reason: "denied" })
-    ).toBe("Drive was not connected. Google sign-in was denied.")
+    ).toBe("Google Drive was not connected. Google sign-in was denied.")
     expect(
       landingMessage({
         kind: "failed",

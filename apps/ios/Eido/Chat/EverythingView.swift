@@ -45,6 +45,7 @@ struct EverythingView: View {
             .onSubmit(of: .search, submit)
             .navigationTitle("Everything")
             .navigationBarTitleDisplayMode(.inline)
+            .solidBar(Color(uiColor: .systemGroupedBackground))
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { Button("Close", systemImage: "xmark") { dismiss() } }
             }
@@ -63,7 +64,7 @@ struct EverythingView: View {
     private func open(_ thing: Thing) { session.chat.open(ThingRef(thing.kind), asked: thing.title) }
 
     private func ask() {
-        session.ask.draft = query
+        session.ask.put(query)
         dismiss()
         session.chat.send()
     }

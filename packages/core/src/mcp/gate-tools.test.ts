@@ -1,3 +1,4 @@
+import { payloadHash } from "@eido/gate"
 import type { SettingsClient } from "@eido/gate"
 import type {
   GateInferenceCapabilities,
@@ -11,11 +12,7 @@ import os from "node:os"
 import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { createMcpClient, McpError } from "./client"
-import {
-  createGateSettingsToolkit,
-  type FileRootsReader,
-  type InferenceRoutesReader,
-} from "./index"
+import { createGateSettingsToolkit, type FileRootsReader } from "./index"
 
 let root: string
 
@@ -82,20 +79,15 @@ const MODELS: GateSettingsModels = {
 }
 
 const CAPABILITIES: GateInferenceCapabilities = {
-  remoteEligibleKinds: ["digest.summarize"],
-  vendors: ["anthropic", "openai"],
-  protonMailVendors: ["lumo"],
-  keys: [
-    { vendor: "anthropic", set: true },
-    { vendor: "openai", set: false },
+  providers: [
+    { vendor: "anthropic", key: true, model: "test-model" },
+    { vendor: "openai", key: false },
   ],
-  maxBuckets: 8,
-  maxEscalationSteps: 3,
+  ended: [{ name: "PLANTED-ended-route", to: ["anthropic"], mail: false }],
 }
 
 interface FakeGate {
   client: SettingsClient
-  inference: InferenceRoutesReader
   files: FileRootsReader
   calls: string[]
   audit: unknown[]
@@ -115,12 +107,6 @@ function fakeGate(
   return {
     calls,
     audit,
-    inference: {
-      routes: () => {
-        calls.push("routes")
-        return Promise.resolve({ buckets: [] })
-      },
-    },
     files: {
       roots: () => {
         calls.push("roots")
@@ -162,6 +148,7 @@ function fakeGate(
         })
       },
       webSessionKey: () => Promise.reject(new Error("not read")),
+      webSessionLive: () => Promise.reject(new Error("not read")),
       recordToolCall: (entry) => {
         calls.push("recordToolCall")
         if (options.auditFails === true)
@@ -177,7 +164,6 @@ function connect(gate: FakeGate, fenced = false) {
   const { server } = createGateSettingsToolkit({
     docsRoot: root,
     gate: gate.client,
-    inference: gate.inference,
     files: gate.files,
     posture: () => ({ fenced }),
   })
@@ -185,10 +171,19 @@ function connect(gate: FakeGate, fenced = false) {
 }
 
 describe("gate settings toolkit", () => {
-  it("prepares a signed tool-limit ceremony and only reads the gate", async () => {
-    const gate = fakeGate({
-      tools: { tools: [{ name: "docs", enabled: false, approval: "none" }] },
-    })
+  it("offers Ask no tool that can look for, approve or start an update of eido (ADR 0029)", async () => {
+    const tools = await connect(fakeGate({})).listTools()
+    expect(tools.map((tool) => tool.name)).toContain("stack_settings_read")
+    expect(JSON.stringify(tools)).not.toMatch(
+      /stack_update|update\.install|update_install|\/update\b|updates? (of )?eido/i
+    )
+  })
+
+  it("prepares a signed tool-limit ceremony over the table it read, and only reads the gate", async () => {
+    const tools: GateSettingsTools = {
+      tools: [{ name: "docs", enabled: false, approval: "none" }],
+    }
+    const gate = fakeGate({ tools })
     const client = connect(gate)
     const result = await client.callTool("tool_limit_prepare", {
       tool: "connector_pin_prepare",
@@ -218,6 +213,7 @@ describe("gate settings toolkit", () => {
               },
             ],
           },
+          replaces: payloadHash(tools),
         },
       },
     })
@@ -330,7 +326,6 @@ describe("gate settings toolkit", () => {
       "stack_settings_read",
       "inference_capabilities_read",
       "model_profiles_read",
-      "inference_routes_read",
       "file_roots_read",
     ])
   })
@@ -347,7 +342,6 @@ describe("gate settings toolkit", () => {
     const { server } = createGateSettingsToolkit({
       docsRoot: root,
       gate: gate.client,
-      inference: gate.inference,
       files: gate.files,
       posture: () => ({ fenced: false }),
     })
@@ -369,13 +363,6 @@ describe("gate settings toolkit", () => {
         offered: false,
       },
       {
-        name: "inference_route_prepare",
-        kind: "signed-prepare",
-        enabled: true,
-        approval: "signed",
-        offered: true,
-      },
-      {
         name: "file_root_prepare",
         kind: "signed-prepare",
         enabled: true,
@@ -394,7 +381,6 @@ describe("gate settings toolkit", () => {
       "stack_settings_read",
       "inference_capabilities_read",
       "model_profiles_read",
-      "inference_routes_read",
       "file_roots_read",
     ])
   })
@@ -441,7 +427,6 @@ describe("stack_settings_read", () => {
     const status = await createGateSettingsToolkit({
       docsRoot: root,
       gate: fakeGate().client,
-      inference: fakeGate().inference,
       files: fakeGate().files,
       posture: () => ({ fenced: true }),
     }).server.status()
@@ -498,7 +483,6 @@ describe("model_profiles_read", () => {
     const status = await createGateSettingsToolkit({
       docsRoot: root,
       gate: fakeGate().client,
-      inference: fakeGate().inference,
       files: fakeGate().files,
       posture: () => ({ fenced: true }),
     }).server.status()
@@ -538,15 +522,17 @@ describe("model_profiles_read", () => {
 })
 
 describe("inference_capabilities_read", () => {
-  it("returns the kinds, vendors, key flags and limits, and nothing the gate added", async () => {
+  it("returns each provider, whether it has a key and its model, and neither the routes that ended nor what the gate added", async () => {
     const gate = fakeGate()
     const result = await connect(gate).callTool(
       "inference_capabilities_read",
       {}
     )
-    expect(result.structuredContent).toEqual(CAPABILITIES)
+    expect(result.structuredContent).toEqual({
+      providers: CAPABILITIES.providers,
+    })
     expect(result.content[0]?.text).toBe(
-      '{"remoteEligibleKinds":["digest.summarize"],"vendors":["anthropic","openai"],"protonMailVendors":["lumo"],"keys":[{"vendor":"anthropic","set":true},{"vendor":"openai","set":false}],"maxBuckets":8,"maxEscalationSteps":3}'
+      '{"providers":[{"vendor":"anthropic","key":true,"model":"test-model"},{"vendor":"openai","key":false}]}'
     )
     expect(result.content[0]?.text).not.toContain("PLANTED")
     expect(gate.calls).toEqual(["tools", "capabilities", "recordToolCall"])
@@ -556,7 +542,6 @@ describe("inference_capabilities_read", () => {
     const status = await createGateSettingsToolkit({
       docsRoot: root,
       gate: fakeGate().client,
-      inference: fakeGate().inference,
       files: fakeGate().files,
       posture: () => ({ fenced: true }),
     }).server.status()
@@ -616,6 +601,24 @@ describe("connector_pin_prepare", () => {
           route: "/connector-settings/notes/repin",
           payload: {},
         },
+      },
+    })
+  })
+
+  it("says that something else changed where no tool did", async () => {
+    const moved = VIEW.connectors.map((entry) =>
+      entry.drift === undefined
+        ? entry
+        : { ...entry, drift: { added: [], removed: [] } }
+    )
+    const gate = fakeGate()
+    gate.client.view = () => Promise.resolve({ ...VIEW, connectors: moved })
+    const result = await connect(gate).callTool("connector_pin_prepare", {
+      connector: "notes",
+    })
+    expect(result.structuredContent).toMatchObject({
+      proposal: {
+        to: "current manifest (the same tools, other hosts, routes or limits), connector on",
       },
     })
   })

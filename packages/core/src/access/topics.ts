@@ -10,6 +10,7 @@ import type {
   InferenceResult,
   ModelClient,
 } from "../inference/types"
+import { MAX_ABOUT, cutToWords } from "./text"
 
 // How sure the model on the Mac is that a text is about each of the owner's topics (ADR 0023).
 // The answer is a word per topic, and how sure it is comes from the probability of that word, not
@@ -94,7 +95,10 @@ export const topicsTask = (count: number): string =>
 
 const oneLine = (text: string): string => text.replace(/\s+/gu, " ").trim()
 
-/** A text in parts of at most `tokens` each, split between words. */
+/**
+ * A text in parts of at most `tokens` each, split between words. A part keeps the space its first
+ * line begins with: in a conversation it says that the line goes on with the text before it.
+ */
 export function partsOf(text: string, tokens: number): string[] {
   const parts: string[] = []
   let rest = text.trim()
@@ -103,11 +107,11 @@ export function partsOf(text: string, tokens: number): string[] {
     while (end > 1 && estimateTokens(rest.slice(0, end)) > tokens)
       end = Math.floor(end / 2)
     if (end < rest.length) {
-      const space = rest.slice(0, end).search(/\s\S*$/u)
+      const space = rest.slice(0, end).search(/(?<!\s)\s+\S*$/u)
       if (space > end / 2) end = space
     }
     parts.push(rest.slice(0, end))
-    rest = rest.slice(end).trimStart()
+    rest = rest.slice(end).replace(/^\s/u, "")
   }
   return parts
 }
@@ -293,20 +297,19 @@ export async function judgeTopics(
     item.text === "" ? (item.about ?? item.who ?? "") : item.text,
     partTokens(options.contextTokens)
   )
+  const about =
+    item.about === undefined ? undefined : cutToWords(item.about, MAX_ABOUT)
   const parts = sampled(all)
   const whole = parts.length === all.length && item.cut !== true
   const blocks = parts.map((part, i) =>
     fence(
-      toMaterial(
-        item.about === undefined ? part : `Subject: ${item.about}\n\n${part}`,
-        {
-          source: item.material,
-          ...(item.who === undefined ? {} : { from: item.who }),
-          ...(parts.length === 1
-            ? {}
-            : { part: `${String(i + 1)} of ${String(parts.length)}` }),
-        }
-      )
+      toMaterial(about === undefined ? part : `Subject: ${about}\n\n${part}`, {
+        source: item.material,
+        ...(item.who === undefined ? {} : { from: item.who }),
+        ...(parts.length === 1
+          ? {}
+          : { part: `${String(i + 1)} of ${String(parts.length)}` }),
+      })
     )
   )
   if (blocks.some(forged)) return judged

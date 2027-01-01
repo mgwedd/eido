@@ -13,8 +13,8 @@ import { read, type Failure } from "@/lib/activity"
 /** How an approved write ended, with the meanings the gate gives it (GateDecisionResult.execution). */
 export type ExecutionOutcome = GateRetryResult["execution"]
 
-/** The outcomes that mean the write did not complete. `executed` is the only one that did. */
-export type NotRun = Exclude<ExecutionOutcome, "executed">
+/** The outcomes that mean the write did not complete. `running` may still. */
+export type NotRun = Exclude<ExecutionOutcome, "executed" | "running">
 
 /** The gate's route that runs an approved write again, with no new approval. */
 export const retryUrl = (intentId: string) =>
@@ -39,6 +39,9 @@ export async function loadNotRun(signal: AbortSignal): Promise<NotRunLoad> {
 /** How long a write that did not go through asks for the owner on My day, after its last try. */
 const NEEDS_OWNER_MS = 7 * 24 * 60 * 60 * 1000
 
+export const stillAsks = (at: string, now: Date): boolean =>
+  now.getTime() - Date.parse(at) < NEEDS_OWNER_MS
+
 /**
  * The writes that still need the owner: one whose outcome only they can say, until they say it, and
  * any other for a week after its last try. A failed write has no button that ends it, so time does;
@@ -48,10 +51,7 @@ export function needsOwner(
   items: readonly NotRunItem[],
   now: Date
 ): NotRunItem[] {
-  return items.filter(
-    (item) =>
-      canSettle(item) || now.getTime() - Date.parse(item.at) < NEEDS_OWNER_MS
-  )
+  return items.filter((item) => canSettle(item) || stillAsks(item.at, now))
 }
 
 /** Whether the owner can say if it happened. The gate closed `changed_during_execution` itself. */
@@ -107,12 +107,17 @@ const QUEUE_BANNER: Readonly<Record<NotRun, string>> = {
 export const sendsEmail = (kind: string): boolean =>
   kind === "email.send" || kind === "email.reply" || kind === "email.forward"
 
-/** The banner for a decision reply, or null when the write ran or the reply says nothing about it. */
+/** The banner for a decision reply, or null when the write ran, still runs, or the reply says nothing about it. */
 export function queueBanner(
   execution: GateDecisionResult["execution"],
   kind: string
 ): { outcome: NotRun; text: string } | null {
-  if (execution === undefined || execution === "executed") return null
+  if (
+    execution === undefined ||
+    execution === "executed" ||
+    execution === "running"
+  )
+    return null
   return {
     outcome: execution,
     text:
@@ -134,8 +139,8 @@ export const RETRY_FAILURE_TEXT: Readonly<Record<RetryFailure, string>> = {
   error: "eido could not try again. Open it again to see where it stands.",
 }
 
-export const SENT_TEXT = "It went through."
-
+/** A long write, such as clearing an inbox, goes on after the reply. */
+export const RUNNING_TEXT = "Approved. It is running now."
 export type RetryOutcome =
   | { status: "answered"; execution: ExecutionOutcome }
   | { status: "unauthenticated" }

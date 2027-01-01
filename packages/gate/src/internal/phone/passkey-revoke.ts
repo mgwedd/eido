@@ -78,6 +78,7 @@ export async function passkeyRevokeRoute(
     request: checked.value.approval,
   })
   if (!result.ok) {
+    if (result.code === "stale") return apiError(409, "stale", result.message)
     return result.code === "verification_failed"
       ? apiError(403, "verification_failed", "passkey revoke refused")
       : refusal(result.code)

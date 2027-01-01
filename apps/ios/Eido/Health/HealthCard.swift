@@ -102,7 +102,7 @@ struct HealthCard: View {
     @ViewBuilder
     private var parts: some View {
         if let list = model.parts.value?.parts, !list.isEmpty {
-            PartsList(parts: list, model: model).id(list.allSatisfy { $0.isRunning })
+            PartsList(parts: list, model: model).id(EidoParts.isMoving(orStopped: list))
         }
         if let problem = model.problem { ProblemNote(text: problem) }
     }
@@ -140,7 +140,8 @@ private struct ProblemRow: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if let means = problem.means { Text(verbatim: means).foregroundStyle(Palette.secondary) }
                     if let fix = problem.fix {
-                        SetupActionView(action: fix, session: session, isPrimary: isUrgent, taken: taken)
+                        SetupActionView(
+                            action: fix, session: session, feature: problem.feature, isPrimary: isUrgent, taken: taken)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -149,6 +150,7 @@ private struct ProblemRow: View {
                 words.padding(.vertical, 10)
             }
             .tint(Palette.muted)
+            .multilineTextAlignment(.leading)
         }
     }
 
@@ -180,7 +182,7 @@ private struct ProblemRow: View {
 }
 
 /// What runs on the Mac, with start, stop and restart for the parts that can take it. Open by itself
-/// when one does not run.
+/// while one is on its way or stopped, and not for one that was never set up.
 private struct PartsList: View {
     let parts: [EidoParts.Part]
     let model: HealthModel
@@ -189,31 +191,28 @@ private struct PartsList: View {
     init(parts: [EidoParts.Part], model: HealthModel) {
         self.parts = parts
         self.model = model
-        _isOpen = State(initialValue: !parts.allSatisfy { $0.isRunning })
+        _isOpen = State(initialValue: EidoParts.isMoving(orStopped: parts))
     }
 
     private var isBusy: Bool { model.asking != nil || parts.contains { $0.isMoving } }
-    private var mark: SetupMark {
-        if parts.allSatisfy({ $0.isRunning }) { return .so }
-        return parts.contains { $0.isMoving } ? .busy : .stopped
-    }
 
     var body: some View {
         DisclosureGroup(isExpanded: $isOpen) {
             ThingRows { ForEach(parts) { row($0) } }
         } label: {
             HStack(spacing: 12) {
-                MarkDot(mark: mark)
+                MarkDot(mark: EidoParts.mark(parts))
                 Text(verbatim: EidoParts.summary(parts)).foregroundStyle(Palette.ink)
             }
             .frame(minHeight: 44)
         }
         .tint(Palette.muted)
+        .multilineTextAlignment(.leading)
     }
 
     private func row(_ part: EidoParts.Part) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            ThingRow(title: part.title, detail: part.message.map { "\(part.standing). \($0)" } ?? part.standing) {
+            ThingRow(title: part.title, detail: part.detail) {
                 MarkDot(mark: part.mark)
             }
             if !part.verbs.isEmpty {

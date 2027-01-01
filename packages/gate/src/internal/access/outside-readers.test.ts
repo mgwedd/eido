@@ -1,15 +1,7 @@
 import { validateGateOutsideReaders } from "@eido/schemas"
-import type {
-  GateAccessRules,
-  GateOutsideReaders,
-  InferenceBucket,
-} from "@eido/schemas"
+import type { GateAccessRules, GateOutsideReaders } from "@eido/schemas"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import type { Reply } from "../http"
-import {
-  prepareInferenceRoutes,
-  setInferenceRoutes,
-} from "../inference/assignments"
 import { vendorKeyEntry } from "../inference/vendor-key"
 import { phoneHandler } from "../phone-routes"
 import type { PhoneState } from "../phone-routes"
@@ -17,9 +9,11 @@ import { loadPolicy } from "../policy"
 import { SESSION_COOKIE, startSession } from "../sessions"
 import { WEBAUTHN } from "../test-fixtures"
 import { InMemoryVault, KeychainLockedError } from "../vault/vault"
+import { hearing } from "../assistant/replies.test-support"
 import { guardedGate } from "./guarded.test-support"
 import type { GuardedGate } from "./guarded.test-support"
 import { accessHash, accessState, accessTable } from "./layers"
+import { getOutsideReaders } from "./outside-readers"
 
 const HOST = "gate.example.invalid"
 const NOW = new Date("2026-12-20T09:00:00.000Z")
@@ -68,15 +62,6 @@ async function readers(): Promise<GateOutsideReaders["readers"]> {
   return checked.value.readers
 }
 
-function signRoutes(buckets: InferenceBucket[]): void {
-  const prepared = prepareInferenceRoutes(gate.db, { buckets })
-  setInferenceRoutes(
-    gate.db,
-    { buckets },
-    { config: WEBAUTHN, request: gate.sign(prepared) }
-  )
-}
-
 function signRules(rules: GateAccessRules): void {
   const value = { rules, replaces: accessHash(accessState(gate.db).layers) }
   const prepared = accessTable.prepare(gate.db, value)
@@ -86,18 +71,27 @@ function signRules(rules: GateAccessRules): void {
   })
 }
 
-const PLANS: InferenceBucket = {
-  name: "plans",
-  kinds: ["ask.plan"],
-  provider: { vendor: "anthropic", model: "model-a" },
-  escalateTo: [{ vendor: "openai", model: "model-b" }],
+function chooseModel(vendor: string, model: string): void {
+  gate.db
+    .prepare("INSERT INTO outside_models (vendor, model) VALUES (?, ?)")
+    .run(vendor, model)
 }
-const PROTON_MAIL: InferenceBucket = {
-  name: "proton mail",
-  kinds: ["digest.summarize"],
-  sources: ["proton-mail"],
-  provider: { vendor: "lumo", model: "model-c" },
-}
+
+/** Rules that open these to each of these, and close the rest. */
+const open = (
+  ...lines: { party: string; area: string; see: number }[]
+): GateAccessRules => ({
+  edition: 1,
+  dial: 0,
+  groups: [],
+  lines: lines.map(({ party, area, see }) => ({
+    party,
+    thing: `area:${area}`,
+    see,
+    hide: [],
+    act: 0,
+  })),
+})
 
 describe("GET /access/outside", () => {
   it("needs a session", async () => {
@@ -109,17 +103,78 @@ describe("GET /access/outside", () => {
     expect(await readers()).toEqual([])
   })
 
-  it("names the vendors of the signed list that have a key, and what each gets", async () => {
-    signRoutes([PLANS, PROTON_MAIL])
+  it("names each model the rules open something to that has a key and a model", async () => {
+    signRules(
+      open(
+        { party: "openai", area: "email", see: 45 },
+        { party: "lumo", area: "todos", see: 100 },
+        { party: "gemini", area: "email", see: 100 },
+        { party: "anthropic", area: "email", see: 100 }
+      )
+    )
     await vault.set(vendorKeyEntry("openai"), "key")
     await vault.set(vendorKeyEntry("lumo"), "key")
+    await vault.set(vendorKeyEntry("gemini"), "key")
+    chooseModel("openai", "model-a")
+    chooseModel("lumo", "model-b")
+    chooseModel("anthropic", "model-c")
+    // Gemini has no model chosen, and Anthropic no key.
     expect(await readers()).toEqual([
-      { party: "openai", name: "OpenAI", asked: true, reads: [] },
       {
         party: "lumo",
         name: "Proton Lumo",
-        asked: false,
-        reads: [{ area: "email", see: 100 }],
+        asked: true,
+        reads: [{ area: "todos", see: 100 }],
+      },
+      {
+        party: "openai",
+        name: "OpenAI",
+        asked: true,
+        reads: [{ area: "email", see: 45 }],
+      },
+    ])
+  })
+
+  it("names a reader that every area is open to, memories too", async () => {
+    const areas = [
+      "email",
+      "texts",
+      "money",
+      "docs",
+      "calendar",
+      "todos",
+      "memories",
+    ]
+    signRules(
+      open(...areas.map((area) => ({ party: "openai", area, see: 100 })))
+    )
+    await vault.set(vendorKeyEntry("openai"), "key")
+    chooseModel("openai", "model-a")
+    expect(await readers()).toEqual([
+      {
+        party: "openai",
+        name: "OpenAI",
+        asked: true,
+        reads: areas.map((area) => ({ area, see: 100 })),
+      },
+    ])
+  })
+
+  it("names no model that only a count is open to, since none is asked with one", async () => {
+    signRules(open({ party: "openai", area: "email", see: 10 }))
+    await vault.set(vendorKeyEntry("openai"), "key")
+    chooseModel("openai", "model-a")
+    expect(await readers()).toEqual([])
+  })
+
+  it("names Apple's model without a key, where the rules open something to it", async () => {
+    signRules(open({ party: "apple", area: "calendar", see: 65 }))
+    expect(await readers()).toEqual([
+      {
+        party: "apple",
+        name: "Apple’s model",
+        asked: true,
+        reads: [{ area: "calendar", see: 65 }],
       },
     ])
   })
@@ -149,8 +204,38 @@ describe("GET /access/outside", () => {
     ])
   })
 
+  it("counts the replies the owner signed with an email, where the rules open no email", async () => {
+    const h = await hearing()
+    try {
+      const state = {
+        db: h.db,
+        policy: h.policy,
+        webAuthn: WEBAUTHN,
+        vault,
+        assistantSurfaces: ["email" as const],
+      }
+      expect(await getOutsideReaders(state, new Date())).toMatchObject({
+        body: { readers: [] },
+      })
+      await h.heard()
+      const [listening] = h.listening()
+      expect(await getOutsideReaders(state, new Date())).toMatchObject({
+        body: {
+          readers: [
+            {
+              party: "claude",
+              reads: [{ area: "email", see: listening?.choice.see }],
+            },
+          ],
+        },
+      })
+    } finally {
+      h.cleanup()
+    }
+  })
+
   it("is 503, and not nobody, when the keys cannot be read", async () => {
-    signRoutes([PLANS])
+    signRules(open({ party: "anthropic", area: "email", see: 100 }))
     extra = {
       vault: {
         get: () => Promise.reject(new KeychainLockedError()),

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from "react"
+import { act, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import {
@@ -7,6 +7,7 @@ import {
   useQueueCount,
   useRefreshQueueCount,
 } from "../components/queue-count"
+import { useWorkChanged, WORK_CHANGED_MS } from "../hooks/use-work-changed"
 import { queued } from "./fixtures/queue"
 
 ;(
@@ -48,7 +49,7 @@ function Probe() {
 let root: Root
 let container: HTMLElement
 
-async function mount() {
+async function mount(card?: ReactNode) {
   container = document.createElement("div")
   document.body.appendChild(container)
   root = createRoot(container)
@@ -56,6 +57,7 @@ async function mount() {
     root.render(
       <QueueCountProvider>
         <Probe />
+        {card}
       </QueueCountProvider>
     )
     await flush()
@@ -153,6 +155,29 @@ describe("the count of what waits", () => {
       expect(setAppBadge).not.toHaveBeenCalled()
       expect(getNotifications).not.toHaveBeenCalled()
     })
+  })
+
+  test("tells the cards when others wait than before, also when they are as many", async () => {
+    stubGate(
+      Response.json({ intents: intents(2) }),
+      Response.json({ intents: intents(2) }),
+      Response.json({ intents: intents(3).slice(1) })
+    )
+    const told = vi.fn()
+    function Card() {
+      useWorkChanged(told)
+      return null
+    }
+    await mount(<Card />)
+    const recount = () =>
+      act(async () => {
+        container.querySelector("button")?.click()
+        await new Promise((resolve) => setTimeout(resolve, 2 * WORK_CHANGED_MS))
+      })
+    await recount()
+    expect(told).not.toHaveBeenCalled()
+    await recount()
+    expect(told).toHaveBeenCalledTimes(1)
   })
 
   test("recounts at once after a decision", async () => {

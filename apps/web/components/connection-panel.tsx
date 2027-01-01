@@ -24,9 +24,12 @@ import {
   useGoogleSignIn,
   type ConnectorActions,
 } from "@/components/connector-sign-in"
+import { RowName } from "@/components/messages-parts"
+import { ActionButton } from "@/components/setup/action-button"
 import { NoticeLine } from "@/components/settings-parts"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows, type Mark } from "@/components/things/marks"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   APPLE,
   PROTON,
@@ -37,6 +40,7 @@ import {
 } from "@/lib/admin/connectors"
 import { VENDOR_LABELS } from "@/lib/admin/inference"
 import {
+  connectionsChanged,
   PASS_CONNECTION,
   PROTON_DRIVE_CONNECTION,
   shortTime,
@@ -56,8 +60,8 @@ import {
   type Connector,
   type SyncOutcome,
 } from "@/lib/connectors"
+import { rowsOf } from "@/lib/messages-choice"
 import {
-  handlesOf,
   loadConversations,
   type ConversationsLoad,
 } from "@/lib/messages-conversations"
@@ -103,15 +107,17 @@ function Standing({
   data: ConnectionsData
   children?: React.ReactNode
 }) {
-  const { mark, needsYou, why, lastWorkedAt } = connection
-  return (
+  const { mark, needsYou, why, fix, nextTry, lastWorkedAt } = connection
+  const row = (
     <ThingRow
       mark={
         <Dot mark={mark === "stopped" && !needsYou ? "past" : DOTS[mark]} />
       }
       title={titleOf(connection)}
       detail={
-        why === undefined && lastWorkedAt === undefined ? undefined : (
+        why === undefined &&
+        lastWorkedAt === undefined &&
+        nextTry === undefined ? undefined : (
           <>
             {why === undefined ? null : (
               <span data-slot="connection-why" className="block">
@@ -129,12 +135,23 @@ function Standing({
                 </time>
               </span>
             )}
+            {nextTry === undefined ? null : (
+              <span className="block">Next try {nextTry}</span>
+            )}
           </>
         )
       }
     >
       {children}
     </ThingRow>
+  )
+  return fix === undefined ? (
+    row
+  ) : (
+    <>
+      {row}
+      <ActionButton action={fix} primary={false} onDone={connectionsChanged} />
+    </>
   )
 }
 
@@ -167,7 +184,7 @@ function Options({
   onMore,
 }: {
   label: string
-  rows: readonly { id: string; title: string; detail?: string }[]
+  rows: readonly { id: string; title: React.ReactNode; detail?: string }[]
   full: boolean
   onMore: () => void
 }) {
@@ -476,7 +493,7 @@ function MacAppPanel({
     mark === "none"
       ? "Connect"
       : mark === "stopped" && !needsYou
-        ? "Try again"
+        ? "Retry"
         : "Reconnect"
   return (
     <>
@@ -516,9 +533,7 @@ function FoldersPanel(props: PanelProps) {
       </Standing>
       <Review {...props} />
       {data.roots === null ? (
-        <p role="alert" className="text-sm">
-          The allowed folders could not be read.
-        </p>
+        <ProblemLine>The allowed folders could not be read.</ProblemLine>
       ) : null}
       <Options
         label="Allowed folders"
@@ -551,8 +566,9 @@ const CONVERSATION_FAILURES: Readonly<
   unreachable: "The conversations could not be read.",
 }
 
+/** Texts are set up, and whom eido reads is chosen, in their own card. */
 function MessagesPanel(props: PanelProps) {
-  const { connection, data, full } = props
+  const { connection, data } = props
   const open = useOpenThing()
   const reader = data.gate.messagesReader
   const readable = reader === undefined || reader === "ready"
@@ -564,54 +580,40 @@ function MessagesPanel(props: PanelProps) {
       if (!controller.signal.aborted) setLoad(next)
     })
     return () => controller.abort()
-    // Read again with the rest, so a list signed meanwhile shows.
+    // Read again with the rest, so a choice confirmed meanwhile shows.
   }, [readable, data])
-  const choose = () => open("messages", {}, { full: true })
-  const allowed =
+  const works = connection.mark === "so" || connection.mark === "waits"
+  const people =
     load?.status === "ready"
-      ? load.conversations.filter(({ approved }) => approved)
+      ? rowsOf(load.value.conversations.filter((entry) => entry.open !== null))
       : []
   return (
     <>
       <Standing connection={connection} data={data}>
         <OpenButton
           connection={connection}
-          label="Choose"
-          what="conversations"
-          onOpen={choose}
+          label={works ? "Open" : "Set up"}
+          what="Messages"
+          onOpen={() => open("messages")}
         />
       </Standing>
       <Review {...props} />
-      {full && (reader === "ready" || reader === "no_full_disk_access") ? (
-        <ThingRow
-          title="Full Disk Access"
-          detail={reader === "ready" ? "Granted" : "Missing"}
-        />
-      ) : null}
-      {load === null ? null : load.status !== "ready" ? (
-        <p role="alert" className="text-sm">
-          {CONVERSATION_FAILURES[load.status]}
-        </p>
-      ) : allowed.length === 0 ? (
+      {!readable || load === null ? null : load.status !== "ready" ? (
+        <ProblemLine>{CONVERSATION_FAILURES[load.status]}</ProblemLine>
+      ) : people.length === 0 ? (
         <p role="status" className="text-sm text-muted-foreground">
-          No conversations allowed yet.
+          Nobody is chosen yet.
         </p>
       ) : (
         <Options
-          label="Allowed conversations"
-          rows={allowed.map(({ conversation }) => {
-            const handles = handlesOf(conversation)
-            return conversation.style === "group" &&
-              conversation.displayName !== null
-              ? {
-                  id: conversation.guid,
-                  title: conversation.displayName,
-                  detail: handles,
-                }
-              : { id: conversation.guid, title: handles }
-          })}
-          full={full}
-          onMore={choose}
+          label="Who eido reads"
+          rows={people.map((row) => ({
+            id: row.key,
+            title: <RowName row={row} />,
+          }))}
+          // A rule can open a thousand chats, so the whole list is in the picker only.
+          full={false}
+          onMore={() => open("messages", {}, { full: true })}
         />
       )}
     </>
@@ -825,11 +827,6 @@ function PanelBody(props: PanelProps) {
 /** The chosen connection: how it stands, the one thing to do, and its options. */
 export function ConnectionPanel(props: PanelProps) {
   const { connection, data, full } = props
-  const open = useOpenThing()
-  const readClient = data.gate.googleTargets?.["gmail-read"]
-  const hasMore =
-    connection.connectors.length > 0 ||
-    (connection.id === "gmail" && readClient?.clientIdConfigured === true)
   return (
     <section
       aria-label={connection.name}
@@ -845,17 +842,6 @@ export function ConnectionPanel(props: PanelProps) {
             />
           ))
         : null}
-      {!full && hasMore ? (
-        <Button
-          variant="link"
-          className="min-h-11 self-start px-0"
-          onClick={() =>
-            open("connections", { connector: connection.id }, { full: true })
-          }
-        >
-          All settings
-        </Button>
-      ) : null}
     </section>
   )
 }

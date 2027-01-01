@@ -119,6 +119,13 @@ export const passwordNotice = (
 ): PasswordNotice => ({
   off: false,
   count: 1,
-  items: [{ documentId: "doc-1", source: "gmail", title: "Garden papers" }],
+  items: [
+    {
+      documentId: "doc-1",
+      source: "gmail",
+      title: "Garden papers",
+      acts: ["archive", "trash"],
+    },
+  ],
   ...over,
 })

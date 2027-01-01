@@ -93,6 +93,16 @@ struct UpdateWatchTests {
         ])
     }
 
+    @Test("what going back cost is said also without the Mac's words")
+    func cost() throws {
+        let text = UpdateAnswers.last("went_back")
+        let whole = try #require(update(text).last)
+        #expect(UpdateWords.cost(whole) == nil)
+        let lost = try #require(update(text.replacingOccurrences(of: #""seen":false"#, with: #""seen":false,"lost":true"#)).last)
+        #expect(UpdateWords.cost(lost)
+            == "What you asked, added or changed in the app while the new version ran was not kept.")
+    }
+
     @Test("the news stands in its groups, and a kind this app does not know is not dropped")
     func groups() {
         let news = ["fixed", "new", "secret", "new"].map { EidoUpdate.News(title: $0, text: "x", kind: $0) }
@@ -297,6 +307,28 @@ struct UpdateModelTests {
         t.gate.answers("POST /api/gate/update/look", 503, #"{"code":"busy","message":"an update or a restart is running"}"#)
         await t.model.look()
         #expect(t.model.note == UpdateModel.Note(text: "Not done: an update or a restart is running.", isProblem: true))
+        #expect(t.model.round == 1)
+    }
+
+    @Test("a look right after another one says so, since the Mac does not ask again that soon")
+    func lookedJustNow() async throws {
+        let t = try Self()
+        t.gate.answers("POST /api/gate/update/look", UpdateAnswers.answer(UpdateAnswers.looked))
+        await t.model.look()
+        #expect(t.model.note == UpdateModel.Note(
+            text: "eido looked less than a minute ago. Try again in a minute.", isProblem: false))
+        t.gate.answers("POST /api/gate/update/look", #"{"daily":false,"looking":true}"#)
+        await t.model.look()
+        #expect(t.model.note == nil)
+    }
+
+    @Test("an approval that came too late says that nothing was installed, and the offer is read again")
+    func stale() async throws {
+        let t = try Self()
+        t.gate.answers("POST /api/gate/update/complete", 409, #"{"code":"stale","message":"that approval is over"}"#)
+        try await t.approve()
+        #expect(t.model.note?.text.contains("Nothing was installed") == true)
+        #expect(!t.model.watch.isFollowing)
         #expect(t.model.round == 1)
     }
 

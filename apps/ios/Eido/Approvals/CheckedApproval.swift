@@ -5,6 +5,35 @@ struct InjectionFlag: Decodable, Equatable, Sendable {
     let reasons: [String]
 }
 
+struct RepliesMost: Decodable, Equatable, Sendable {
+    let see: Int
+    let hide: [String]
+}
+
+/// Schema `gate-intent-routine`: the routine that proposed a change, by the name the owner gave it.
+struct IntentRoutine: Decodable, Equatable, Sendable {
+    let id: String
+    let name: String
+    /// When the last one it proposed was carried out.
+    var last: String? = nil
+    /// The owner changed what this step does since then.
+    var changed: Bool? = nil
+
+    var line: String { "From your routine \(ApprovalText.line(name))" }
+
+    /// That this one is no longer the same as the last, or when that one went. The year only when it
+    /// is another.
+    func sinceLast(now: Date) -> String? {
+        if changed == true { return "You changed it since the last one went." }
+        guard let last, let date = ISODate.parse(last) else { return nil }
+        var style = Date.FormatStyle(locale: Locale(identifier: "en_US")).month(.wide).day()
+        if Calendar.current.component(.year, from: date) != Calendar.current.component(.year, from: now) {
+            style = style.year()
+        }
+        return "The last one went on \(date.formatted(style))."
+    }
+}
+
 /// A proposal the gate prepared for the owner to decide (`GatePrepareApproval`): the exact payload,
 /// its hash and a single-use nonce. Preparing again replaces the nonce.
 struct PreparedApproval: Decodable, Equatable, Sendable {
@@ -22,8 +51,8 @@ struct PreparedApproval: Decodable, Equatable, Sendable {
     /// `gate` when another party asked for it: the gate then wrote the rationale, which says why it
     /// waits. Absent when the model wrote it.
     let rationaleFrom: String?
-    /// The sentence of the gate's rationale that warns the owner, as it stands there.
-    var warning: String?
+    /// The sentences at the end of the gate's rationale that warn the owner, in the order they stand there.
+    var warnings: [String]?
     let injection: InjectionFlag?
     /// `tap` when the gate takes the owner's tap for this one: eido can undo it and nobody else is
     /// told. Anything else, or nothing, is signed.
@@ -32,11 +61,18 @@ struct PreparedApproval: Decodable, Equatable, Sendable {
     var mayHaveRun: Bool?
     /// What the gate knows of it beside the payload. Never part of what is hashed or signed.
     var about: ApprovalAbout?
+    /// When it lapses if nobody decides it.
+    var lapsesAt: String? = nil
+    /// The most the owner's rules let through of a reply, when the email asks to hear them and the
+    /// rules allow less than all. Display-only.
+    var repliesMost: RepliesMost? = nil
+    /// The routine that proposed it, from the gate's own record. Display-only.
+    var routine: IntentRoutine? = nil
 
     /// Whether the gate says the same beside the payload: what it is about, and what warns of it.
     func isTold(as other: PreparedApproval) -> Bool {
-        about == other.about && warning == other.warning && injection == other.injection
-            && mayHaveRun == other.mayHaveRun
+        about == other.about && warnings == other.warnings && injection == other.injection
+            && repliesMost == other.repliesMost && routine == other.routine && mayHaveRun == other.mayHaveRun
     }
 }
 
@@ -94,6 +130,8 @@ enum ApprovalProblem: Error, Equatable, Sendable {
     case notFound
     /// The owner's rules no longer let this be done, so the gate let it go.
     case closed
+    /// It waited too long, or what it was about moved on, so the gate let it go.
+    case lapsed
     /// An edit that would need another kind of approval, so the gate did not keep it.
     case tierChanged
     /// The gate refused the edited values, in its own words.
@@ -128,6 +166,7 @@ enum ApprovalProblem: Error, Equatable, Sendable {
             case "already_decided": self = .alreadyDecided
             case "not_found": self = .notFound
             case "forbidden" where sent: self = .closed
+            case "lapsed": self = .lapsed
             case "tier_changed": self = .tierChanged
             case "invalid_request": self = .invalid
             case "approval_mismatch", "hash_mismatch": self = .changed
@@ -144,6 +183,7 @@ enum ApprovalProblem: Error, Equatable, Sendable {
         case .alreadyDecided: "This was already decided."
         case .notFound: "This is no longer waiting."
         case .closed: "Your rules no longer let this be done, so it was let go."
+        case .lapsed: "This waited too long, or what it was about moved on, so eido let it go. Nothing was done."
         case .tierChanged: "This change needs a different kind of approval, so it was not saved. Turn it down and ask again."
         case .invalid: "eido could not accept these changes."
         case .cancelled: "Nothing was approved."

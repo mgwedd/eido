@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateRoutineProposeRequest",
+  "description": "Body of POST /routines/:id/propose on the gate's data-plane listener: one step of one run. For `email` and `todo` the gate fills in the owner's words itself and takes no intent. For `write` it takes the intent the model wrote, which always waits.",
+  "type": "object",
+  "properties": {
+    "slot": {
+      "$ref": "gate-routine-slot.schema.json"
+    },
+    "step": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4,
+      "description": "The step's place in the routine, from 0."
+    },
+    "subject": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "What a mail or a bill is about, such as its conversation. A new run lets go of what the last one about the same thing still had waiting."
+    },
+    "intent": {
+      "type": "object"
+    },
+    "sources": {
+      "title": "GateRoutineSources",
+      "type": "object",
+      "properties": {
+        "contextPackId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "documentIds": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        }
+      },
+      "required": ["documentIds"],
+      "additionalProperties": false
+    },
+    "injection": {
+      "$ref": "gate-intent-injection.schema.json"
+    },
+    "sensitivity": {
+      "type": "string",
+      "enum": ["sensitive"],
+      "maxLength": 20
+    },
+    "date": {
+      "type": "string",
+      "minLength": 10,
+      "maxLength": 10,
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "The owner's date now, for the blanks of a run that mail or a bill started. A run by the clock has its date in its slot."
+    }
+  },
+  "required": ["slot", "step"],
+  "additionalProperties": false
+}

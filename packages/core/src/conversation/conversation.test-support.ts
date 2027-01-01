@@ -14,8 +14,10 @@ import { openConversationIndex } from "./search-index"
 import { openIndex } from "../index/schema"
 import {
   CONVERSATION_COLLECTION_SQL,
+  CONVERSATION_LEFT_OUT_SQL,
   CONVERSATION_SCHEMA_SQL,
   ASK_LEANINGS_RESET_SQL,
+  CONVERSATION_TURN_READERS_SQL,
   CONVERSATION_TURN_ROUTE_SQL,
 } from "./schema"
 import { createConversationStore } from "./store"
@@ -125,13 +127,22 @@ export function storeFixture(
       "SELECT 1 FROM pragma_table_info('conversation_turns') WHERE name = 'route'"
     )
     .get()
-  if (routed === undefined) db.exec(CONVERSATION_TURN_ROUTE_SQL)
+  if (routed === undefined) {
+    db.exec(CONVERSATION_TURN_ROUTE_SQL)
+    db.exec(CONVERSATION_TURN_READERS_SQL)
+  }
   const reset = db
     .prepare(
       "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ask_leanings_reset'"
     )
     .get()
   if (reset === undefined) db.exec(ASK_LEANINGS_RESET_SQL)
+  const leavesOut = db
+    .prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'conversation_turns_left_out'"
+    )
+    .get()
+  if (leavesOut === undefined) db.exec(CONVERSATION_LEFT_OUT_SQL)
   const index = openConversationIndex(indexPath)
   const store = createConversationStore({ db, index, now: () => clock.now })
   let closed = false

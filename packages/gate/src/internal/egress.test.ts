@@ -7,6 +7,7 @@ import { openControlDb } from "./control-db"
 import { signedPin } from "./test-fixtures"
 import { verifyChain } from "./audit"
 import { payloadHash } from "./canonical"
+import { createSeen } from "./health/seen"
 import { InMemoryVault } from "./vault/vault"
 
 const TOKEN = "synthetic-read-token-secret"
@@ -865,7 +866,10 @@ describe("read-client token refresh", () => {
       {
         actor: "system",
         target: "mail",
-        detail_hash: payloadHash({ errorClass: "invalid_grant" }),
+        detail_hash: payloadHash({
+          errorClass: "invalid_grant",
+          client: "read",
+        }),
       },
     ])
     expect(await vault.get({ ...READ, kind: "access_token" })).toBeUndefined()
@@ -874,6 +878,25 @@ describe("read-client token refresh", () => {
     expect((await request()).status).toBe(423)
     expect(fake).toHaveBeenCalledTimes(2)
   })
+
+  test.each([
+    [{}, false],
+    [{ refresh_token_expires_in: 604_799 }, true],
+    [{ refresh_token_expires_in: 15_552_000 }, false],
+  ])(
+    "keeps whether Google ends the sign-in within a week: %o is %s",
+    async (more, ends) => {
+      const seen = createSeen()
+      const { request } = await refreshable(
+        fakeGoogle(FRESH, () =>
+          Response.json({ access_token: FRESH, ...more })
+        ),
+        { seen }
+      )
+      expect((await request()).status).toBe(200)
+      expect([...seen.googleEnds]).toEqual([["mail:read", ends]])
+    }
+  )
 
   test("an access token refused again after a refresh revokes the grant", async () => {
     const fake = fakeGoogle("synthetic-never-accepted")
@@ -887,7 +910,7 @@ describe("read-client token refresh", () => {
           "SELECT detail_hash FROM audit_log WHERE action = 'grant_revoked'"
         )
         .get()?.["detail_hash"]
-    ).toBe(payloadHash({ errorClass: "unauthorized" }))
+    ).toBe(payloadHash({ errorClass: "unauthorized", client: "read" }))
   })
 
   test.each([

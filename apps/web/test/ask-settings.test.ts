@@ -1,36 +1,48 @@
 // @vitest-environment happy-dom
 /* eslint-disable @typescript-eslint/require-await -- fetch and passkey stubs return promises */
+import type { CoreApiAskResponse } from "@eido/schemas"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   checkToolsPrepared,
   outcomeMessage,
   signedOnCard,
-  signInferenceRoutes,
   signProposal,
   signToolLimits,
+  type CardCeremony,
 } from "@/lib/ask-settings"
 import { FAKE_ASSERTION, FakeCredential, stubPasskey } from "./admin-webauthn"
 import {
-  movedRoutes,
-  routesAnswered,
+  folderAnswered,
   settingsAnswered,
   toolLimits,
   toolLimitsPrepared,
+  toolsInForce,
+  turnedOff,
+  turnOnAnswered,
 } from "./fixtures/ask"
-import { routesPrepared } from "./fixtures/inference"
+import { settingHash } from "./owner-gate"
 
 const prepared = toolLimitsPrepared
+const TOOLS_HASH = settingHash(toolsInForce)
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status })
 }
 
-/** Answers prepare with `prepare` and complete with `complete`; records each call. */
-function stubGate(prepare: Response, complete: Response = json(200, {})) {
+/** Answers prepare with `prepare`, complete with `complete` and a read with `inForce`; records each call. */
+function stubGate(
+  prepare: Response,
+  complete: Response = json(200, {}),
+  inForce: unknown = {}
+) {
   const calls: { url: string; body: unknown }[] = []
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init: RequestInit) => {
+      if (init.method === "GET") {
+        calls.push({ url, body: null })
+        return json(200, inForce)
+      }
       calls.push({
         url,
         body: JSON.parse(typeof init.body === "string" ? init.body : "null"),
@@ -81,10 +93,15 @@ describe("signToolLimits", () => {
   it("prepares the table, signs the checked challenge and sends the table with the authorization", async () => {
     const get = stubPasskey(async () => new FakeCredential())
     const calls = stubGate(json(200, prepared), json(200, { saved: true }))
-    expect(await signToolLimits(toolLimits)).toEqual({ status: "saved" })
+    expect(await signToolLimits(toolLimits, TOOLS_HASH)).toEqual({
+      status: "saved",
+    })
     expect(get).toHaveBeenCalledTimes(1)
     expect(calls).toEqual([
-      { url: "/api/gate/permissions/tools/prepare", body: toolLimits },
+      {
+        url: "/api/gate/permissions/tools/prepare",
+        body: { table: toolLimits, replaces: TOOLS_HASH },
+      },
       {
         url: "/api/gate/permissions/tools/complete",
         body: {
@@ -109,7 +126,9 @@ describe("signToolLimits", () => {
         },
       })
     )
-    expect(await signToolLimits(toolLimits)).toEqual({ status: "mismatch" })
+    expect(await signToolLimits(toolLimits, TOOLS_HASH)).toEqual({
+      status: "mismatch",
+    })
     expect(get).not.toHaveBeenCalled()
     expect(calls).toHaveLength(1)
   })
@@ -119,7 +138,9 @@ describe("signToolLimits", () => {
       throw new DOMException("cancelled", "NotAllowedError")
     })
     const calls = stubGate(json(200, prepared))
-    expect(await signToolLimits(toolLimits)).toEqual({ status: "cancelled" })
+    expect(await signToolLimits(toolLimits, TOOLS_HASH)).toEqual({
+      status: "cancelled",
+    })
     expect(calls).toHaveLength(1)
   })
 
@@ -137,13 +158,18 @@ describe("signToolLimits", () => {
     ],
     ["a refusal without a message", json(500, "x"), { status: "refused" }],
     [
+      "another table in force",
+      json(409, { code: "stale", message: "the tool limits changed" }),
+      { status: "stale" },
+    ],
+    [
       "an answer outside the schema",
       json(200, { id: 1 }),
       { status: "refused" },
     ],
   ])("maps %s at prepare", async (_name, reply, outcome) => {
     stubGate(reply)
-    expect(await signToolLimits(toolLimits)).toEqual(outcome)
+    expect(await signToolLimits(toolLimits, TOOLS_HASH)).toEqual(outcome)
   })
 
   it("is unreachable when the gate does not answer", async () => {
@@ -153,7 +179,9 @@ describe("signToolLimits", () => {
         throw new TypeError("network")
       })
     )
-    expect(await signToolLimits(toolLimits)).toEqual({ status: "unreachable" })
+    expect(await signToolLimits(toolLimits, TOOLS_HASH)).toEqual({
+      status: "unreachable",
+    })
   })
 
   it("is refused when the gate rejects the signed table as a replay", async () => {
@@ -165,117 +193,117 @@ describe("signToolLimits", () => {
         message: "the tool limits approval was refused",
       })
     )
-    expect(await signToolLimits(toolLimits)).toEqual({
+    expect(await signToolLimits(toolLimits, TOOLS_HASH)).toEqual({
       status: "refused",
       message: "the tool limits approval was refused",
     })
   })
-})
 
-describe("signInferenceRoutes", () => {
-  it("prepares the bucket list, signs the checked challenge and sends the prepared list with the authorization", async () => {
-    const get = stubPasskey(async () => new FakeCredential())
-    const prepared = routesPrepared(movedRoutes)
-    const calls = stubGate(json(200, prepared), json(200, { saved: true }))
-    expect(await signInferenceRoutes(movedRoutes)).toEqual({ status: "saved" })
-    expect(get).toHaveBeenCalledTimes(1)
-    expect(calls).toEqual([
-      { url: "/api/gate/inference/routes/prepare", body: movedRoutes },
-      {
-        url: "/api/gate/inference/routes/complete",
-        body: {
-          routes: movedRoutes,
-          authorization: {
-            id: "routes-1",
-            nonce: "R".repeat(43),
-            assertion: FAKE_ASSERTION,
-          },
-        },
-      },
-    ])
-  })
-
-  it("signs nothing when the gate prepared another list", async () => {
-    const get = stubPasskey(async () => new FakeCredential())
-    const calls = stubGate(json(200, routesPrepared({ buckets: [] })))
-    expect(await signInferenceRoutes(movedRoutes)).toEqual({
-      status: "mismatch",
-    })
-    expect(get).not.toHaveBeenCalled()
-    expect(calls).toHaveLength(1)
-  })
-
-  it("passes on the gate's refusal of a kind that may not leave the Mac", async () => {
+  it("can be tried again when it waited too long to be signed", async () => {
+    stubPasskey(async () => new FakeCredential())
     stubGate(
-      json(400, {
-        code: "invalid_request",
-        message: "ask.answer may not run on a vendor",
-      })
+      json(200, prepared),
+      json(409, { code: "stale", message: "ask for it again" })
     )
-    expect(await signInferenceRoutes(movedRoutes)).toEqual({
-      status: "refused",
-      message: "ask.answer may not run on a vendor",
+    const outcome = await signToolLimits(toolLimits, TOOLS_HASH)
+    expect(outcome).toEqual({ status: "late" })
+    expect(outcomeMessage(outcome)).toEqual({
+      role: "alert",
+      text: "This waited too long, or it changed since. Nothing was saved. Try again.",
     })
   })
 })
+
+/** The ceremony of the answer's first card. */
+function ceremonyOf({ proposals }: CoreApiAskResponse): CardCeremony {
+  const ceremony = proposals?.[0]?.ceremony
+  if (ceremony === undefined || !signedOnCard(ceremony))
+    throw new Error("expected a card ceremony")
+  return ceremony
+}
 
 describe("signProposal", () => {
-  it("runs the inference routes ceremony for an inference route card", async () => {
-    stubPasskey(async () => new FakeCredential())
-    const calls = stubGate(
-      json(200, routesPrepared(movedRoutes)),
-      json(200, { saved: true })
-    )
-    const ceremony = routesAnswered.proposals?.[0]?.ceremony
-    if (ceremony === undefined || !signedOnCard(ceremony))
-      throw new Error("expected a card ceremony")
-    expect(await signProposal(ceremony, "passkey")).toEqual({ status: "saved" })
-    expect(calls.map((call) => call.url)).toEqual([
-      "/api/gate/inference/routes/prepare",
-      "/api/gate/inference/routes/complete",
-    ])
-  })
-
   it("runs the tool limits ceremony for a tool-limit card", async () => {
     stubPasskey(async () => new FakeCredential())
-    const calls = stubGate(json(200, prepared), json(200, { saved: true }))
-    const ceremony = settingsAnswered.proposals?.[0]?.ceremony
-    if (ceremony === undefined || !signedOnCard(ceremony))
-      throw new Error("expected a card ceremony")
-    expect(await signProposal(ceremony, "passkey")).toEqual({ status: "saved" })
+    const calls = stubGate(
+      json(200, prepared),
+      json(200, { saved: true }),
+      toolsInForce
+    )
+    expect(await signProposal(ceremonyOf(settingsAnswered), "passkey")).toEqual(
+      { status: "saved" }
+    )
     expect(calls.map((call) => call.url)).toEqual([
+      "/api/gate/permissions/tools",
       "/api/gate/permissions/tools/prepare",
       "/api/gate/permissions/tools/complete",
     ])
   })
 
   it("stores a tool limit that only tightens on a tap, with no ceremony", async () => {
-    const calls = stubGate(json(200, {}))
-    const ceremony = settingsAnswered.proposals?.[0]?.ceremony
-    if (ceremony === undefined || !signedOnCard(ceremony))
-      throw new Error("expected a card ceremony")
-    expect(await signProposal(ceremony, "tap")).toEqual({ status: "closed" })
-    expect(calls.map((call) => call.url)).toEqual(["/api/gate/control/narrow"])
+    const calls = stubGate(json(200, {}), json(200, {}), toolsInForce)
+    expect(await signProposal(ceremonyOf(settingsAnswered), "tap")).toEqual({
+      status: "closed",
+    })
+    expect(calls).toEqual([
+      { url: "/api/gate/permissions/tools", body: null },
+      {
+        url: "/api/gate/control/narrow",
+        body: {
+          target: "settings-tools",
+          value: toolLimits,
+          replaces: TOOLS_HASH,
+        },
+      },
+    ])
   })
 
-  it("asks for the passkey after all when the gate says a route opens something", async () => {
+  it("asks for the passkey after all when the gate says the change opens something", async () => {
     stubGate(
       json(200, {}),
-      json(409, { code: "unknown", message: "it opens something" })
+      json(409, { code: "opens_access", message: "it opens something" }),
+      turnedOff
     )
-    const ceremony = routesAnswered.proposals?.[0]?.ceremony
-    if (ceremony === undefined || !signedOnCard(ceremony))
-      throw new Error("expected a card ceremony")
-    expect(await signProposal(ceremony, "tap")).toEqual({ status: "opens" })
+    expect(await signProposal(ceremonyOf(turnOnAnswered), "tap")).toEqual({
+      status: "opens",
+    })
+  })
+
+  it.each([
+    ["the passkey", "passkey"],
+    ["a tap", "tap"],
+  ] as const)(
+    "sends nothing with %s once another list is in force",
+    async (_name, strength) => {
+      const get = stubPasskey(async () => new FakeCredential())
+      const calls = stubGate(json(200, {}), json(200, {}), toolsInForce)
+      expect(await signProposal(ceremonyOf(turnOnAnswered), strength)).toEqual({
+        status: "stale",
+      })
+      expect(get).not.toHaveBeenCalled()
+      expect(calls.map((call) => call.url)).toEqual([
+        "/api/gate/permissions/tools",
+      ])
+    }
+  )
+
+  it("sends nothing when the setting in force cannot be read", async () => {
+    const get = stubPasskey(async () => new FakeCredential())
+    const calls = stubGate(json(200, {}), json(200, {}), { odd: true })
+    expect(await signProposal(ceremonyOf(settingsAnswered), "tap")).toEqual({
+      status: "refused",
+    })
+    expect(get).not.toHaveBeenCalled()
+    expect(calls).toHaveLength(1)
   })
 
   it("leaves folder and re-pin ceremonies to the pages that run them", () => {
     expect(
       [
         ...(settingsAnswered.proposals ?? []),
-        ...(routesAnswered.proposals ?? []),
+        ...(folderAnswered.proposals ?? []),
       ].map((proposal) => signedOnCard(proposal.ceremony))
-    ).toEqual([true, false, true, false])
+    ).toEqual([true, false, false])
   })
 })
 
@@ -291,6 +319,11 @@ describe("outcomeMessage", () => {
       { status: "mismatch" },
       "alert",
       "eido prepared another change, so nothing was signed.",
+    ],
+    [
+      { status: "stale" },
+      "alert",
+      "This changed since you opened it. Nothing was saved.",
     ],
     [
       { status: "expired" },

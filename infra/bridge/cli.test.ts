@@ -41,6 +41,17 @@ function setup(
       },
     },
     env: options.env ?? {},
+    trust: {
+      listeners: () => Promise.reject(new Error("lsof failed")),
+      codesign: () => Promise.reject(new Error("not asked")),
+      certificate: () => Promise.reject(new Error("not asked")),
+      read: () => undefined,
+      write: () => undefined,
+      remove: () => undefined,
+      certificatePath: "/stack/bridge-cert.pem",
+      saveSettings: () => undefined,
+      reload: () => Promise.resolve(0),
+    },
     home: "/Users/example",
     uid: 501,
     out: (l) => out.push(l),
@@ -69,6 +80,15 @@ describe("install", () => {
       ["print", "gui/501/com.eido.proton-bridge"],
       ["bootstrap", "gui/501", PLIST],
     ])
+  })
+  it("says so when Bridge also starts itself at login, which makes two", async () => {
+    const own = "/Users/example/Library/LaunchAgents/Proton Mail Bridge.plist"
+    const t = setup({ files: [BRIDGE, own] })
+    expect(await main(["install"], t.deps)).toBe(0)
+    expect([...t.out, ...t.err].join("\n")).toContain(
+      "also starts itself at login"
+    )
+    expect(t.files.has(own)).toBe(true)
   })
   it("boots out a loaded job before bootstrapping again", async () => {
     const t = setup()
@@ -183,6 +203,14 @@ describe("health", () => {
     const t = setup({ env: { EIDO_BRIDGE_HOST: "::1" } })
     expect(await main(["health"], t.deps)).toBe(1)
     expect(t.err[0]).toContain("EIDO_BRIDGE_IMAP_PORT")
+  })
+})
+
+describe("trust", () => {
+  it("runs with the settings eido has, and a failure is said, not thrown", async () => {
+    const t = setup({ env: { EIDO_BRIDGE_IMAP_PORT: "1143" } })
+    expect(await main(["trust"], t.deps)).toBe(1)
+    expect(t.err).toEqual(["FAIL: lsof failed"])
   })
 })
 

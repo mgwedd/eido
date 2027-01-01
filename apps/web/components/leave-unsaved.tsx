@@ -8,32 +8,31 @@ import {
   DialogFooter,
   DialogTitle,
 } from "@eido/ui/components/dialog"
-import type { CardEntry } from "@/lib/chat-log"
-import { thingOf } from "@/lib/things"
 
 const listed = new Intl.ListFormat("en-US", { type: "conjunction" })
 
-/** Asked before a conversation is left with something in its cards not saved. */
+/** Asked before a conversation or the session is left with something in its cards not saved. */
 export function LeaveUnsaved({
-  cards,
+  names,
+  leave,
   onStay,
   onLeave,
 }: {
   /** The cards it is in; none, and nothing is asked. */
-  cards: readonly CardEntry[]
+  names: readonly string[]
+  leave: "Leave" | "Sign out"
   onStay: () => void
   onLeave: () => void
 }) {
-  const names = [...new Set(cards.map(({ kind }) => thingOf(kind).title))]
   return (
     <Dialog
-      open={cards.length > 0}
+      open={names.length > 0}
       onOpenChange={(open) => {
         if (!open) onStay()
       }}
     >
       <DialogContent role="alertdialog" showCloseButton={false}>
-        <DialogTitle>Leave without saving?</DialogTitle>
+        <DialogTitle>{leave} without saving?</DialogTitle>
         <DialogDescription>
           What you changed in {listed.format(names)} is not saved.
         </DialogDescription>
@@ -42,7 +41,7 @@ export function LeaveUnsaved({
             Stay
           </Button>
           <Button variant="destructive" className="min-h-11" onClick={onLeave}>
-            Leave
+            {leave}
           </Button>
         </DialogFooter>
       </DialogContent>

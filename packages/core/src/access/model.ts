@@ -10,15 +10,20 @@ import type { AccessUnit } from "./units"
 
 // Judgements and summaries of one item, read from the cache and made only when they are missing.
 
-/** The model on the Mac. `queue` hands every job the local client, whatever routes are signed. */
+/** The model on the Mac. `queue` hands every job the main model. */
 export interface AccessModel {
   queue: InferenceQueue
   modelId: string
   contextTokens: number
 }
 
+/** What names a judgement: which version of an item, and of the mail it came with. */
+interface Judged extends Pick<AccessUnit, "area" | "id" | "version"> {
+  within?: Judged
+}
+
 /** How a caller reaches the model: the client of the job it is in. */
-interface Asking {
+export interface Asking {
   db: DatabaseSync
   client: ModelClient
   model: Pick<AccessModel, "modelId" | "contextTokens">
@@ -36,7 +41,7 @@ const limits = ({ model, signal }: Asking) => ({
  */
 export function judgedUnit(
   db: DatabaseSync,
-  unit: AccessUnit,
+  unit: Judged,
   topics: readonly AccessTopic[],
   modelId: string
 ): ReadonlyMap<string, Sure> {

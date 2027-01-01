@@ -273,7 +273,7 @@ struct EditAccount: Equatable, Sendable {
     var value: String { "\(connector):\(address)" }
 
     /// The mail connectors eido can send from.
-    static let names = ["gmail": "Gmail", "proton-mail": "Proton Mail"]
+    static let connectors: Set<String> = ["gmail", "proton-mail"]
 
-    var label: String { "\(address) (\(Self.names[connector] ?? connector))" }
+    var label: String { "\(address) (\(KnownConnector.name(connector)))" }
 }

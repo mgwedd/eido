@@ -1,3 +1,4 @@
+import { LAPSE_REASONS, isLapseReason } from "@eido/schemas"
 import { CLOSED_TEXT, ruleOf } from "@/lib/access/stop"
 import { displayName } from "@/lib/connectors"
 import {
@@ -7,6 +8,7 @@ import {
   type NotRun,
   type NotRunItem,
 } from "@/lib/exec-outcome"
+import { lapsedText } from "@/lib/queue/lapsed"
 import { thingHref } from "@/lib/things"
 
 /** What the "Did not run" list says about one write: what happened and the next step. */
@@ -50,6 +52,9 @@ const REASONS: Readonly<
   already_again: () => ({
     text: "It was asked for again meanwhile, so this one was not sent.",
   }),
+  restored: () => ({
+    text: "eido was restored from a backup, so this was stopped. Look at how things are now, then ask for it again.",
+  }),
   session_unavailable: () => ({
     text: "Your Mac was signed out, so nothing was sent. Sign in, then retry.",
   }),
@@ -66,7 +71,7 @@ const REASONS: Readonly<
     link: CONNECTORS,
   }),
   file_helper_unavailable: () => ({
-    text: "Changing files is not set up on your Mac. Nothing changed. Check Local folders under Connections, then retry.",
+    text: "Changing files is not set up on your Mac. Nothing changed. Check Folders under Connections, then retry.",
     link: CONNECTORS,
   }),
   root_not_allowed: () => ({
@@ -110,11 +115,17 @@ const REASONS: Readonly<
   service_changed: () => ({
     text: "The conversation switched between iMessage and SMS after you approved this, so nothing was sent. Ask for it again.",
   }),
+  message_id_shared: (place) => ({
+    text: `Several emails in ${place} share the id of this one, so eido could not tell which to move. Nothing changed. Move it in ${place}.`,
+  }),
   sender_changed: () => ({
     text: "The account it sends from changed since you approved it, so nothing was sent. Ask for it again.",
   }),
   bad_recipient: () => ({
     text: "One of the people it goes to was not a single email address, so nothing was sent. Ask for it again.",
+  }),
+  not_as_written: () => ({
+    text: "The email would not have read the way you approved it, so nothing was sent. Ask for it again in plainer words.",
   }),
   undelivered: () => ({
     text: "Messages tried to send it and could not deliver it. Try again in Messages.",
@@ -151,6 +162,14 @@ const REASONS: Readonly<
   }),
 }
 
+/** The refusals that are about what eido may do; with any other it only could not. */
+const NOT_ALLOWED: ReadonlySet<string> = new Set([
+  "closed",
+  "asks_now",
+  "root_not_allowed",
+  "missing_approval",
+])
+
 /** What a code with no words of its own says, by how the write ended. */
 const OTHERWISE: Readonly<Record<NotRun, (place: string) => string>> = {
   refused: () =>
@@ -186,6 +205,12 @@ export function notRunCopy(
       canSettle: !closed,
     }
   }
+  if (isLapseReason(item.code))
+    return {
+      label: "Lapsed before it ran",
+      text: lapsedText(LAPSE_REASONS[item.code]),
+      canSettle: false,
+    }
   const reason =
     item.code !== undefined && Object.hasOwn(REASONS, item.code)
       ? REASONS[item.code]?.(place, ruleOf(item))
@@ -196,7 +221,9 @@ export function notRunCopy(
       : item.code === "not_started"
         ? "Approved, but it never ran"
         : item.outcome === "refused"
-          ? "Not allowed to run"
+          ? item.code !== undefined && NOT_ALLOWED.has(item.code)
+            ? "Not allowed to run"
+            : "Did not run"
           : "Did not go through",
     ...(reason ?? { text: OTHERWISE[item.outcome](place) }),
     canSettle: false,

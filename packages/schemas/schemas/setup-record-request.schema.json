@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SetupRecordRequest",
+  "description": "Body of POST /setup/records: the person ticked a step or left it for later. The Mac adds the time.",
+  "type": "object",
+  "properties": {
+    "step": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9-]*/[a-z][a-z0-9-]*$"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000
+    },
+    "state": {
+      "type": "string",
+      "enum": ["done", "skipped"]
+    }
+  },
+  "required": ["step", "version", "state"],
+  "additionalProperties": false
+}

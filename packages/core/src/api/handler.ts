@@ -9,6 +9,7 @@ import type {
   AccessTryRequest,
   CoreApiAccountList,
   CoreApiAssignmentList,
+  CoreApiAskReaders,
   CoreApiAskRequest,
   CoreApiAskResponse,
   CoreApiConnectorSyncStatus,
@@ -34,17 +35,25 @@ import {
   validateCoreApiDefaultEntityRequest,
   validateCoreApiMailArchiveRequest,
   validateCoreApiMailSenderRequest,
+  validateCoreApiMemoryChange,
+  validateCoreApiMemoryDelete,
+  validateCoreApiMemoryRequest,
+  validateCoreApiMemoryUndo,
+  validateCoreApiTextsClearRequest,
   validateCoreApiReplyDraftRequest,
   validateCoreApiProposalRequest,
   validateCoreApiConfirmCardRequest,
   validateGateIntentProposal,
   validateIntent,
   validatePasswordNoticeAnswer,
+  validatePasswordTidyRequest,
 } from "@eido/schemas"
 import type { IntentClient, IntentProposal } from "@eido/gate"
 import {
   PASSWORD_NOTICE_PATH,
+  PASSWORD_TIDY_PATH,
   answerPasswordNotice,
+  passwordItem,
   passwordNotice,
 } from "../access/passwords"
 import { ACCESS_TRY_PATH, AccessTryInvalid } from "../access/try"
@@ -73,6 +82,7 @@ import { LedgerError } from "../ledger/errors"
 import { ProfileError } from "../profile/errors"
 import type { ProfileErrorCode } from "../profile/errors"
 import type { ProfileStore } from "../profile/store"
+import { ownersTimezone } from "../profile/timezone"
 import type { ConversationStore } from "../conversation/store"
 import {
   CONVERSATION_SEARCH_PATH,
@@ -85,7 +95,10 @@ import {
 import { BRIEF_PATH, briefRoute } from "./brief-route"
 import type { PendingApprovals } from "./brief-route"
 import { crossSiteRefused } from "./request-origin"
-import type { CallerRole, RoleGuard } from "./caller-role"
+import { HALF_UPDATED } from "./caller-role"
+import type { Admission, Caller } from "./caller-role"
+import { catchUpRoute } from "./catch-up-route"
+import type { CatchUpDeps } from "./catch-up-route"
 import {
   MAIL_ARCHIVE_PATH,
   MAIL_COUNT_PATH,
@@ -99,7 +112,15 @@ import {
   mailThreadRoute,
 } from "./mail-route"
 import type { MailDeps } from "./mail-route"
+import {
+  TEXTS_CLEAR_PATH,
+  TEXTS_WAITING_PATH,
+  textsClearRoute,
+  textsWaitingRoute,
+} from "./texts-route"
+import type { TextsDeps } from "./texts-route"
 import { MAIL_SIGNALS_PATH, mailSignalsRoute } from "./mail-signals-route"
+import { passwordTidyRoute } from "./password-tidy-route"
 import { THINGS_TODOS_PATH, thingsTodosRoute } from "./things-todos-route"
 import { dueSoonRoute } from "./due-soon"
 import {
@@ -119,7 +140,7 @@ import type { SimpleFinAccountsDeps } from "./simplefin-accounts-route"
 import { CONFIRM_CARD_PATH } from "./confirm-card-route"
 import type { ConfirmCardResolver } from "./confirm-card-route"
 import { PROPOSALS_PATH } from "./proposal-route"
-import type { ProposalOutcome, Proposer } from "./proposal-route"
+import type { ProposalOutcome, ProposalPicks } from "./proposal-route"
 import {
   PREPARED_REPLIES_PATH,
   preparedRepliesRoute,
@@ -155,9 +176,29 @@ import {
   conversationCreateRoute,
   conversationListRoute,
 } from "./collections-route"
+import {
+  MEMORIES_PATH,
+  MEMORY_PATH,
+  MEMORY_UNDO_PATH,
+  memoryChangeRoute,
+  memoryCreateRoute,
+  memoryDeleteRoute,
+  memoryUndoRoute,
+  memoryListRoute,
+} from "./memories-route"
+import type { MemoryRouteResult } from "./memories-route"
+import type { MemoryStore } from "../memory/types"
 import { isCollectionArchived } from "../collections/collections"
 import type { CollectionDeps } from "../collections/collections"
 import type { FileFoldersDeps } from "./file-folders-route"
+import {
+  ROUTINES_PATH,
+  ROUTINE_DRAFT_PATH,
+  ROUTINE_TRY_PATH,
+  routineDraftRoute,
+  routineTryRoute,
+} from "./routines-route"
+import type { RoutineRoutes } from "../routines/index"
 import {
   CLEAN_NAMES_BODY_BYTES,
   CLEAN_NAMES_PATH,
@@ -189,8 +230,8 @@ export interface ApiDeps {
   connectorSyncStatus?: () => CoreApiConnectorSyncStatus["connectors"]
   /**
    * Host header values core answers to, such as `127.0.0.1:8789`. A request with any other
-   * Host gets 421. Core has no auth, so this stops a page that rebinds its own domain to the
-   * listen address (DNS rebinding) from driving core through the owner's browser.
+   * Host gets 421. This stops a page that rebinds its own domain to the listen address (DNS
+   * rebinding) from driving core through the owner's browser.
    */
   allowedHosts: readonly string[]
   /**
@@ -217,9 +258,20 @@ export interface ApiDeps {
        * accepted a change it proposed: that one ends and is stored as any other.
        */
       signal: AbortSignal
-      /** The thread this question continues: `"ask"` (the default thread) or one from `POST /conversations`. */
+      /**
+       * Set when a composer saw the whole question being typed (`CoreApiAskRequest.typed`). No
+       * memory is saved from any other.
+       */
+      typed?: true
+      /**
+       * The thread this question continues: `"ask"` (the default thread) or one from
+       * `POST /conversations`. Only the owner's continues it; any other stands alone.
+       */
       conversationId: string
-      /** The question was said aloud, so a change proposed from it waits for the owner. */
+      /**
+       * The owner spoke the question and hears the answer, so no AI outside eido is asked, and a change
+       * proposed from it waits for the owner.
+       */
       spoken: boolean
       /**
        * The AIs outside eido that may be asked about it, of those the owner's rules allow. Unset, the
@@ -230,16 +282,24 @@ export interface ApiDeps {
       askId?: string
     }
   ) => Promise<AskResult>
+  /** What core alone knows of the AIs outside eido it can ask. Absent, `/ask/readers` is not served. */
+  askReaders?: CoreApiAskReaders
   /**
-   * Drafts one reply for an owed-reply obligation (`createReplyDrafter`). When absent (no model
-   * configured), `/replies/draft` and `/replies/prepared` are not served.
+   * Drafts one reply for an owed-reply obligation or an open text conversation
+   * (`createReplyDrafter`). When absent (no model configured), `/replies/draft` and
+   * `/replies/prepared` are not served.
    */
   draftReply?: ReplyDrafter
   /**
-   * Proposes intents for the owner's request text (`createProposer`). When absent (no model
-   * configured), `/proposals` is not served.
+   * Proposes intents for the request text (`createProposer`). Only the owner's own request is
+   * shaped by their memories, so the caller's role goes along, and whether it was said aloud. When absent (no model configured),
+   * `/proposals` is not served.
    */
-  proposeFromText?: Proposer
+  proposeFromText?: (
+    text: string,
+    picks: ProposalPicks,
+    caller: { spoken: boolean; role: "owner" | "assistant" }
+  ) => Promise<ProposalOutcome>
   /**
    * Opens the confirm card for a deferred extraction line (`createConfirmCardResolver`). When
    * absent, `/extractions/confirm-card` is not served.
@@ -263,25 +323,34 @@ export interface ApiDeps {
     request: AccessTryRequest,
     signal: AbortSignal
   ) => Promise<AccessTryAnswer>
+  /** The owner's routines (ADR 0028). When absent, `/routines` is not served. */
+  routines?: RoutineRoutes
   /** The Mail page (#1425): its list, threads, sender marks and archive proposals. When absent, `/mail` is not served. */
   mail?: MailDeps
+  /** What the owner told eido about how they like things (ADR 0027). When absent, `/memories` is not served. */
+  memories?: MemoryStore
+  /** The text conversations that wait for the owner. When absent, `/texts/waiting` and `/texts/clear` are not served. */
+  texts?: TextsDeps
+  /** The catch-up: the whole inbox in groups, and clearing them. When absent, `/catch-up` is not served. */
+  catchUp?: CatchUpDeps
   /** The conversation store behind `/conversations/search`. When absent, the route is not served. */
   conversations?: ConversationStore
+  /** Told that the app reads its conversations, which it does when it opens. */
+  onOpened?: () => void
   /** The clock `/today/due-soon` and `/today/events` read "today" from. Absent: the system clock. */
   now?: () => Date
   /**
-   * The caller's role check for state-changing requests and owner-only reads (ADR 0010). Absent
-   * (single-owner mode, no Auth0): core has no caller check, as before.
+   * Who is calling, or why they are refused (ADR 0010). The listener always sets it
+   * (`listenCoreApi`); without it the handler answers everyone as the owner, which is for a test of
+   * one route. The assistant role is offered read settings tools only (ADR 0015), and no memory or
+   * earlier turn of the owner's.
    */
-  roleGuard?: RoleGuard
+  admit?: Admission
+  /** Whether the gate is older than core and cannot be asked about sessions, for the health check. */
+  gateOutdated?: () => Promise<boolean>
   /**
-   * The caller's role, for `/ask`: the assistant role is offered read settings tools only (ADR
-   * 0015). Absent (single-owner mode): the caller is the owner.
-   */
-  callerRole?: CallerRole
-  /**
-   * One voice turn (ADR 0016): a transcribed question answered by the Ask pipeline on a local-only
-   * task kind. When absent (no model configured), `/voice/turn` is not served.
+   * One voice turn (ADR 0016): a transcribed question answered on the Mac by the Ask
+   * pipeline. When absent (no model configured), `/voice/turn` is not served.
    */
   voiceTurn?: VoiceTurner
   /** Looks for the names in a text the owner is cleaning. Absent: `/clean/names` is not served. */
@@ -314,6 +383,7 @@ const STATUS: Record<ErrorCode, number> = {
   unconfirmed: 503,
   gate_refused: 422,
   connector_paused: 409,
+  changed: 409,
   draft_exists: 409,
   value_changed: 409,
   no_draft: 422,
@@ -322,10 +392,16 @@ const STATUS: Record<ErrorCode, number> = {
   internal: 500,
 }
 
+/**
+ * Answers without a session, and says only that core runs and reaches a gate it can work with. The
+ * stack waits for it after a start.
+ */
+export const HEALTH_PATH = "/healthz"
+
 /** Largest request body core reads. Profile and entity writes are a few KB at most. */
 export const MAX_BODY_BYTES = 64 * 1024
 
-/** A whole set of access rules, 300 groups and 1,000 lines, is the largest thing the bench sends. */
+/** For what is tried before it is saved: a whole set of access rules, or a routine with its texts. */
 export const MAX_TRY_BYTES = 1024 * 1024
 
 class HttpError extends Error {
@@ -432,6 +508,38 @@ function askError(error: unknown): CoreApiError["error"] {
 }
 
 /**
+ * The response, unless the session it is for ended while it was made. A stream is held to that
+ * before each event, and ends with the refusal as its `error` event. While the gate does not answer
+ * the output is held, not dropped: `ended` waits for it.
+ */
+async function whileSignedIn(
+  response: Response,
+  ended: Caller["ended"]
+): Promise<Response> {
+  const refused = await ended()
+  if (refused !== null) {
+    await response.body?.cancel()
+    return refused
+  }
+  if (
+    response.body === null ||
+    response.headers.get("content-type") !== "text/event-stream"
+  )
+    return response
+  const watched = new TransformStream<Uint8Array, Uint8Array>({
+    async transform(event, controller) {
+      const late = await ended()
+      if (late === null) return controller.enqueue(event)
+      controller.enqueue(
+        new TextEncoder().encode(`event: error\ndata: ${await late.text()}\n\n`)
+      )
+      controller.terminate()
+    },
+  })
+  return new Response(response.body.pipeThrough(watched), response)
+}
+
+/**
  * The answer to a request whose caller stopped it or went away: nobody reads it, so it is only
  * what the request log shows, and it is not a failure.
  */
@@ -509,6 +617,9 @@ async function readJson(
   }
 }
 
+/** Which AIs outside eido core can ask (ADR 0012). */
+const ASK_READERS_PATH = "/ask/readers"
+
 /** The thread an ask continues when the request names none. */
 const DEFAULT_THREAD = "ask"
 
@@ -536,7 +647,8 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
   )
   const stops = createAskStops()
 
-  async function route(request: Request): Promise<Response> {
+  /** Refuses what is not for core or not from someone who may ask, then answers. */
+  async function enter(request: Request): Promise<Response> {
     const url = new URL(request.url)
     const host = (request.headers.get("host") ?? url.host).toLowerCase()
     if (!allowedHosts.has(host)) {
@@ -564,8 +676,31 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
     const local = routePath(url.pathname, basePath)
     if (local === null) return failure("not_found", "no such route")
     const path = local.replace(/(.)\/$/, "$1")
-    const refused = (await deps.roleGuard?.(request, path)) ?? null
-    if (refused !== null) return refused
+    if (path === HEALTH_PATH && method === "GET") {
+      // For the Mac's own checks, which have no session: that core runs and reaches the gate.
+      await deps.connectorHealth?.()
+      return (await deps.gateOutdated?.()) === true
+        ? failure("gate_unavailable", HALF_UPDATED)
+        : json({ ok: true })
+    }
+    const caller = await deps.admit?.(request, path)
+    if (caller instanceof Response) return caller
+    const role = caller?.role ?? "owner"
+    const response = await route(request, { url, method, path, role })
+    return caller === undefined
+      ? response
+      : whileSignedIn(response, caller.ended)
+  }
+
+  async function route(
+    request: Request,
+    {
+      url,
+      method,
+      path,
+      role,
+    }: { url: URL; method: string; path: string; role: Caller["role"] }
+  ): Promise<Response> {
     const notAllowed = (...methods: string[]): Response => {
       const response = failure("method_not_allowed", "method not allowed")
       response.headers.set("allow", methods.join(", "))
@@ -739,7 +874,6 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         )
           return failure("invalid_transition", "the collection is archived")
       }
-      const role = (await deps.callerRole?.(request)) ?? "owner"
       const { askId, spoken = false, outside } = validation.value
       const asked = { role, conversationId, question }
       const earlier =
@@ -749,6 +883,14 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           fields: [{ field: "askId", message: "names another question" }],
         })
       const { ask } = deps
+      const from = {
+        role,
+        conversationId,
+        spoken,
+        ...(validation.value.typed === true ? { typed: true as const } : {}),
+        ...(outside === undefined ? {} : { outside }),
+        ...(askId === undefined ? {} : { askId }),
+      }
       // Stop ends the first one, whose answer a repeat waits for.
       const stopping = stops.begin(earlier === undefined ? askId : undefined)
       const answered = (
@@ -756,15 +898,9 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         hears: Partial<Pick<AskDeps, "onText" | "onFound">> = {}
       ): Promise<AskResult> => {
         if (earlier !== undefined) return earlier.finally(stopping.end)
-        const answer = ask(question, {
-          role,
-          conversationId,
-          spoken,
-          signal,
-          ...(outside === undefined ? {} : { outside }),
-          ...(askId === undefined ? {} : { askId }),
-          ...hears,
-        }).finally(stopping.end)
+        const answer = ask(question, { ...from, ...hears, signal }).finally(
+          stopping.end
+        )
         if (askId !== undefined) once.remember(askId, asked, answer)
         return answer
       }
@@ -794,6 +930,11 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       })
     }
 
+    if (path === ASK_READERS_PATH && deps.askReaders !== undefined) {
+      if (method !== "GET") return notAllowed("GET")
+      return json(deps.askReaders)
+    }
+
     if (
       (path === ASK_LEANINGS_PATH || path === ASK_LEANINGS_RESET_PATH) &&
       deps.conversations !== undefined
@@ -816,7 +957,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       const result = await voiceTurnRoute(
         deps.voiceTurn,
         await readJson(request),
-        (await deps.callerRole?.(request)) ?? "owner",
+        role,
         deps.log ?? (() => undefined),
         request.signal
       )
@@ -866,8 +1007,42 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       }
     }
 
+    if (path === ROUTINES_PATH && deps.routines !== undefined) {
+      if (method !== "GET") return notAllowed("GET")
+      return json(await deps.routines.state())
+    }
+
+    if (
+      (path === ROUTINE_TRY_PATH || path === ROUTINE_DRAFT_PATH) &&
+      deps.routines !== undefined
+    ) {
+      if (method !== "POST") return notAllowed("POST")
+      const route =
+        path === ROUTINE_TRY_PATH ? routineTryRoute : routineDraftRoute
+      const result = await route(
+        deps.routines,
+        await readJson(request, MAX_TRY_BYTES),
+        request.signal
+      )
+      if (result.ok) return json(result.body)
+      if (result.code === "busy")
+        return failure("busy", "the model is not ready")
+      return failure("invalid", "invalid input", {
+        fields: toFieldErrors(result.issues),
+      })
+    }
+
     if (path === PASSWORD_NOTICE_PATH && deps.documents !== undefined) {
-      if (method === "GET") return json(passwordNotice(deps.documents.db))
+      if (method === "GET") {
+        const id = url.searchParams.get("id")
+        const notice =
+          id === null
+            ? passwordNotice(deps.documents.db)
+            : passwordItem(deps.documents.db, id)
+        return notice === undefined
+          ? failure("not_found", "no password was found in this item")
+          : json(notice)
+      }
       if (method !== "POST") return notAllowed("GET", "POST")
       const validation = validatePasswordNoticeAnswer(await readJson(request))
       if (!validation.ok) {
@@ -875,6 +1050,13 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           fields: toFieldErrors(validation.errors),
         })
       }
+      if (
+        validation.value.documentId !== undefined &&
+        validation.value.answer !== "seen"
+      )
+        return failure("invalid", "invalid input", {
+          fields: [{ field: "documentId", message: "only goes with seen" }],
+        })
       return json(
         await answerPasswordNotice(
           deps.documents.db,
@@ -882,6 +1064,19 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           deps.now?.() ?? new Date()
         )
       )
+    }
+
+    if (path === PASSWORD_TIDY_PATH && deps.mail !== undefined) {
+      if (method !== "POST") return notAllowed("POST")
+      const validation = validatePasswordTidyRequest(await readJson(request))
+      if (!validation.ok) {
+        return failure("invalid", "invalid input", {
+          fields: toFieldErrors(validation.errors),
+        })
+      }
+      const result = await passwordTidyRoute(deps.mail, validation.value)
+      if (result.ok) return json(result.body, 201)
+      return failure(result.code, result.message)
     }
 
     if (path === REPLY_DRAFT_PATH && deps.draftReply !== undefined) {
@@ -896,11 +1091,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       }
       let result: ReplyDraftResult
       try {
-        result = await deps.draftReply(
-          validation.value.obligationId,
-          validation.value.body,
-          validation.value.send
-        )
+        result = await deps.draftReply(validation.value, role)
       } catch (error) {
         if (error instanceof GateUnavailableError) throw error
         return failure("busy", "drafting is temporarily unavailable")
@@ -943,7 +1134,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
         outcome = await deps.proposeFromText(
           text,
           { ...(connector === undefined ? {} : { connector }), ...picks },
-          { spoken }
+          { spoken, role }
         )
       } catch (error) {
         if (error instanceof GateUnavailableError) throw error
@@ -994,11 +1185,19 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
           fields: toFieldErrors(intent.errors),
         })
       }
+      // Its groups and their names must be the ones core made, so only the catch-up proposes one.
+      if (intent.value.kind === "email.sort") {
+        return failure("invalid", "invalid input", {
+          fields: [
+            { field: "intent.kind", message: "is proposed by /catch-up/clear" },
+          ],
+        })
+      }
       const proposal: IntentProposal = {
         ...validation.value,
         intent: intent.value,
         origin: "reactive",
-        // Core's API has no caller check, so nothing arriving here may run by itself.
+        // Nothing a page sends here may run by itself, whatever the owner's rules let go.
         waits: true,
         sensitivity: "sensitive",
       }
@@ -1139,6 +1338,66 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       )
     }
 
+    const memoryUndo = MEMORY_UNDO_PATH.exec(path)
+    if (memoryUndo !== null && deps.memories !== undefined) {
+      if (method !== "POST") return notAllowed("POST")
+      const validation = validateCoreApiMemoryUndo(await readJson(request))
+      if (!validation.ok) {
+        return failure("invalid", "invalid input", {
+          fields: toFieldErrors(validation.errors),
+        })
+      }
+      const refused = await memoryUndoRoute(
+        deps.memories,
+        memoryUndo[1] ?? "",
+        validation.value
+      )
+      if (refused !== undefined) return failure(refused.code, refused.message)
+      return new Response(null, {
+        status: 204,
+        headers: { "cache-control": "no-store" },
+      })
+    }
+
+    const memoryMatch = MEMORY_PATH.exec(path)
+    if (
+      (path === MEMORIES_PATH || memoryMatch !== null) &&
+      deps.memories !== undefined
+    ) {
+      const { memories } = deps
+      const id = memoryMatch?.[1]
+      const refuse = (errors: readonly string[]): Response =>
+        failure("invalid", "invalid input", { fields: toFieldErrors(errors) })
+      let result: MemoryRouteResult
+      if (id === undefined) {
+        if (method === "GET") return json(memoryListRoute(memories))
+        if (method !== "POST") return notAllowed("GET", "POST")
+        const asked = validateCoreApiMemoryRequest(await readJson(request))
+        if (!asked.ok) return refuse(asked.errors)
+        result = await memoryCreateRoute(memories, asked.value)
+      } else if (method === "DELETE") {
+        const asked = validateCoreApiMemoryDelete(await readJson(request))
+        if (!asked.ok) return refuse(asked.errors)
+        const refused = await memoryDeleteRoute(memories, id, asked.value)
+        if (refused !== undefined) return failure(refused.code, refused.message)
+        return new Response(null, {
+          status: 204,
+          headers: { "cache-control": "no-store" },
+        })
+      } else {
+        if (method !== "PATCH") return notAllowed("PATCH", "DELETE")
+        const asked = validateCoreApiMemoryChange(await readJson(request))
+        if (!asked.ok) return refuse(asked.errors)
+        result = await memoryChangeRoute(memories, id, asked.value)
+      }
+      if (result.ok) return json(result.body, result.status)
+      return failure(
+        result.code,
+        result.message,
+        result.fields ? { fields: result.fields } : {}
+      )
+    }
+
     if (
       path === CONVERSATION_LIST_PATH &&
       deps.collections !== undefined &&
@@ -1162,7 +1421,10 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       }
       if (method !== "GET") return notAllowed("GET", "POST")
       const result = conversationListRoute(deps.collections, url.searchParams)
-      if (result.ok) return json(result.body)
+      if (result.ok) {
+        deps.onOpened?.()
+        return json(result.body)
+      }
       return failure(result.code, result.message, { fields: result.fields })
     }
 
@@ -1253,7 +1515,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
 
     if (path === TODAY_EVENTS_PATH && deps.documents !== undefined) {
       if (method !== "GET") return notAllowed("GET")
-      const timezone = (await profile.getProfile())?.timezone ?? "Etc/UTC"
+      const timezone = await ownersTimezone(profile)
       // Health is context, not the answer: when the gate cannot report it the events still show.
       let connectors: GateConnectorHealth["connectors"] = []
       try {
@@ -1286,7 +1548,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
 
     if (path === MAIL_PATH && deps.mail !== undefined) {
       if (method !== "GET") return notAllowed("GET")
-      const timezone = (await profile.getProfile())?.timezone ?? "Etc/UTC"
+      const timezone = await ownersTimezone(profile)
       const result = await mailListRoute(
         deps.mail,
         url.searchParams,
@@ -1345,6 +1607,58 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
       const result = await mailArchiveRoute(deps.mail, validation.value.address)
       if (result.ok) return json(result.body, 201)
       return failure(result.code, result.message)
+    }
+
+    if (path === TEXTS_WAITING_PATH && deps.texts !== undefined) {
+      if (method !== "GET") return notAllowed("GET")
+      return json(
+        await textsWaitingRoute(deps.texts, deps.now?.() ?? new Date())
+      )
+    }
+
+    if (path === TEXTS_CLEAR_PATH && deps.texts !== undefined) {
+      if (method !== "POST") return notAllowed("POST")
+      const validation = validateCoreApiTextsClearRequest(
+        await readJson(request)
+      )
+      if (!validation.ok) {
+        return failure("invalid", "invalid input", {
+          fields: toFieldErrors(validation.errors),
+        })
+      }
+      return json(
+        await textsClearRoute(
+          deps.texts,
+          validation.value,
+          deps.now?.() ?? new Date()
+        )
+      )
+    }
+
+    if (deps.catchUp !== undefined) {
+      const answer = await catchUpRoute(
+        deps.catchUp,
+        {
+          method,
+          path,
+          params: url.searchParams,
+          json: () => readJson(request),
+        },
+        deps.now?.() ?? new Date()
+      )
+      if (answer !== undefined) {
+        if (answer.ok) return json(answer.body, answer.status)
+        if (answer.allow !== undefined) return notAllowed(...answer.allow)
+        if (answer.issues !== undefined)
+          return failure("invalid", "invalid input", {
+            fields: toFieldErrors(answer.issues),
+          })
+        return failure(
+          answer.code,
+          answer.message,
+          answer.fields === undefined ? {} : { fields: answer.fields }
+        )
+      }
     }
 
     const mailSignalsMatch = MAIL_SIGNALS_PATH.exec(path)
@@ -1485,7 +1799,7 @@ export function createApiHandler(deps: ApiDeps): ApiHandler {
 
   return async (request) => {
     try {
-      return await route(request)
+      return await enter(request)
     } catch (error) {
       if (error instanceof ProfileError) return profileFailure(error)
       if (error instanceof HttpError) return failure(error.code, error.message)

@@ -24,7 +24,7 @@ import {
   recoveryPayload,
 } from "./push-notify"
 import { pushReliability, recordReceipts } from "./push-reliability"
-import { generateVapidPrivateKey } from "./push-crypto"
+import { encryptPush, generateVapidPrivateKey } from "./push-crypto"
 import {
   PushHostRefused,
   checkedSubscription,
@@ -35,6 +35,8 @@ import {
   removePushSubscription,
   retireUnsupportedPushSubscriptions,
 } from "./push-subscriptions"
+import { suggest } from "./routines/suggestions"
+import type { RoutineContent } from "./routines/suggestions"
 import { auditRows, controlAuthorization, sample, setup } from "./test-fixtures"
 
 function keys() {
@@ -150,8 +152,8 @@ function open(
     decipher.update(record.subarray(0, -16)),
     decipher.final(),
   ])
-  // The last byte of the single record is the 0x02 padding delimiter.
-  return padded.subarray(0, -1).toString("utf8")
+  // After the text stand the 0x02 delimiter and the zeros of the padding.
+  return padded.subarray(0, padded.lastIndexOf(2)).toString("utf8")
 }
 
 function subscribeWithKeys(s: ReturnType<typeof setup>, name: string) {
@@ -402,6 +404,27 @@ describe("count-only Web Push", () => {
     }
   })
 
+  it("invariant: removing a subscription ends a registration that was signed before it", () => {
+    const s = setup()
+    try {
+      const subscription = {
+        endpoint: "https://web.push.apple.com/send/auth",
+        ...keys(),
+      }
+      const signed = () =>
+        controlAuthorization(s.db, preparePushRegistration(s.db, subscription))
+      const id = registerPushSubscription(s.db, subscription, signed())
+      const held = signed()
+      removePushSubscription(s.db, id)
+      expect(() => registerPushSubscription(s.db, subscription, held)).toThrow(
+        "control approval refused: something changed since"
+      )
+      expect(pushSubscriptions(s.db)).toEqual([])
+    } finally {
+      s.cleanup()
+    }
+  })
+
   it("does not read the vault or send when nobody is subscribed", async () => {
     const s = setup()
     let time = 1_000
@@ -470,6 +493,19 @@ describe("count-only Web Push", () => {
       notifier.close()
       s.cleanup()
     }
+  })
+
+  it("sends every kind of alert at one length, so the push service cannot tell them apart", () => {
+    const { p256dh, auth } = keys()
+    const lengths = [
+      pushPayload(1),
+      pushPayload(1_000),
+      recoveryPayload(),
+      executionPayload("unknown"),
+      connectorStoppedPayload(),
+      probePayload("p".repeat(64), Date.now()),
+    ].map((text) => encryptPush(Buffer.from(text), p256dh, auth).length)
+    expect(new Set(lengths).size).toBe(1)
   })
 
   it("refuses a negative or non-integer count before it can reach the wire", () => {
@@ -1071,6 +1107,7 @@ describe("execution alert push (#952)", () => {
 describe("alerts that wait for a phone out of reach", () => {
   /** Every send, as the push service sees it, with what the phone decrypts. */
   function recorded(names: string[], clock = { time: 5_000 }) {
+    const came: string[] = []
     const s = setup()
     const targets = names.map((name) => subscribeWithKeys(s, name))
     const sends: { endpoint: string; headers: Headers; text: string }[] = []
@@ -1092,13 +1129,14 @@ describe("alerts that wait for a phone out of reach", () => {
         if (answer.status === 0) return Promise.reject(new Error("no network"))
         return Promise.resolve(new Response(null, { status: answer.status }))
       },
+      onAlert: (result) => came.push(result),
     })
     /** Lets time pass for the notifier's clock and its timers alike. */
     const pass = async (ms: number) => {
       clock.time += ms
       await vi.advanceTimersByTimeAsync(ms)
     }
-    return { s, targets, sends, notifier, clock, answer, pass }
+    return { s, targets, sends, notifier, clock, answer, pass, came }
   }
   const MINUTE = 60_000
   const HOUR = 60 * MINUTE
@@ -1168,6 +1206,74 @@ describe("alerts that wait for a phone out of reach", () => {
           (row) => row.action === "push.connector_sent.201"
         )
       ).toHaveLength(2)
+    } finally {
+      r.notifier.close()
+      r.s.cleanup()
+    }
+  })
+
+  it("says only that a routine has something to show or did not run, each once within the window", async () => {
+    const r = recorded(["one"])
+    try {
+      await Promise.all([
+        r.notifier.notifyRoutine("result"),
+        r.notifier.notifyRoutine("result"),
+        r.notifier.notifyRoutine("not_run"),
+      ])
+      expect(r.sends.map((send) => send.text).sort()).toEqual([
+        '{"v":1,"routine":"not_run"}',
+        '{"v":1,"routine":"result"}',
+      ])
+      // Kept apart at the push service, so a result never replaces a step that did not run.
+      expect(
+        new Set(r.sends.map((send) => send.headers.get("topic"))).size
+      ).toBe(2)
+      expect(
+        auditRows(r.s.db)
+          .map((row) => row.action)
+          .filter((action) => action.startsWith("push.routine_"))
+          .sort()
+      ).toEqual([
+        "push.routine_not_run_sent.201",
+        "push.routine_result_sent.201",
+      ])
+      r.clock.time += 60_000
+      await r.notifier.notifyRoutine("result")
+      expect(r.sends).toHaveLength(3)
+    } finally {
+      r.notifier.close()
+      r.s.cleanup()
+    }
+  })
+
+  it("says of more than a routine may run for what it says of a step that did not run", async () => {
+    const r = recorded(["one"])
+    try {
+      await r.notifier.notifyRoutine("more")
+      await r.notifier.notifyRoutine("not_run")
+      expect(r.sends.map((send) => send.text)).toEqual([
+        '{"v":1,"routine":"not_run"}',
+      ])
+    } finally {
+      r.notifier.close()
+      r.s.cleanup()
+    }
+  })
+
+  it("sends nothing for a suggested routine, which can wait on My day", async () => {
+    const r = recorded(["one"])
+    try {
+      const content = {
+        name: "Call",
+        when: { type: "mail", answers: true },
+        steps: [{ do: "todo", title: "Call" }],
+        alert: false,
+      } satisfies RoutineContent
+      suggest(r.s.db, "claude", content, r.clock.time, new Set())
+      r.notifier.notifyPending()
+      r.clock.time += 60_000
+      await r.notifier.flushDue()
+      expect(r.sends).toEqual([])
     } finally {
       r.notifier.close()
       r.s.cleanup()
@@ -1308,6 +1414,28 @@ describe("alerts that wait for a phone out of reach", () => {
     } finally {
       r.notifier.close()
       r.s.cleanup()
+      vi.useRealTimers()
+    }
+  })
+
+  it("says what each alert came to, and nothing when there was no device to tell", async () => {
+    vi.useFakeTimers()
+    const r = recorded(["one", "two"])
+    const nobody = recorded([])
+    try {
+      await r.notifier.notifyExecution("refused")
+      r.answer.status = 503
+      await r.notifier.notifyExecution("refused")
+      r.answer.status = 403
+      await r.notifier.notifyExecution("refused")
+      expect(r.came).toEqual(["taken", "later", "nobody"])
+      await nobody.notifier.notifyExecution("refused")
+      expect(nobody.came).toEqual([])
+    } finally {
+      r.notifier.close()
+      nobody.notifier.close()
+      r.s.cleanup()
+      nobody.s.cleanup()
       vi.useRealTimers()
     }
   })

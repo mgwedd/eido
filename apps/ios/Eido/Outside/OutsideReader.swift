@@ -20,7 +20,19 @@ struct OutsideReader: Decodable, Equatable, Identifiable, Sendable {
 
 /// `GateOutsideReaders`.
 struct OutsideReaders: Decodable, Equatable, Sendable {
-    let readers: [OutsideReader]
+    var readers: [OutsideReader]
+
+    /// Who the gate says gets something, without Apple's model where core says that Eido Helper is not
+    /// set up to reach it. When core can't say, it stays listed: better asked about than left out.
+    static func read(_ api: APIClient) async throws -> OutsideReaders {
+        var found: OutsideReaders = try await api.get("/api/gate/access/outside")
+        guard found.readers.contains(where: { $0.party == "apple" }) else { return found }
+        /// `CoreApiAskReaders`.
+        struct Ready: Decodable { let apple: Bool }
+        let ready: Ready? = try? await api.get("/api/core/ask/readers")
+        if ready?.apple == false { found.readers.removeAll { $0.party == "apple" } }
+        return found
+    }
 }
 
 /// One thing an outside AI gets: its name, its picture, and how much of it.
@@ -51,6 +63,7 @@ struct OutsideGift: Equatable, Identifiable, Sendable {
         case "docs": look = ("Documents", "doc.text")
         case "calendar": look = ("Calendar", "calendar")
         case "todos": look = ("To-dos", "checklist")
+        case "memories": look = ("Memories", "lightbulb")
         // An area this app does not know yet is still named.
         default: look = (share.area.capitalized, "square.dashed")
         }

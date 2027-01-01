@@ -92,7 +92,13 @@ describe("push crypto", () => {
       decipher.update(record.subarray(0, -16)),
       decipher.final(),
     ])
-    expect(plaintext).toEqual(Buffer.concat([payload, Buffer.from([2])]))
+    expect(plaintext).toEqual(
+      Buffer.concat([
+        payload,
+        Buffer.from([2]),
+        Buffer.alloc(1023 - payload.length),
+      ])
+    )
   })
 
   it("validates subscription keys and rejects malformed payload/key inputs", () => {
@@ -106,7 +112,11 @@ describe("push crypto", () => {
     expect(validatePushKeys("not-base64!", auth)).toBe(false)
     expect(validatePushKeys(p256dh, "AA")).toBe(false)
     expect(() => encryptPush(Buffer.from("x"), "bad", auth)).toThrow()
-    expect(() => encryptPush(Buffer.alloc(3994), p256dh, auth)).toThrow()
+    expect(() => encryptPush(Buffer.alloc(1024), p256dh, auth)).toThrow()
+    // The largest one fits, and is as long as the smallest.
+    expect(encryptPush(Buffer.alloc(1023, 1), p256dh, auth)).toHaveLength(
+      encryptPush(Buffer.alloc(0), p256dh, auth).length
+    )
   })
 
   it("pads a generated VAPID key whose scalar lost its leading zero bytes", () => {

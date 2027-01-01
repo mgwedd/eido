@@ -31,7 +31,17 @@ final class EditServer: @unchecked Sendable {
     private var failures: [String: Failure] = [:]
     private var silent: Set<String> = []
     private var stored: String?
+    /// The question the gate holds, and what it takes to close it.
+    private var held: (payload: String, confirm: String?)?
+    private var isClosed = false
+    private var closesOnceSaved = false
 
+    /// The gate holds this one as `edit-1`.
+    func hold(_ payload: String, confirm: String?) { lock.withLock { held = (payload, confirm) } }
+    /// Someone decides it elsewhere, now or as soon as core has saved the value.
+    func close(onceSaved: Bool = false) {
+        lock.withLock { if onceSaved { closesOnceSaved = true } else { isClosed = true } }
+    }
     /// Requests whose path ends in `end` are refused.
     func refuse(_ end: String, status: Int, code: String) {
         lock.withLock { failures[end] = Failure(status: status, code: code) }
@@ -68,23 +78,57 @@ final class EditServer: @unchecked Sendable {
             guard body["value"] != nil || body["shown"] != nil else {
                 return try reply(422, ["error": ["code": "invalid", "message": "No."]])
             }
+            if closesOnceSaved { isClosed = true }
             return try reply(200, ["ok": true, "confirmedAt": "2026-11-01T09:00:00.000Z", "extractionConfirmed": true])
+        case "nonce": return try prepared()
+        case "tap": return try tap(body["items"] as? [[String: String]] ?? [])
         case "decision":
+            if isClosed { return try reply(409, ["code": "already_decided", "message": "No."]) }
             let id = body["intentId"] as? String ?? ""
             let state = body["decision"] as? String ?? ""
+            // An approval with no signature has to name what was shown, and comes in as a tap here.
+            guard state == "rejected" || body["assertion"] != nil else {
+                return try reply(400, ["code": "invalid_request", "message": "No."])
+            }
             return try reply(200, ["intentId": id, "state": state])
         default:
             return try reply(200, ["intents": [String]()])
         }
     }
 
+    private func prepared() throws -> (status: Int, body: Data) {
+        guard let held, !isClosed else { return try reply(409, ["code": "already_decided", "message": "No."]) }
+        var fields: [String: Any] = [
+            "intentId": "edit-1", "kind": "confirm.field", "party": "eido", "origin": "task", "state": "pending",
+            "payload": held.payload, "payloadHash": editHash(held.payload), "nonce": "n-again",
+            "documentIds": [String](),
+        ]
+        fields["confirm"] = held.confirm
+        return try reply(200, fields)
+    }
+
+    /// Approves the one it holds, by the hash of its payload, and says why it does not as the gate does.
+    private func tap(_ items: [[String: String]]) throws -> (status: Int, body: Data) {
+        let hash = held.map { editHash($0.payload) } ?? ""
+        var reason: String?
+        if items != [["intentId": "edit-1", "payloadHash": hash]] { reason = "changed" }
+        if held?.confirm != "tap" { reason = "ineligible" }
+        if isClosed { reason = "not_pending" }
+        if let reason {
+            return try reply(
+                409, ["code": "batch_refused", "reason": reason, "intentId": "edit-1", "message": "No."])
+        }
+        return try reply(200, ["state": "approved", "nudge": false, "items": [["intentId": "edit-1"]]])
+    }
+
     private func reply(_ status: Int, _ object: [String: Any]) throws -> (status: Int, body: Data) {
         (status, try JSONSerialization.data(withJSONObject: object))
     }
 
-    /// What was sent to paths that change something, in order: the path, and its body read again.
+    /// What was sent to paths that change something, in order: the path, and its body read again. Preparing
+    /// a proposal changes nothing.
     var writes: [(path: String, body: JSONValue)] {
-        transport.requests.filter { $0.httpMethod == "POST" }.map { request in
+        transport.requests.filter { $0.httpMethod == "POST" && $0.url?.lastPathComponent != "nonce" }.map { request in
             let body = request.httpBody.flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
             return (request.url?.path ?? "", body ?? .null)
         }

@@ -38,12 +38,14 @@ export const lookInFolder = (
 
 export const signDrive = (
   settings: GateProtonDriveSettings,
+  replaces: string,
   readSecrets: () => ProtonDriveLinkSecret[]
 ): Promise<ToolLimitOutcome> =>
   signSettings({
     path: DRIVE_PATH,
     target: "proton-drive",
     settings,
+    replaces,
     validatePrepared: validateGateProtonDrivePrepared,
     secrets: () => ({ secrets: readSecrets() }),
   })

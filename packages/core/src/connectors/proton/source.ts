@@ -1,3 +1,4 @@
+import type { GateMailEntries } from "@eido/schemas"
 import { toProtonError } from "./errors"
 
 /**
@@ -27,6 +28,15 @@ export type ProtonMailSource = {
     messages: { messageId: string; seen: boolean }[]
     truncated: boolean
   }>
+  /**
+   * Who and where, for up to `limit` messages of a folder from `fromUid` on, in UID order. `next` is
+   * the UID to go on from, or null at the end.
+   */
+  listEntries(
+    folder: string,
+    fromUid: number,
+    limit: number
+  ): Promise<GateMailEntries>
 }
 
 /** Runs one source call and surfaces its failures as typed connector errors. */

@@ -205,6 +205,16 @@ test("a 403 from the gate is refused; another refusal is the could-not-issue err
   expect(alertText()).toContain("No code: eido's answer could not be read.")
 })
 
+test("a signature that came too late asks for a new code", async () => {
+  submit.mockResolvedValue({ kind: "refused", status: 409, code: "stale" })
+  await render()
+  await click("Add a device")
+  expect(alertText()).toBe(
+    "No code: that waited too long to be signed. Try again."
+  )
+  expect(container.textContent).not.toContain(CODE)
+})
+
 test("preparing refused with 403 is refused; a mismatch or an invalid answer is the error", async () => {
   prepare.mockResolvedValue({ kind: "refused", status: 403, code: "forbidden" })
   await render()

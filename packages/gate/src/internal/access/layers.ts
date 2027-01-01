@@ -32,6 +32,7 @@ import {
   ownerTable,
   refusedOpening,
   OwnerTableUnverified,
+  SettingStale,
 } from "../owner-table"
 import { decideItem, REMOTE_ASSISTANT, todosLine } from "../decisions/places"
 import type { CarriedActs } from "../decisions/places"
@@ -42,13 +43,7 @@ import { firstRules } from "./first-rules"
 
 const ACCESS_TARGET = "access-rules"
 
-/** The rules in force are no longer the ones a change was made from. */
-export class AccessStale extends Error {
-  constructor() {
-    super("the access rules changed since you opened them")
-    this.name = "AccessStale"
-  }
-}
+const NAME = "access rules"
 
 /**
  * What is wrong with rules, or undefined. An entry that can match nothing would close nothing. For
@@ -75,7 +70,7 @@ export const accessTable = ownerTable<GateAccessValue | undefined>({
   target: ACCESS_TARGET,
   table: "approved_access_rules",
   action: "access.rules.changed",
-  name: "access rules",
+  name: NAME,
   validate: validateGateAccessValue,
   problem: (value) => (value === undefined ? undefined : problem(value.rules)),
   current: (db, value) => {
@@ -90,7 +85,7 @@ export function checkNewRules(
   { rules, replaces }: GateAccessValue
 ): void {
   const { layers } = accessState(db)
-  if (replaces !== accessHash(layers)) throw new AccessStale()
+  if (replaces !== accessHash(layers)) throw new SettingStale(NAME)
   const wrong = problem(rules, layers)
   if (wrong !== undefined)
     throw new OwnerTableInvalid(`invalid access rules: ${wrong}`)
@@ -225,6 +220,15 @@ export const accessLayers = (db: DatabaseSync): readonly GateAccessRules[] =>
 export const accessHash = (layers: readonly GateAccessRules[]): string =>
   payloadHash(layers)
 
+/**
+ * Whether new defaults would be offered for nobody: no assistant is linked to this Mac, and the
+ * owner has not chosen anything yet. Then nothing waits for them.
+ */
+export const offeredToNobody = (
+  { verified, chosen }: AccessState,
+  assistant: boolean
+): boolean => verified && !assistant && !chosen
+
 /** Every party with a line in any of the rules, and every one eido knows. */
 export function partiesIn(layers: readonly GateAccessRules[]): string[] {
   return [
@@ -271,7 +275,7 @@ function closing(
   { rules: sent, replaces }: GateAccessValue
 ): GateAccessRules {
   const { layers, carried } = now
-  if (replaces !== accessHash(layers)) throw new AccessStale()
+  if (replaces !== accessHash(layers)) throw new SettingStale(NAME)
   const wrong = problem(sent, layers)
   if (wrong !== undefined)
     throw new OwnerTableInvalid(`invalid access rules: ${wrong}`)
@@ -283,7 +287,7 @@ function closing(
     (last === undefined || sameRules(sent, now) || touchesTodos(last, sent))
   const rules: GateAccessRules = ends ? { ...sent, linesOnly: true } : sent
   if (opensAccess(layers, [rules], partiesIn([...layers, rules])))
-    throw new OpensAccess("access rules")
+    throw new OpensAccess(NAME)
   return rules
 }
 

@@ -32,6 +32,7 @@ struct AccessRuleView: View {
             if party.reads {
                 seen
                 hiding
+                if party.isModel, level.see >= AccessParty.leastToAsk { asked }
             }
             if book.actLimit(pair, in: area) > 0 || level.act > 0 { acts }
             buttons
@@ -97,7 +98,7 @@ struct AccessRuleView: View {
         if source == pair.thing {
             Text("Set here").modifier(Aside())
         } else if source != "dial" {
-            Text(verbatim: "From your rule for \(book.name(source))").modifier(Aside())
+            Text(verbatim: "Set by your \(book.name(source)) rule").modifier(Aside())
         }
     }
 
@@ -134,6 +135,35 @@ struct AccessRuleView: View {
                 if isHidden { hide.insert(kind) } else { hide.remove(kind) }
                 edit(book.reading(level.see, hiding: hide, for: pair, in: area))
             })
+    }
+
+    // MARK: When a model is asked
+
+    private var asked: some View {
+        let limit = book.whenLimit(pair, in: area)
+        let now = level.when ?? .fails
+        return VStack(alignment: .leading, spacing: 4) {
+            Menu {
+                ForEach(AccessWhen.allCases, id: \.self) { when in
+                    Toggle(AccessWords.when(when), isOn: Binding(
+                        get: { now == when }, set: { _ in edit(book.asking(when, for: pair, in: area)) }))
+                        .disabled(!limit.choices.contains(when))
+                }
+            } label: {
+                choice("Asked", Self.short(now))
+            }
+            .accessibilityLabel("When it is asked")
+            .accessibilityValue(AccessWords.when(now))
+            if let why = limit.why { Text(verbatim: why).modifier(Aside()) }
+        }
+    }
+
+    private static func short(_ when: AccessWhen) -> String {
+        switch when {
+        case .fails: "If your Mac can\u{2019}t"
+        case .first: "Before your Mac"
+        case .only: "Instead of your Mac"
+        }
     }
 
     // MARK: What may be done
@@ -203,10 +233,20 @@ struct AccessRuleView: View {
         }
     }
 
-    /// "Stop email for Claude".
-    private var stopTitle: String {
-        let name = book.parts(pair.thing).flatMap { $0.groups.isEmpty && $0.item == nil ? $0.area : nil }
-            .map { AccessWords.areas([$0]) } ?? book.name(pair.thing)
-        return party.reads ? "Stop \(name) for \(party.name)" : "Stop changes to \(name) by \(party.name)"
+    private var stopTitle: String { Self.stopTitle(book, pair.thing, party) }
+
+    /// "Stop all email for Claude": what the button takes away, by name.
+    static func stopTitle(_ book: AccessBook, _ thing: String, _ party: AccessParty) -> String {
+        switch AccessThing(thing) {
+        case .item?: return "Stop this item for \(party.name)"
+        case .area(let area)?:
+            let name = AccessWords.areas([area])
+            if !party.reads { return "Stop \(party.name) changing \(name)" }
+            return area == .calendar ? "Stop the whole calendar for \(party.name)" : "Stop all \(name) for \(party.name)"
+        case .group?, nil:
+            let about = book.about(thing)
+            return party.reads
+                ? "Stop everything \(about) for \(party.name)" : "Stop \(party.name) changing anything \(about)"
+        }
     }
 }

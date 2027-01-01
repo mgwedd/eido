@@ -6,6 +6,7 @@ import { accessOffers, LATEST_EDITION } from "@eido/schemas"
 import { useRefreshOnReturn } from "@/hooks/use-refresh-on-return"
 import { useSettingsChanged } from "@/hooks/use-settings-changed"
 import { loadAccess } from "@/lib/access/api"
+import { offeredTo } from "@/lib/access/changes"
 import { partiesOf } from "@/lib/access/draft"
 import { stoppedWords } from "@/lib/access/extra"
 
@@ -21,6 +22,17 @@ const putOff = (): string | null => {
   }
 }
 
+/** Whether the owner said not now to these defaults on this device. */
+export const defaultsPutOff = (): boolean => putOff() === String(LATEST_EDITION)
+
+export function putDefaultsOff(): void {
+  try {
+    window.localStorage.setItem(PUT_OFF_KEY, String(LATEST_EDITION))
+  } catch {
+    // Private browsing: it is put away until the page is opened again.
+  }
+}
+
 /**
  * Whether new defaults wait for the owner's answer, and what an update stopped until then. Null
  * while it is not known and when there is nothing to answer. Nothing is said when it can't be read:
@@ -29,11 +41,16 @@ const putOff = (): string | null => {
 export function useAccessReview(): {
   /** What the update stopped, in words. */
   stopped: string | undefined
+  /** Who the new defaults are for. */
+  names: string
   /** The owner said not now, on this device. */
   dismissed: boolean
   dismiss: () => void
 } | null {
-  const [due, setDue] = React.useState<{ stopped: string | undefined }>()
+  const [due, setDue] = React.useState<{
+    stopped: string | undefined
+    names: string
+  }>()
   const [attempt, setAttempt] = React.useState(0)
   const [now, setNow] = React.useState(false)
   const stored = React.useSyncExternalStore(NOWHERE, putOff, () => null)
@@ -43,15 +60,22 @@ export function useAccessReview(): {
       (load) => {
         if (controller.signal.aborted || load.status !== "ready") return
         const { view } = load
-        const waits =
-          view.review &&
-          view.verified &&
-          accessOffers(
-            view.rules,
-            view.chosen,
-            partiesOf(view.rules).map((party) => party.id)
-          ).length > 0
-        setDue(waits ? { stopped: stoppedWords(view) } : undefined)
+        const offers =
+          view.review && view.verified && view.nobody !== true
+            ? accessOffers(
+                view.rules,
+                view.chosen,
+                partiesOf(view.rules).map((party) => party.id)
+              )
+            : []
+        setDue(
+          offers.length > 0
+            ? {
+                stopped: stoppedWords(view),
+                names: offeredTo(view.rules, offers),
+              }
+            : undefined
+        )
       },
       () => {
         // Aborted on unmount; nothing to show.
@@ -65,15 +89,11 @@ export function useAccessReview(): {
   const changed = useSettingsChanged(readAgain)
   if (due === undefined) return null
   return {
-    stopped: due.stopped,
+    ...due,
     dismissed: now || stored === String(LATEST_EDITION),
     dismiss: () => {
       setNow(true)
-      try {
-        window.localStorage.setItem(PUT_OFF_KEY, String(LATEST_EDITION))
-      } catch {
-        // Private browsing: it is put away until the page is opened again.
-      }
+      putDefaultsOff()
       changed()
     },
   }

@@ -111,9 +111,10 @@ enum BatchRules {
     static let least = 2
     static let most = 10
 
-    /// The gate says which may be approved together. Oldest first.
+    /// The gate says which may be approved together. Oldest first. Clearing an inbox is read and
+    /// approved on its own, with who its mail is from.
     static func eligible(_ items: [WaitingItem]) -> [WaitingItem] {
-        WaitingQueue.ordered(items).filter { $0.batchEligible == true }
+        WaitingQueue.ordered(items).filter { $0.batchEligible == true && $0.kind != "email.sort" }
     }
 
     /// What "Choose all" picks. A to-do that is already settled is left for the owner to look at.
@@ -357,7 +358,7 @@ final class ApprovalBatchModel {
             } catch {
                 let problem = ApprovalModel.problem(error)
                 if problem == .refused, await refused() { return }
-                if problem == .alreadyDecided || problem == .notFound { changed() }
+                if [.alreadyDecided, .notFound, .lapsed].contains(problem) { changed() }
                 return again("\(name(item)): \(ApprovalModel.readingMessage(problem))")
             }
         }
@@ -417,7 +418,7 @@ final class ApprovalBatchModel {
             switch problem {
             case .unconfirmed: throw BatchProblem.unconfirmed
             case .changed: throw BatchProblem.refused(reason: "changed", intentId: read.id)
-            case .alreadyDecided, .notFound, .closed:
+            case .alreadyDecided, .notFound, .closed, .lapsed:
                 throw BatchProblem.refused(reason: "not_pending", intentId: read.id)
             default: throw BatchProblem.refused(reason: nil, intentId: read.id)
             }
@@ -438,7 +439,7 @@ final class ApprovalBatchModel {
             } catch {
                 switch ApprovalModel.problem(error) {
                 case .changed, .unreadable: throw BatchStop(id: read.id, why: .changed)
-                case .alreadyDecided, .notFound: throw BatchStop(id: read.id, why: .gone)
+                case .alreadyDecided, .notFound, .lapsed: throw BatchStop(id: read.id, why: .gone)
                 case let problem: throw problem
                 }
             }

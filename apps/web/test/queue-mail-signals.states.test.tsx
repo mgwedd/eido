@@ -99,7 +99,7 @@ describeStates("Queue phishing signals", [
       "Sender failed DMARC" +
       "Reply-To is on another domainpay-desk.example.invalid" +
       "Sender domain looks like one you write toroofimg.example.invalid ~ roofing.example.invalid" +
-      "A link's text shows another domainroofing.example.invalid -> pay-desk.example.invalid",
+      "A link may not go where it saysroofing.example.invalid -> pay-desk.example.invalid",
   },
   {
     state: "clean row",

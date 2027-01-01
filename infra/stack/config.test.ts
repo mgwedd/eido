@@ -100,7 +100,7 @@ describe("buildStackConfig", () => {
       EIDO_CORE_BASE_PATH: "",
       EIDO_CORE_ALLOWED_HOSTS: `127.0.0.1:8789,localhost:8789,${HOST},${HOST}:8443`,
     })
-    expect(core.healthUrl).toBe("http://127.0.0.1:8789/connectors/health")
+    expect(core.healthUrl).toBe("http://127.0.0.1:8789/healthz")
   })
 
   it("passes an explicitly selected Keychain path to the gate alone", () => {
@@ -189,8 +189,23 @@ describe("buildStackConfig", () => {
       "-p",
       "3000",
     ])
-    expect(web.env).toEqual({ EIDO_TAILNET_HOST: HOST })
+    expect(web.env).toEqual({
+      EIDO_TAILNET_HOST: HOST,
+      EIDO_GATE_PHONE_HOST: "127.0.0.1",
+      EIDO_GATE_PHONE_PORT: "8791",
+    })
     expect(web.healthUrl).toBe("http://127.0.0.1:3000/healthz")
+  })
+
+  it("tells web where the gate listens, also on a port the owner chose", () => {
+    const config = buildStackConfig(
+      input({ env: { EIDO_GATE_PHONE_PORT: "8792" } })
+    )
+    // Without it nobody can unlock: web asks the gate for the key of a session.
+    expect(byName(config, "web").env).toMatchObject({
+      EIDO_GATE_PHONE_HOST: "127.0.0.1",
+      EIDO_GATE_PHONE_PORT: "8792",
+    })
   })
 
   it("runs no watchers and next start in prod mode", () => {
@@ -481,6 +496,40 @@ describe("settings passed through", () => {
     expect(core.env["EIDO_LLAMA_PORT"]).toBe("8080")
   })
 
+  it("gives core the small model's port only when a small model is set", () => {
+    const smallPort = (env: Record<string, string>) =>
+      byName(buildStackConfig(input({ env })), "core").env[
+        "EIDO_LLAMA_SMALL_PORT"
+      ]
+    expect(smallPort({ EIDO_LLAMA_SMALL_MODEL: "gemma-4-e4b" })).toBe("8082")
+    expect(
+      smallPort({
+        EIDO_LLAMA_SMALL_MODEL: "gemma-4-e4b",
+        EIDO_LLAMA_SMALL_PORT: "18082",
+      })
+    ).toBe("18082")
+    expect(smallPort({ EIDO_LLAMA_SMALL_PORT: "18082" })).toBeUndefined()
+    expect(smallPort({ EIDO_LLAMA_SMALL_MODEL: "" })).toBeUndefined()
+  })
+
+  it.each([
+    ["the main model's default", "8080", {}],
+    ["the main model's", "8081", { EIDO_LLAMA_PORT: "8081" }],
+    ["core's", "8789", {}],
+    ["the egress proxy's", "8792", { EIDO_GATE_SIMPLEFIN: "1" }],
+  ])("refuses %s port for the small model", (_, port, env) => {
+    const settings = { ...env, EIDO_LLAMA_SMALL_PORT: port }
+    expect(() =>
+      buildStackConfig(
+        input({
+          env: { ...settings, EIDO_LLAMA_SMALL_MODEL: "gemma-4-e4b" },
+        })
+      )
+    ).toThrow("EIDO_LLAMA_SMALL_PORT must differ")
+    // With no small model nothing listens there, so the port takes part in no check.
+    expect(() => buildStackConfig(input({ env: settings }))).not.toThrow()
+  })
+
   it("gives the gate the push, Gmail, Bridge and dev vault settings, and core the llama ones", () => {
     const config = buildStackConfig(
       input({
@@ -749,6 +798,10 @@ describe("DATA_PLANE_ENV against the stack", () => {
       "names the parser broker's socket; only the split plane sets it (infra/host/plane.ts)",
     EIDO_ON_DEVICE_SOCKET:
       "names Eido Helper's inference socket; only the host plane sets it, with the helper's LaunchAgent (#1069)",
+    EIDO_TRIAL:
+      "makes a start a trial of a new version; only the updater sets it (ADR 0029)",
+    EIDO_RUNNING_COMMIT:
+      "the commit a trial answers with; only the updater sets it for core (ADR 0029)",
   }
 
   const dataPlaneEnv = (): string[] => {
@@ -775,6 +828,7 @@ describe("DATA_PLANE_ENV against the stack", () => {
             EIDO_GMAIL_READ_CLIENT_ID: "read.example.invalid",
             EIDO_DRIVE_CLIENT_ID: "drive.example.invalid",
             EIDO_GATE_SIMPLEFIN: "1",
+            EIDO_LLAMA_SMALL_MODEL: "gemma-4-e4b",
           },
         })
       ),

@@ -93,6 +93,7 @@ final class ActivityChanges {
             case "executed":
                 self.settled.insert(id)
                 return ActivityNote(text: "Done. It ran this time.")
+            case "running": return ActivityNote(text: "Tried again. It is still running.")
             case "refused": return ActivityNote(text: "Tried again. It still did not run.", isProblem: true)
             case "failed": return ActivityNote(text: "Tried again. It did not go through.", isProblem: true)
             default: return ActivityNote(text: "Tried again. It may not have gone through.", isProblem: true)

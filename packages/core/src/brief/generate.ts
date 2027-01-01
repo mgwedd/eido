@@ -5,7 +5,7 @@ import { readLatestDigest } from "../digest/cache"
 import { counterpartyReader } from "../index/counterparty"
 import type { ReplyDirection } from "../index/counterparty"
 import { coverageLine, windowCoverage } from "./coverage"
-import { addDays, daysBetween, localParts, parseTime } from "./local-time"
+import { addDays, daysBetween, localParts, parseTime } from "@eido/schemas"
 import { listDigestEvents, markShownInBrief } from "../triage/store"
 import { getBrief, insertBrief, latestWindowEnd } from "./store"
 import {

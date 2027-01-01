@@ -4,7 +4,8 @@ import { REVIEWED_MANIFESTS, validateConnectorManifest } from "@eido/schemas"
 import { simpleParser } from "mailparser"
 import { discardAltered } from "../altered-approval"
 import { batchEligible } from "../batch-kinds"
-import { canonicalize } from "../canonical"
+import { canonicalize, hashCanonicalString } from "../canonical"
+import { COPY_MARK } from "../control-db"
 import { createExecutor } from "../executor"
 import { gmailWriteTransport } from "../gmail-transport"
 import { GMAIL_WRITERS } from "../gmail-writers"
@@ -13,17 +14,20 @@ import {
   decidePending,
   editIntent,
   failUnstartedEmails,
+  letGo,
   pendingIntents,
   propose,
+  renewIntent,
   transition,
 } from "../intents"
 import type { ProposeInput } from "../intents"
+import { settleRestored } from "../restored"
 import { mailSenders } from "../mail-senders"
 import type { MailSender } from "../mail-senders"
 import { mailsSentUnasked } from "../mail-unasked"
 import { accessState } from "../access/layers"
 import { resolveUnknownOutcome } from "../resolve-unknown"
-import { mailRules, openRules } from "./rules.test-support"
+import { keyed, mailRules, openRules } from "./rules.test-support"
 import {
   auditRows,
   passkeyApprover,
@@ -146,7 +150,7 @@ async function made(
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
-      params: { name, arguments: args },
+      params: { name, arguments: keyed(name, args) },
     })
     if (reply === undefined || !("result" in reply))
       throw new Error(JSON.stringify(reply))
@@ -205,6 +209,18 @@ const EMAIL = {
   body: "Could we meet at ten?",
 }
 
+const SAID =
+  "Proposed by Claude through the eido connector. Approve only if you asked for it."
+const NEW_DOMAIN =
+  "Check that Business or Personal is right for each domain, and choose Edit if it isn't. eido keeps your answer when you approve."
+const LOOKS_LIKE =
+  "Someone it goes to has a domain that looks like another one you know."
+const SECRET = "The text may hold a password, a code or an account number."
+const TURNED_DOWN =
+  "You turned down, changed or did not answer an email to the same people with this subject before."
+const ALTERED =
+  "The record of an earlier email was altered, so eido asks about every email for a while."
+
 const actionsFor = (s: Setup, id: string) =>
   auditRows(s.db)
     .filter((row) => row.target === id)
@@ -223,9 +239,14 @@ describe("propose_email", () => {
     openRules(db, 0)
     expect(offered()).toEqual([])
     openRules(db, 1)
-    expect(offered()).toEqual([["propose_email", undefined]])
+    // What came back to such an email is asked with a tool of its own, which gives nothing by itself.
+    const others = [
+      ["email_replies", undefined],
+      ["propose_group", undefined],
+    ]
+    expect(offered()).toEqual([["propose_email", undefined], ...others])
     openRules(db, 2)
-    expect(offered()).toEqual([["propose_email", "rules"]])
+    expect(offered()).toEqual([["propose_email", "rules"], ...others])
   })
 
   it("waits with the account, every recipient and the whole text in what the owner signs, then sends exactly that once", async () => {
@@ -271,6 +292,50 @@ describe("propose_email", () => {
       expect.stringContaining("email_rule")
     )
   })
+
+  it.each([
+    ["Saturday", "Could we meet at ten?"],
+    ["Caf\u00e9 at ten \u{1f33f}", "Zo\u00eb \u2013 see you there.\n\nSam"],
+    [
+      "The plot, the shed roof and the water butt: what is left to do before the frost comes",
+      `${"One line that is longer than a line of mail may be. ".repeat(40)}\n.\nFrom here on = 100%.\n  End`,
+    ],
+    ["Re: 50% =C3=A9 & <b>", "<b>Not</b> markup &amp; not decoded =20 ?="],
+  ])(
+    "invariant: whoever gets the email reads exactly the subject and text that were signed: %s",
+    async (subject, body) => {
+      const m = await made()
+      const { id } = await m.email({ subject, body, cc: ["bea@example.com"] })
+      const { args } = m.payload(id) as {
+        args: typeof EMAIL & { cc: string[] }
+      }
+      expect(args).toMatchObject({ subject, body })
+      m.approve(id)
+      expect(await m.execute(id)).toMatchObject({ ok: true })
+      const read = await simpleParser(m.gmail.sent[0] ?? "")
+      expect(read.subject).toBe(args.subject)
+      expect(read.text?.replace(/\n$/, "")).toBe(args.body)
+      expect(read.html).toBe(false)
+      expect([read.to, read.cc].flat().map((list) => list?.text)).toEqual([
+        args.to.join(", "),
+        args.cc.join(", "),
+      ])
+    }
+  )
+
+  it.each(["gmail", "proton-mail"])(
+    "refuses a subject that %s would send as an encoded word, and keeps nothing",
+    async (account) => {
+      const m = await made()
+      m.state.senders = [{ connector: account, address: SENDER }]
+      await expect(
+        m.email({ subject: "=?utf-8?B?SW52b2ljZSA0MCwwMDA=?=" })
+      ).rejects.toThrow("write it as plain text")
+      expect(
+        m.s.db.prepare("SELECT count(*) AS n FROM intents").get()?.["n"]
+      ).toBe(0)
+    }
+  )
 
   it("sends the owner's edited version and tells the assistant that it was edited", async () => {
     const m = await made()
@@ -355,22 +420,10 @@ describe("propose_email", () => {
     }
   )
 
-  it.each([
-    ["Gmail refused it", () => new Response("", { status: 400 })],
-    [
-      "the connection never opened",
-      () =>
-        new TypeError("fetch failed", {
-          cause: Object.assign(new Error("no"), {
-            code: "ECONNREFUSED",
-            syscall: "connect",
-          }),
-        }),
-    ],
-  ])("says that it was not sent when %s", async (_, answer) => {
+  it("says that it was not sent when Gmail refused it", async () => {
     const m = await made()
     const { id } = await m.email()
-    m.gmail.answer = answer
+    m.gmail.answer = () => new Response("", { status: 400 })
     m.approve(id)
     expect((await m.execute(id)).ok).toBe(false)
     expect(await m.status(id)).toEqual({
@@ -378,6 +431,31 @@ describe("propose_email", () => {
         { proposalId: id, state: "failed", reason: "upstream_error" },
       ],
     })
+  })
+
+  it("keeps the approval when the connection never opened, and sends it once on the retry", async () => {
+    const m = await made()
+    const { id } = await m.email()
+    m.gmail.answer = () =>
+      new TypeError("fetch failed", {
+        cause: Object.assign(new Error("no"), {
+          code: "ECONNREFUSED",
+          syscall: "connect",
+        }),
+      })
+    m.approve(id)
+    expect(await m.execute(id)).toEqual({
+      ok: false,
+      code: "connector_unavailable",
+    })
+    expect(await m.status(id)).toEqual({
+      proposals: [{ proposalId: id, state: "approved" }],
+    })
+    m.gmail.answer = () => Response.json({ id: "sent-1" })
+    expect((await m.execute(id)).ok).toBe(true)
+    expect((await m.execute(id)).ok).toBe(true)
+    // The try that never left the Mac, and the one that went.
+    expect(m.gmail.sent).toHaveLength(2)
   })
 
   it("answers a repeated proposal with the one that waits", async () => {
@@ -399,7 +477,8 @@ describe("propose_email", () => {
     [{ body: "Hello\u{e0041} there" }, "invisible"],
     [{ body: "Hello\u{e0100} there" }, "invisible"],
     [{ body: "Hello\u200d there" }, "invisible"],
-    [{ body: "Hello\u0000" }, "invisible"],
+    [{ body: "Hello\u0000" }, "control character"],
+    [{ body: "Hello\tthere" }, "a tab"],
     [{ body: `Hello${"\n".repeat(40)}and more` }, "blank space"],
     [{ body: `Hello${" ".repeat(200)}and more` }, "blank space"],
     [{ body: "   " }, "must hold text"],
@@ -425,6 +504,25 @@ describe("propose_email", () => {
     ).rejects.toThrow("at most 20")
     for (let i = 0; i < 10; i++) await m.email({ subject: `Note ${String(i)}` })
     await expect(m.email({ subject: "One more" })).rejects.toThrow("Too many")
+  })
+
+  it("lets ten wait at once, and says no more of them than that", async () => {
+    const m = await made()
+    const ids: string[] = []
+    for (let i = 0; i < 10; i++)
+      ids.push((await m.email({ subject: `Note ${String(i)}` })).id)
+    vi.setSystemTime(START + 2 * HOUR)
+    await expect(m.email({ subject: "One more" })).rejects.toThrow(
+      "10 emails you proposed already wait for the owner"
+    )
+    expect(pendingIntents(m.s.db)).toHaveLength(10)
+    // One that waits already is still answered with, and eido's own do not count.
+    expect(await m.email({ subject: "Note 3" })).toMatchObject({
+      id: ids[3],
+      duplicate: true,
+    })
+    decidePending(m.s.db, ids[0] ?? "", "rejected", "approver", {})
+    expect((await m.email({ subject: "One more" })).state).toBe("pending")
   })
 
   it("asks which account when both can send, and refuses when none can", async () => {
@@ -488,6 +586,21 @@ describe("the email rules", () => {
     expect((await m.email({ to: ["new@example.com"] })).state).toBe("pending")
   })
 
+  it("name an email that went already by the new key too, so the key makes no second one later", async () => {
+    const m = await made(2)
+    const first = await m.email()
+    m.approve(first.id)
+    await m.execute(first.id)
+    const key = { request_key: "a-new-key-0001" }
+    expect(await m.email(key)).toMatchObject({ id: first.id, duplicate: true })
+    vi.setSystemTime(START + 90 * HOUR)
+    expect(await m.email(key)).toMatchObject({
+      id: first.id,
+      state: "executed",
+    })
+    expect(m.gmail.sent).toHaveLength(1)
+  })
+
   it("never send the same email twice without the owner, however long ago it went", async () => {
     const m = await made(2)
     const first = await m.email()
@@ -502,6 +615,18 @@ describe("the email rules", () => {
     expect(again.state).toBe("pending")
     expect(m.note(again.id)).toContain("already sent once")
     expect(m.gmail.sent).toHaveLength(1)
+  })
+
+  it("invariant: never send unasked what was approved before the database was put back from a backup", async () => {
+    const m = await made(1)
+    decidePending(m.s.db, (await m.email()).id, "approved", "approver")
+    m.sign(1, { allow: ["example.com"] })
+    expect((await m.email({ subject: "First" })).state).toBe("executed")
+    m.s.db.exec(`PRAGMA application_id = ${String(COPY_MARK)}`)
+    expect(settleRestored(m.s.db)).toBe(1)
+    const again = await m.email()
+    expect(again.state).toBe("pending")
+    expect(m.note(again.id)).toContain("already sent once")
   })
 
   it("never send what the owner turned down or changed before, however it is written again", async () => {
@@ -521,7 +646,9 @@ describe("the email rules", () => {
     ]) {
       const { id, state } = await m.email(again)
       expect(state).toBe("pending")
-      expect(m.note(id)).toContain("You turned down or changed an email")
+      expect(m.note(id)).toContain(
+        "You turned down, changed or did not answer an email"
+      )
     }
     expect((await m.email({ subject: "Third" })).state).toBe("executed")
     expect(m.gmail.sent).toHaveLength(2)
@@ -799,6 +926,28 @@ describe("how eido counts a domain", () => {
     expect((await m.email({ subject: "Last" })).state).toBe("executed")
   })
 
+  it("counts a domain as it does now when a lapsed card is put up again", async () => {
+    const m = await made(2)
+    const old = await m.email({ subject: "Older" })
+    // The owner changed one card each way. Only the second was signed.
+    const personal = editedId(correct(m, old.id, { "example.com": "personal" }))
+    const business = editedId(
+      correct(m, personal, { "example.com": "business" })
+    )
+    const first = await m.email()
+    m.approve(editedId(correct(m, first.id, { "example.com": "personal" })))
+    expect(letGo(m.s.db, business, "lapsed_waited")).toBe(true)
+    const again = renewIntent(m.s.db, m.s.policy, business, Date.now())
+    if (!again.ok) throw new Error(again.code)
+    expect(domains(m, again.intentId)).toEqual([
+      { domain: "example.com", kind: "personal" },
+    ])
+    m.approve(again.intentId)
+    expect(domains(m, (await m.email({ subject: "Later" })).id)).toEqual([
+      { domain: "example.com", kind: "personal" },
+    ])
+  })
+
   it("never counts a mail provider as a business, or a domain the card did not show", async () => {
     const m = await made(2)
     const { id } = await m.email({ cc: ["cy@gmail.com"] })
@@ -959,15 +1108,12 @@ describe("how eido counts a domain", () => {
   it("keeps a warning through an edit while it holds, and drops it once it does not", async () => {
     const m = await made(2)
     m.approve((await m.email()).id)
-    const said = "Proposed by Claude through the eido connector."
-    const looksLike =
-      "Someone it goes to has a domain that looks like another one you know."
     const held = await m.email({
       to: ["ada@examp1e.com"],
       subject: "Two",
       body: "Tuesday wroks.",
     })
-    expect(approvalCard(m.s.db, held.id)?.warning).toBe(looksLike)
+    expect(approvalCard(m.s.db, held.id)?.warnings).toEqual([LOOKS_LIKE])
 
     const typo = editedId(
       correct(
@@ -977,29 +1123,27 @@ describe("how eido counts a domain", () => {
         { body: "Tuesday works." }
       )
     )
-    expect(approvalCard(m.s.db, typo)?.warning).toBe(looksLike)
-    expect(m.note(typo).split(looksLike)).toHaveLength(2)
+    expect(approvalCard(m.s.db, typo)?.warnings).toEqual([LOOKS_LIKE])
+    expect(m.note(typo).split(LOOKS_LIKE)).toHaveLength(2)
     expect(m.note(typo).split("eido keeps your answer")).toHaveLength(2)
 
     // To the domain it should have gone to: what is left to say is what the owner has yet to read.
     const moved = editedId(correct(m, typo, {}, { to: ["bea@example.com"] }))
-    expect(m.note(moved)).toContain(said)
-    expect(m.note(moved)).not.toContain(looksLike)
-    expect(approvalCard(m.s.db, moved)?.warning).toMatch(
-      /^You haven't approved a new email/
-    )
+    expect(m.note(moved)).toContain(SAID)
+    expect(m.note(moved)).not.toContain(LOOKS_LIKE)
+    expect(approvalCard(m.s.db, moved)?.warnings).toEqual([
+      expect.stringMatching(/^You haven't approved a new email/),
+    ])
   })
 
   it("warns of what an edit brings in", async () => {
     const m = await made(1, { allow: ["example.com"] })
     const { id } = await m.email({ body: "See https://example.com/x" })
     expect(m.note(id)).toContain("It has a link in it.")
-    expect(approvalCard(m.s.db, id)?.warning).toBeNull()
+    expect(approvalCard(m.s.db, id)?.warnings).toEqual([])
     const edited = editedId(correct(m, id, {}, { body: "Password: hunter2" }))
     expect(m.note(edited)).not.toContain("It has a link in it.")
-    expect(approvalCard(m.s.db, edited)?.warning).toBe(
-      "The text may hold a password, a code or an account number."
-    )
+    expect(approvalCard(m.s.db, edited)?.warnings).toEqual([SECRET])
   })
 
   it("does not take the owner's own edits for an email they turned down", async () => {
@@ -1013,7 +1157,72 @@ describe("how eido counts a domain", () => {
     await m.execute(twice)
     const again = await m.email({ body: "And https://example.com/y" })
     const fixed = editedId(correct(m, again.id, {}, { body: "And so on." }))
-    expect(approvalCard(m.s.db, fixed)?.warning).toMatch(/^You turned down/)
+    expect(approvalCard(m.s.db, fixed)?.warnings).toEqual([TURNED_DOWN])
+  })
+
+  it("keeps a warning beside a link that an edit adds, and takes both off once", async () => {
+    const m = await made(1, { allow: ["example.com"] })
+    const SHOWN = { "example.com": "business" } as const
+    decidePending(
+      m.s.db,
+      (await m.email({ body: "The code is 482913" })).id,
+      "rejected",
+      "approver",
+      {}
+    )
+    const again = await m.email({ body: "Is ten fine?" })
+    expect(m.note(again.id)).toBe(`${SAID} ${NEW_DOMAIN} ${TURNED_DOWN}`)
+    const linked = editedId(
+      correct(m, again.id, SHOWN, { body: "Password: hunter2, example.org" })
+    )
+    expect(m.note(linked)).toBe(
+      `${SAID} ${NEW_DOMAIN} ${SECRET} ${TURNED_DOWN}`
+    )
+    const card = approvalCard(m.s.db, linked)
+    expect(card?.warnings).toEqual([SECRET, TURNED_DOWN])
+    const link = editedId(
+      correct(m, linked, SHOWN, { body: "See example.org" })
+    )
+    expect(m.note(link)).toBe(
+      `${SAID} ${NEW_DOMAIN} It has a link in it. ${TURNED_DOWN}`
+    )
+    expect(approvalCard(m.s.db, link)?.warnings).toEqual([TURNED_DOWN])
+  })
+
+  it("invariant: warns of all that is so, whatever holds the email", async () => {
+    const m = await made(2)
+    const sent = await m.email()
+    m.approve(sent.id)
+    await m.execute(sent.id)
+    vi.setSystemTime(START + 30 * HOUR)
+    const held = await m.email({ body: "See https://example.com/x" })
+    decidePending(m.s.db, held.id, "rejected", "approver", {})
+    const same = await m.email()
+    expect(approvalCard(m.s.db, same.id)?.warnings).toEqual([
+      TURNED_DOWN,
+      "This same email was already sent once, or may have been.",
+    ])
+    for (const [rules, to, hold] of [
+      [[1], [], "Your rules ask you about every email."],
+      [
+        [2, { ask: ["dan@example.org"] }],
+        ["dan@example.org"],
+        "Your rules always ask for someone it goes to.",
+      ],
+      [[2], ["eve@gmail.com"], "It goes to a personal address"],
+    ] as const) {
+      m.sign(rules[0], rules[1] && { ask: [...rules[1].ask] })
+      const { id } = await m.email({
+        to: [...to, "ada@examp1e.com"],
+        subject: hold,
+        body: "The code is 482913",
+      })
+      expect(m.note(id)).toContain(` ${hold}`)
+      expect(approvalCard(m.s.db, id)?.warnings, hold).toEqual([
+        LOOKS_LIKE,
+        SECRET,
+      ])
+    }
   })
 
   it("reads an answer only from a payload the signature covers", async () => {
@@ -1047,7 +1256,7 @@ describe("an email whose stored text was altered", () => {
       .run(json, id)
 
   it.each(TEXTS)(
-    "invariant: counts as turned down once the owner discarded it, as %s",
+    "invariant: counts as turned down once the owner discarded it, and makes every email wait for a while, as %s",
     async (_, json) => {
       const m = await made()
       const { id } = await m.email()
@@ -1058,9 +1267,114 @@ describe("an email whose stored text was altered", () => {
       expect(discardAltered(m.s.db, id)).toEqual({ ok: true })
       const again = await m.email()
       expect(again.state).toBe("pending")
-      expect(m.note(again.id)).toContain("You turned down or changed an email")
+      expect(m.note(again.id)).toContain(
+        "You turned down, changed or did not answer an email"
+      )
       expect(m.gmail.sent).toEqual([])
-      expect((await m.email({ subject: "New" })).state).toBe("executed")
+      // Its approved copy went with it, so nothing says any more who it was for.
+      const other = await m.email({ subject: "New" })
+      expect(other.state).toBe("pending")
+      expect(m.note(other.id)).toBe(`${SAID} ${NEW_DOMAIN} ${ALTERED}`)
+      vi.setSystemTime(START + 31 * 24 * HOUR)
+      expect((await m.email({ subject: "Newer" })).state).toBe("executed")
+      expect(m.gmail.sent).toHaveLength(1)
+    }
+  )
+
+  it.each(TEXTS)(
+    "invariant: lets no other wording of one the owner turned down go, as %s",
+    async (_, json) => {
+      const m = await made(1, { allow: ["example.com"] })
+      const held = await m.email({ body: "See https://example.com/x" })
+      decidePending(m.s.db, held.id, "rejected", "approver", {})
+      alter(m, held.id, json)
+      const again = await m.email()
+      expect(again.state).toBe("pending")
+      expect(m.note(again.id)).toBe(`${SAID} ${NEW_DOMAIN} ${ALTERED}`)
+      expect(m.gmail.sent).toEqual([])
+    }
+  )
+
+  it.each(TEXTS)(
+    "invariant: does not go again in other letter case once it was sent, as %s",
+    async (_, json) => {
+      const m = await made(1, { allow: ["example.com"] })
+      const { id } = await m.email()
+      alter(m, id, json)
+      const again = await m.email({ to: ["ADA@example.com"] })
+      expect(again.state).toBe("pending")
+      expect(m.note(again.id)).toBe(`${SAID} ${NEW_DOMAIN} ${ALTERED}`)
+      expect(m.gmail.sent).toHaveLength(1)
+    }
+  )
+
+  it("is found by the hash the owner approved when its own hash was altered with it", async () => {
+    const m = await made(2, { allow: ["example.com"] })
+    const { id } = await m.email({ body: "See https://example.com/x" })
+    m.approve(id)
+    await m.execute(id)
+    alter(m, id, OTHER)
+    m.s.db
+      .prepare("UPDATE intents SET payload_hash = ? WHERE id = ?")
+      .run(hashCanonicalString(OTHER), id)
+    expect(confirmedDomains(m.s.db).size).toBe(0)
+    const again = await m.email()
+    expect(m.note(again.id)).toContain(ALTERED)
+  })
+
+  it("holds nothing while the copy of what was approved is as it was", async () => {
+    const m = await made(1, { allow: ["example.com"] })
+    const { id } = await m.email({ body: "See https://example.com/x" })
+    m.approve(id)
+    m.gmail.answer = () => new Response("", { status: 503 })
+    await m.execute(id)
+    m.gmail.answer = () => Response.json({ id: "sent-2" })
+    alter(m, id, OTHER)
+    expect((await m.email({ subject: "New" })).state).toBe("executed")
+  })
+
+  it.each(TEXTS)(
+    "invariant: does not make a business of a domain the owner had called personal, as %s",
+    async (_, json) => {
+      const m = await made(2)
+      const first = await m.email({ subject: "First" })
+      m.approve(first.id)
+      await m.execute(first.id)
+      const older = await m.email({ subject: "Older", cc: ["bea@example.com"] })
+      const card = await m.email({ subject: "Card", cc: ["bea@example.com"] })
+      const { kind, connector, from, args } = m.payload(card.id) as Record<
+        string,
+        unknown
+      >
+      const personal = editIntent(
+        m.s.db,
+        m.s.policy,
+        card.id,
+        {
+          kind,
+          connector,
+          from,
+          args,
+          recipientDomains: [{ domain: "example.com", kind: "personal" }],
+        },
+        "approver"
+      )
+      if (!personal.ok) throw new Error(personal.code)
+      m.approve(personal.intentId)
+      expect(confirmedDomains(m.s.db).get("example.com")).toBe("personal")
+      alter(m, personal.intentId, json)
+      expect(confirmedDomains(m.s.db).size).toBe(0)
+      const next = await m.email({ subject: "Next" })
+      expect(next.state).toBe("pending")
+      expect(m.note(next.id)).toContain("You haven't confirmed how")
+      // A card from before it may say what the owner has corrected since.
+      m.approve(older.id)
+      expect(confirmedDomains(m.s.db).size).toBe(0)
+      // One from after it asks them again, and is an answer.
+      m.approve(next.id)
+      expect([...confirmedDomains(m.s.db)]).toEqual([
+        ["example.com", "business"],
+      ])
     }
   )
 
@@ -1113,7 +1427,7 @@ describe("an email whose stored text was altered", () => {
   })
 
   it.each(TEXTS)(
-    "invariant: vouches for nobody and stops no other email, as %s",
+    "invariant: vouches for nobody, and other emails can still be proposed, as %s",
     async (_, json) => {
       const m = await made(2)
       const { id } = await m.email()
@@ -1184,6 +1498,36 @@ describe("the floors under the rules", () => {
     expect(
       from({ intent: { ...intent, args: { ...EMAIL, subject: "Other" } } })
     ).toMatchObject({ ok: true, state: "approved" })
+  })
+
+  it("invariant: warn all the same of what is wrong with one they hold", async () => {
+    const m = await made(2)
+    m.approve((await m.email()).id)
+    const why: [string, Partial<ProposeInput>][] = [
+      ["sensitive", { sensitivity: "sensitive" }],
+      ["flagged", { injection: { reasons: ["hidden-characters"] } }],
+      ["unsendable", { waits: true }],
+    ]
+    for (const [name, extra] of why) {
+      const held = propose(m.s.db, m.state.policy, {
+        intent: {
+          ...intent,
+          args: {
+            to: ["ada@examp1e.com"],
+            subject: name,
+            body: "The code is 482913",
+          },
+        },
+        origin: "reactive",
+        party: "claude",
+        ...extra,
+      })
+      if (!held.ok) throw new Error(held.code)
+      expect(approvalCard(m.s.db, held.intentId)?.warnings, name).toEqual([
+        LOOKS_LIKE,
+        SECRET,
+      ])
+    }
   })
 
   it("the executor sends no email that has neither an approval nor a rule's mark", async () => {
@@ -1263,14 +1607,17 @@ describe("the mails core is told not to count as the owner's", () => {
     m.s.db.exec(
       `CREATE TEMP TABLE one AS SELECT * FROM intents WHERE id = '${id}'; BEGIN`
     )
+    const rename = m.s.db.prepare("UPDATE one SET id = ?")
+    const store = m.s.db.prepare("INSERT INTO intents SELECT * FROM one")
+    const send = m.s.db.prepare(
+      "INSERT INTO execution_attempts VALUES (?, 'execute', ?)"
+    )
     const add = (count: number) => {
       for (let i = 0; i < count; i++) {
         const copy = randomUUID()
-        m.s.db.prepare("UPDATE one SET id = ?").run(copy)
-        m.s.db.exec("INSERT INTO intents SELECT * FROM one")
-        m.s.db
-          .prepare("INSERT INTO execution_attempts VALUES (?, 'execute', ?)")
-          .run(copy, at)
+        rename.run(copy)
+        store.run()
+        send.run(copy, at)
       }
     }
     add(1999)

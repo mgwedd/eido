@@ -234,13 +234,16 @@ test("Sign out ends the gate session in passkey mode, not just the web cookie", 
   ])
 })
 
-test("Sign out follows the link when Auth0 is enabled", async () => {
+test("Sign out ends both sessions when Auth0 is enabled", async () => {
   vi.stubEnv("NEXT_PUBLIC_AUTH0_ENABLED", "true")
-  vi.stubGlobal("location", { href: "http://localhost:3000/profile" })
+  const location = { href: "http://localhost:3000/profile" }
+  vi.stubGlobal("location", location)
   await render()
-  const event = clickSignOut()
-  expect(event.defaultPrevented).toBe(false)
-  expect(calls.filter((c) => c.path === "/api/gate/auth/logout")).toEqual([])
+  expect(clickSignOut().defaultPrevented).toBe(true)
+  await vi.waitFor(() => expect(location.href).toBe("/auth/logout"))
+  expect(calls.filter((c) => c.path === "/api/gate/auth/logout")).toHaveLength(
+    1
+  )
 })
 
 test("a malformed email shows the message on the field and sends nothing", async () => {
@@ -479,7 +482,7 @@ test("an unreachable store shows an alert and Retry loads again", async () => {
   overrides["GET /entities"] = () => failing()
   await render()
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    "Could not reach the data store."
+    "Couldn't load your profile."
   )
   delete overrides["GET /entities"]
   const before = calls.length

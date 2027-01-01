@@ -7,7 +7,6 @@ import {
   FolderPlus,
   Info,
   Search,
-  XCircle,
 } from "lucide-react"
 import Link from "next/link"
 import * as React from "react"
@@ -18,6 +17,7 @@ import { Input } from "@eido/ui/components/input"
 import { Skeleton } from "@eido/ui/components/skeleton"
 import { cn } from "@eido/ui/lib/utils"
 import { ReadProblem } from "@/components/day-section"
+import { ProblemLine } from "@/components/trace-lines"
 import {
   addDocuments,
   createCollection,
@@ -109,28 +109,6 @@ function Outcome({
         <b className="font-medium">{message}</b>
       </AlertDescription>
       {action === undefined ? null : <AlertAction>{action}</AlertAction>}
-    </Alert>
-  )
-}
-
-function Failure({
-  message,
-  onRetry,
-}: {
-  message: string
-  onRetry: () => void
-}) {
-  return (
-    <Alert role="none" variant="destructive">
-      <XCircle aria-hidden />
-      <AlertDescription role="alert" className="text-destructive">
-        <b className="font-medium">{message}</b>
-      </AlertDescription>
-      <AlertAction>
-        <Button variant="outline" className="min-h-11" onClick={onRetry}>
-          Retry
-        </Button>
-      </AlertAction>
     </Alert>
   )
 }
@@ -324,14 +302,9 @@ export function DocumentsCollect({
               />
             </label>
             {step.taken ? (
-              <Alert role="none" variant="destructive">
-                <XCircle aria-hidden />
-                <AlertDescription role="alert" className="text-destructive">
-                  <b className="font-medium">
-                    A collection named {trimmed} already exists.
-                  </b>
-                </AlertDescription>
-              </Alert>
+              <ProblemLine>
+                A collection named {trimmed} already exists.
+              </ProblemLine>
             ) : null}
             <Actions>
               <Button
@@ -441,7 +414,7 @@ export function DocumentsCollect({
         ) : null}
 
         {step.kind === "error" ? (
-          <Failure message={step.message} onRetry={step.retry} />
+          <ReadProblem text={step.message} onRetry={step.retry} />
         ) : null}
       </CardContent>
     </Card>

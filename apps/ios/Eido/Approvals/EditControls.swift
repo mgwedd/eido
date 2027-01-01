@@ -311,7 +311,7 @@ private struct EditChoiceView: View {
                 if loader.problem != nil {
                     ProblemNote(
                         text: "The \(EditChoices.noun(source)) could not be loaded. This one is kept.",
-                        action: ("Try again", { Task { await loader.refresh() } }))
+                        action: ("Retry", { Task { await loader.refresh() } }))
                 } else if loader.value == nil {
                     LoadingNote(isSlow: loader.isSlow)
                 }

@@ -36,6 +36,7 @@ async function streamed(
     { deltas, promptTokens: FULL_PROMPT },
   ])
   return ask("When was the invoice paid?", {
+    timezone: "Etc/UTC",
     db,
     queue: model.queue,
     budgetTokens: 3000,
@@ -75,6 +76,7 @@ describe("streamed answer text", () => {
     const heard: string[] = []
     await expect(
       ask("When was the invoice paid?", {
+        timezone: "Etc/UTC",
         db,
         queue: model.queue,
         budgetTokens: 3000,
@@ -100,6 +102,7 @@ describe("streamed answer text", () => {
     }
     ingestMatching(db, 2, "invoice")
     await ask("When was the invoice paid?", {
+      timezone: "Etc/UTC",
       db,
       queue: createInferenceQueue(client),
       budgetTokens: 3000,
@@ -123,6 +126,7 @@ describe("streamed answer text", () => {
     }
     ingestMatching(db, 2, "invoice")
     await ask("When was the invoice paid?", {
+      timezone: "Etc/UTC",
       db,
       queue: createInferenceQueue(client),
       budgetTokens: 3000,

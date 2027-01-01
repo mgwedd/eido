@@ -2,14 +2,15 @@ import type { GatePendingIntentList, Intent } from "@eido/schemas"
 import type { DatabaseSync } from "node:sqlite"
 import { plansKind } from "../batch-kinds"
 import { EIDO } from "../decisions/places"
-import { partyOf, pendingIntents } from "../intents"
+import { lapseFor, partyOf, pendingIntents } from "../intents"
+import { routineOf } from "../routines/record"
 import { intentIn } from "../stored-intent"
 import { titleKept } from "../things/things-undo"
 import { markUnseen } from "../unseen"
 
 type Summary = GatePendingIntentList["intents"][number]
 
-/** The list schema's limit on `title`. */
+/** The list schema's limit on `title` and `subtitle`. */
 const MAX_TITLE_CHARS = 300
 
 /** What the payload itself calls the item, on one line, or undefined when it names none. */
@@ -87,6 +88,15 @@ function peopleOf(args: {
 }
 
 /**
+ * Who a text goes to: the handle, after the name when there is one. The name is isolated, so that
+ * one written right to left cannot move the number after it.
+ */
+const recipientOf = ({ name, to }: { name?: string; to: string }): string =>
+  name === undefined
+    ? shortName(to)
+    : `\u2068${shortName(name)}\u2069 (${shortName(to)})`
+
+/**
  * Who an email or text goes to, or the name a file has before the change, in the words of its
  * approval. Never a subject or any of the text: those are read in the approval, whole.
  */
@@ -104,8 +114,7 @@ function reachOf(intent: Intent): string | undefined {
     case "email.forward":
       return about("Forward to", peopleOf(intent.args))
     case "messages.send":
-      // A phone number or an address: the payload holds no name.
-      return about("Text to", shortName(intent.args.to))
+      return about("Text to", recipientOf(intent.args))
     case "file.create":
       return about("Create", file(intent.args.path))
     case "file.rename":
@@ -132,9 +141,12 @@ export function namedIn(
   return title === undefined ? displayOf(intentKind, payloadJson) : { title }
 }
 
-/** When a proposed new event would be. */
-function eventOf(payloadJson: string): Pick<Summary, "event"> {
+/** When a proposed new event would be, and which mail connection an inbox clearing is for. */
+function whenOrWhere(
+  payloadJson: string
+): Pick<Summary, "event" | "connector"> {
   const intent = intentIn(payloadJson)
+  if (intent?.kind === "email.sort") return { connector: intent.connector }
   if (
     intent?.kind !== "apple.event_create" &&
     intent?.kind !== "calendar.create"
@@ -144,24 +156,41 @@ function eventOf(payloadJson: string): Pick<Summary, "event"> {
   return { event: { start, end, allDay } }
 }
 
+/** When a change was first asked for: an edit is a new intent in place of the one it was made from. */
+const ASKED_AT = `WITH RECURSIVE made (id, edited_from, created_at) AS (
+    SELECT id, edited_from, created_at FROM intents WHERE id = ? UNION
+    SELECT i.id, i.edited_from, i.created_at FROM intents i JOIN made m ON i.id = m.edited_from)
+  SELECT created_at FROM made WHERE edited_from IS NULL`
+
 /**
  * GET /approvals: the pending list with, for the owner's own to-dos, reminders and events
  * (`plansKind`), the title in the payload and the id of the to-do it is about, so a list says
- * what waits, who a waiting email or text goes to, which file it is, when a new event would be, and
- * the hash of each payload, which a tap on several names; and, for any kind, how it is confirmed and
- * that a remote assistant proposed it. Only the phone listener adds them: its session can already
- * read each full payload.
+ * what waits, who a waiting email or text goes to, which file it is, when a new event would be,
+ * which mail an inbox clearing is for, and the hash of each payload, which a tap on several names;
+ * and, for any kind, how it is confirmed and that a remote assistant proposed it, or which routine
+ * did. An edited one keeps its place and the time it was first asked for. Only the phone listener
+ * adds them: its session can already read each full payload.
  * Core's list and the remote assistant's stay without them.
  */
 export function namedPendingIntents(db: DatabaseSync): Summary[] {
   const stored = db.prepare(
     "SELECT payload_json, payload_hash FROM intents WHERE id = ?"
   )
-  return pendingIntents(db).map((summary) => {
+  const asked = db.prepare(ASKED_AT)
+  const named = pendingIntents(db).map((summary) => {
+    const routine = routineOf(db, summary.id)
     const row = stored.get(summary.id)
     const json = String(row?.["payload_json"])
+    const lapse = lapseFor(db, summary.id)
     return {
       ...summary,
+      ...(routine === undefined ? {} : { routine }),
+      ...(lapse === undefined
+        ? {}
+        : { lapsesAt: new Date(lapse.at).toISOString() }),
+      ...(summary.editedFrom === undefined
+        ? {}
+        : { createdAt: String(asked.get(summary.id)?.["created_at"]) }),
       ...(partyOf(db, summary.id) !== EIDO
         ? { rationaleFrom: "gate" as const }
         : {}),
@@ -169,9 +198,10 @@ export function namedPendingIntents(db: DatabaseSync): Summary[] {
         ? {}
         : {
             ...namedIn(summary.kind, json),
-            ...eventOf(json),
+            ...whenOrWhere(json),
             payloadHash: String(row["payload_hash"]),
           }),
     }
   })
+  return named.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
 }

@@ -189,6 +189,19 @@ async function reviewAll(count: number) {
   await until(`Approve ${String(count)}`)
 }
 
+test("a second press on Review approves nothing before it can be read", async () => {
+  const on = gate(GARDEN)
+  act(() => root.render(<QueueView />))
+  await until("Approve several")
+  await step(() => press(container, "Approve several"))
+  await step(() => press(container, "Select all"))
+  await step(() => press(container, "Review 3"))
+  await waitUntil(() => text().includes("Approve 3"), "never reviewed")
+  expect(ready(container, "Approve 3")).toBe(false)
+  await until("Approve 3")
+  expect(on.tapped()).toEqual([])
+})
+
 describe("one change in a batch changed meanwhile", () => {
   test("is named, and the others go without it in one press", async () => {
     const on = gate(GARDEN)
@@ -279,6 +292,9 @@ describe("the results", () => {
     const on = gate(GARDEN)
     await reviewAll(3)
     await step(() => press(container, "Approve 3"))
+    await waitUntil(() => text().includes("Undo all 3"), "nothing to undo")
+    // It stands where the owner just pressed, so the rest of a double press leaves it alone.
+    expect(ready(container, "Undo all 3")).toBe(false)
     await until("Undo all 3")
     await step(() => press(container, "Undo all 3"))
     await waitUntil(() => text().includes("3 undone."), "nothing was undone")

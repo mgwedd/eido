@@ -57,6 +57,8 @@ export const DEFAULTS = {
   egressPort: 8792,
   /** llama-server's own default port (`infra/llama/config.ts`); core reads the model here unless told otherwise. */
   llamaPort: 8080,
+  /** The second, smaller model's llama-server, when EIDO_LLAMA_SMALL_MODEL names one. */
+  smallLlamaPort: 8082,
 } as const
 
 /** Environment variables that override a default; each is read in `buildStackConfig`. */
@@ -87,7 +89,10 @@ export const OVERRIDES = [
   "EIDO_CORE_BASE_PATH",
   "EIDO_GATE_PHONE_ALLOWED_HOSTS",
   "EIDO_CORE_ALLOWED_HOSTS",
-  // `1`: doctor and the Admin page also ask GitHub for a newer version (update-check.ts).
+  // The second, smaller model (`llama use ID --small`): its profile id and its loopback port.
+  "EIDO_LLAMA_SMALL_MODEL",
+  "EIDO_LLAMA_SMALL_PORT",
+  // `1`: eido asks GitHub once a day whether there is a newer version (infra/update).
   "EIDO_UPDATE_CHECK",
   // The one 1Password host `host plane` lets the gate reach (`infra/host/egress.ts`).
   "EIDO_OP_ACCOUNT_HOST",
@@ -162,7 +167,7 @@ export const PASS_THROUGH = {
     // Inline JSON objects, not paths: reply obligations and the proactive card budget.
     "EIDO_REPLIES_CONFIG",
     "EIDO_TRIAGE_CONFIG",
-    // Inline JSON object: the opt-in extraction backfill (off unless it sets enabled to true).
+    // Inline JSON object: how fast the extraction backfill reads, and whether it reads older documents.
     "EIDO_EXTRACTION_BACKFILL_CONFIG",
     // How many hours apart core asks Google Drive what changed (ADR 0014).
     "EIDO_DRIVE_CHECK_HOURS",
@@ -193,7 +198,7 @@ function passThrough(
 /** The path each process answers its health check on. */
 export const HEALTH_PATHS = {
   gate: "/passkey/status",
-  core: "/connectors/health",
+  core: "/healthz",
   web: "/healthz",
 } as const satisfies Record<ProcessName, string>
 
@@ -244,6 +249,31 @@ export function egressPlan(env: Env): EgressPlan | undefined {
     simplefin,
   }
 }
+
+/** The small model's port: `EIDO_LLAMA_SMALL_PORT`, else the default. */
+export const smallLlamaPortOf = (env: Env): number =>
+  readPort(env, "EIDO_LLAMA_SMALL_PORT", DEFAULTS.smallLlamaPort)
+
+/** Why the small model's port cannot be used, or undefined: something else of eido's has it. */
+export function smallPortProblem(env: Env): string | undefined {
+  const others = [
+    // Core refuses a main port that is no port; this only has to see a clash.
+    set(env, "EIDO_LLAMA_PORT")
+      ? Number(env["EIDO_LLAMA_PORT"])
+      : DEFAULTS.llamaPort,
+    readPort(env, "EIDO_WEB_PORT", DEFAULTS.webPort),
+    readPort(env, "EIDO_CORE_PORT", DEFAULTS.corePort),
+    readPort(env, "EIDO_GATE_PHONE_PORT", DEFAULTS.gatePort),
+    egressPlan(env)?.port,
+  ]
+  return others.includes(smallLlamaPortOf(env))
+    ? "EIDO_LLAMA_SMALL_PORT must differ from EIDO_LLAMA_PORT, EIDO_WEB_PORT, EIDO_CORE_PORT, EIDO_GATE_PHONE_PORT and EIDO_GATE_EGRESS_PORT"
+    : undefined
+}
+
+/** Where the small model is served, or undefined when `EIDO_LLAMA_SMALL_MODEL` names none. */
+export const smallLlamaPort = (env: Env): number | undefined =>
+  set(env, "EIDO_LLAMA_SMALL_MODEL") ? smallLlamaPortOf(env) : undefined
 
 export type ProcessSpec = {
   name: ProcessName
@@ -416,10 +446,17 @@ export const pidFilePath = (config: StackConfig, name: ProcessName): string =>
 
 /**
  * What the stack remembers of its last start, in the run directory: the commit it runs, why the
- * last start failed, what `heal` still owes (heal-state.ts), and GitHub's last answer (update-check.ts).
+ * last start failed, what `heal` still owes (heal-state.ts), the setting that is being tried and
+ * why the last one was put back (setup-routes.ts), and whether the owner wants the serve routes (cli.ts,
+ * `routesMark`).
  */
 export type RunFile =
-  "running-commit" | "start-failed" | "heal.json" | "update-check.json"
+  | "running-commit"
+  | "start-failed"
+  | "heal.json"
+  | "setting-trying"
+  | "setting-put-back"
+  | "serve-routes"
 
 export const runFilePath = (config: StackConfig, name: RunFile): string =>
   pathsFor(config.platform).join(config.runDir, name)
@@ -455,6 +492,10 @@ export function buildStackConfig(input: ConfigInput): StackConfig {
     throw new Error(
       "EIDO_GATE_EGRESS_PORT must differ from EIDO_WEB_PORT, EIDO_CORE_PORT and EIDO_GATE_PHONE_PORT"
     )
+
+  const smallLlama = smallLlamaPort(env)
+  const clash = smallLlama === undefined ? undefined : smallPortProblem(env)
+  if (clash !== undefined) throw new Error(clash)
 
   const dirs = defaultDirs(platform, env, input.home)
   const stackDir = read(env, "EIDO_STACK_DIR", dirs.stackDir)
@@ -575,6 +616,10 @@ export function buildStackConfig(input: ConfigInput): StackConfig {
       EIDO_LLAMA_HOST: LOOPBACK,
       EIDO_LLAMA_PORT: String(DEFAULTS.llamaPort),
       ...passThrough(env, PASS_THROUGH.core),
+      // Only with a small model: core takes the port alone as the sign that there is one.
+      ...(smallLlama === undefined
+        ? {}
+        : { EIDO_LLAMA_SMALL_PORT: String(smallLlama) }),
       // Core reads through the gate's proxy on loopback, the same one for each connector (#936).
       ...(egress?.gmail === true
         ? { EIDO_GMAIL_PROXY_URL: `http://${LOOPBACK}:${egress.port}` }
@@ -624,18 +669,14 @@ export function buildStackConfig(input: ConfigInput): StackConfig {
       String(ports.web),
     ],
     // EIDO_TAILNET_HOST is read by next.config.ts: it lets `next dev` serve HMR and dev assets to
-    // the tailnet origin. Split: the gate is the plane's, and the agent's environment carries
-    // none of stack.env, so web is told where it listens (apps/web/lib/auth/web-session.ts).
+    // the tailnet origin. Web is told where the gate listens (apps/web/lib/auth/web-session.ts):
+    // it reads no stack.env of its own, and the owner may have chosen the port.
     env: {
       EIDO_TAILNET_HOST: tailnetHost,
       // Prod serves a copy of the build, so a later build never empties what it serves (web-build.ts).
       ...(mode === "prod" ? { EIDO_WEB_DIST_DIR: WEB_LIVE_DIR } : {}),
-      ...(plane === "split"
-        ? {
-            EIDO_GATE_PHONE_HOST: LOOPBACK,
-            EIDO_GATE_PHONE_PORT: String(ports.gate),
-          }
-        : {}),
+      EIDO_GATE_PHONE_HOST: LOOPBACK,
+      EIDO_GATE_PHONE_PORT: String(ports.gate),
     },
     port: ports.web,
     healthUrl: healthUrl("web", ports.web),

@@ -20,6 +20,7 @@ enum ApprovalWords {
         "email.reply": Kind(source: "Email", action: "Reply", question: "Send this reply?", button: "Send"),
         "email.forward": Kind(source: "Email", action: "Forward", question: "Forward this email?", button: "Forward"),
         "email.trash": Kind(source: "Email", action: "Move to trash", question: "Move this to the trash?", button: "Move to trash"),
+        "email.sort": Kind(source: "Email", action: "Clear mail", question: "Clear this mail?", button: "Clear"),
         "email.untrash": Kind(source: "Email", action: "Restore from trash", question: "Restore this email?", button: "Restore"),
         "calendar.create": Kind(source: "Calendar", action: "Send invitation", question: "Send this invitation?", button: "Send"),
         "calendar.edit": Kind(source: "Calendar", action: "Change event", question: "Change this event?", button: "Send change"),
@@ -88,17 +89,7 @@ enum ApprovalWords {
         "remove": "Remove labels", "read": "Mark as read", "replyAll": "Reply to all", "eventUid": "Event",
         "conversation": "Conversation", "service": "Service", "text": "Message", "when": "When",
         "deadline": "Deadline", "tags": "Tags", "checklist": "Checklist", "project": "Project", "area": "Area",
-        "sourceIntentId": "Undoes action", "priorLabels": "Labels to restore",
-    ]
-
-    /// The mail account's service, or a connector's name as the web app shows it.
-    static func connector(_ name: String) -> String { connectors[name] ?? ApprovalText.line(name) }
-
-    private static let connectors: [String: String] = [
-        "gmail": "Gmail", "proton-mail": "Proton Mail", "drive": "Drive",
-        "proton-calendar": "Proton Calendar (invitations via Bridge)", "simplefin": "SimpleFIN",
-        "files": "Local folders", "things": "Things", "apple-eventkit": "Apple Calendar & Reminders",
-        "messages": "Messages",
+        "name": "Name in Contacts", "sourceIntentId": "Undoes action", "priorLabels": "Labels to restore",
     ]
 
     /// How a kind of hidden instruction is called. One this app does not know keeps its own name.
@@ -122,7 +113,7 @@ enum ApprovalWords {
         case "punycode_domain": "Sender domain is punycode"
         case "mixed_script_domain": "Sender domain mixes scripts"
         case "lookalike_domain": "Sender domain looks like one you write to"
-        case "link_mismatch": "A link's text shows another domain"
+        case "link_mismatch": "A link may not go where it says"
         default: ApprovalText.line(kind)
         }
     }

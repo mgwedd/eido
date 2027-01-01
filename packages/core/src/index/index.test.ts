@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { mkdtempSync } from "node:fs"
+import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -15,7 +15,9 @@ import {
   setDocumentType,
 } from "./index"
 import type { IndexedDocument } from "./index"
-import { prepareSearch } from "./search"
+import { OCCURRED_AT } from "./heads"
+import { inPeriod, prepareSearch } from "./search"
+import type { Period } from "./search"
 import { soundex, tokenize, withinOneEdit } from "./text"
 import { MIGRATIONS } from "./schema"
 
@@ -31,6 +33,9 @@ function doc(id: string, over: Partial<IndexedDocument> = {}): IndexedDocument {
     ...over,
   }
 }
+
+/** A moment in UTC as a limit on a search. */
+const bound = (at: string) => ({ at: at.slice(0, 19), day: at.slice(0, 10) })
 
 let db: DatabaseSync
 const ingest = (documents: IndexedDocument[], nextCursor = "c1") =>
@@ -64,7 +69,9 @@ describe("schema", () => {
     const first = openIndex(path)
     first.exec(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`)
     first.close()
+    const before = readFileSync(path)
     expect(() => openIndex(path)).toThrow(/newer/)
+    expect(readFileSync(path).equals(before)).toBe(true)
   })
 
   test("reopening an existing current-version database keeps its data", () => {
@@ -126,7 +133,7 @@ describe("schema", () => {
     migrated.close()
   })
 
-  test("migration reads sent mail through again, and nothing else", () => {
+  test("migration reads sent mail and all of Proton's through again, and nothing else", () => {
     const path = join(mkdtempSync(join(tmpdir(), "eido-idx-")), "sent.db")
     const before = new DatabaseSync(path)
     for (const migration of MIGRATIONS.slice(0, 27)) before.exec(migration)
@@ -151,10 +158,17 @@ describe("schema", () => {
     const after = openIndex(path)
     expect(
       after
-        .prepare("SELECT connector, stream FROM cursors ORDER BY 1, 2")
+        .prepare(
+          "SELECT connector, stream, cursor FROM cursors ORDER BY connector, stream"
+        )
         .all()
-        .map((row) => [row["connector"], row["stream"]])
-    ).toEqual(kept)
+        .map((row) => [row["connector"], row["stream"], row["cursor"]])
+    ).toEqual([
+      ["gmail", "INBOX", "9"],
+      ["gmail", "sent-complete", "9"],
+      ["proton", "INBOX", "0"],
+      ["proton", "sent-from:owner@example.net", "9"],
+    ])
     after.close()
   })
 
@@ -575,6 +589,47 @@ describe("ingestBatch and cursors", () => {
     migrated.close()
   })
 
+  test("migrating a v32 database keeps the drafts of mail and of open conversations only", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "eido-idx-")), "drafts.db")
+    const legacy = new DatabaseSync(path)
+    legacy.exec("PRAGMA foreign_keys = ON")
+    MIGRATIONS.slice(0, 32).forEach((m, i) => {
+      legacy.exec(m)
+      legacy.exec(`PRAGMA user_version = ${i + 1}`)
+    })
+    const open = "iMessage;-;+15555550123"
+    const textKey = (chat: string) =>
+      JSON.stringify(["messages", "e1", `messages:${chat}`])
+    const mailKey = JSON.stringify(["gmail", "e1", "t-1"])
+    legacy.exec(
+      `INSERT INTO message_chats (chat, history) VALUES ('${open}', 'done');
+       CREATE TABLE reply_drafts (thread_key TEXT PRIMARY KEY, obligation_id INTEGER NOT NULL, intent_id TEXT NOT NULL, created_at TEXT NOT NULL);`
+    )
+    const add = legacy.prepare("INSERT INTO reply_drafts VALUES (?, ?, ?, 't')")
+    add.run(mailKey, 1, "int_mail")
+    add.run("not json", 2, "int_old")
+    add.run(textKey(open), 3, "int_open")
+    add.run(textKey("iMessage;-;+15555550166"), 4, "int_closed")
+    legacy.close()
+
+    const migrated = openIndex(path)
+    const drafts = () =>
+      migrated
+        .prepare(
+          "SELECT thread_key, chat, obligation_id, intent_id FROM reply_drafts ORDER BY obligation_id"
+        )
+        .all()
+        .map((row) => Object.values(row))
+    expect(drafts()).toEqual([
+      [mailKey, null, 1, "int_mail"],
+      ["not json", null, 2, "int_old"],
+      [textKey(open), open, 3, "int_open"],
+    ])
+    migrated.exec("DELETE FROM message_chats")
+    expect(drafts().map(([, , id]) => id)).toEqual([1, 2])
+    migrated.close()
+  })
+
   test("collection names are unique ignoring case", () => {
     db.exec(
       "INSERT INTO collections (id, name, created_at) VALUES ('a', 'Taxes', 't')"
@@ -767,6 +822,28 @@ describe("ingestBatch and cursors", () => {
       uidvalidity: "1",
     })
     expect(getCursor(db, "p", "i")).toEqual({ cursor: "2", uidvalidity: "1" })
+  })
+
+  test("names without end are stored up to a length and a number", () => {
+    const many = Array.from({ length: 1200 }, () => ({
+      role: "to" as const,
+      name: "Bo",
+    }))
+    ingest([
+      doc("h", {
+        names: [{ role: "from", name: "ada ".repeat(5000) }, ...many],
+      }),
+    ])
+    expect(
+      db
+        .prepare(
+          "SELECT role, count(*) AS n, max(length(name)) AS longest FROM name_keys GROUP BY role ORDER BY role"
+        )
+        .all()
+    ).toEqual([
+      { role: "from", n: 100, longest: 400 },
+      { role: "to", n: 499, longest: 2 },
+    ])
   })
 
   test("stores headers, entity id, blob path and skips unusable names", () => {
@@ -1001,38 +1078,9 @@ describe("sound-alike names", () => {
         .sort()
     ).toEqual([sha("brown"), sha("smith")].sort())
     expect(search(db, { text: "Smyth lunch", source: "gmail" })).toHaveLength(1)
-    expect(search(db, { text: "Smyth", after: "2030-01-01" })).toHaveLength(0)
-  })
-
-  test("a word used only in another source does not change what these match", () => {
-    ingest([
-      doc("text", { source: "files", body: "smithe says hi" }),
-      doc("mail", {
-        body: "The regatta starts at nine.",
-        names: [{ role: "from", name: "Avery Smyth" }],
-      }),
-    ])
-    const found = (sources?: string[]) =>
-      search(db, {
-        text: "smithe",
-        ...(sources === undefined ? {} : { sources }),
-      }).map((hit) => hit.sourceRef)
-    expect(found()).toEqual(["ref-text"])
-    expect(found(["gmail"])).toContain("ref-mail")
-    expect(found([])).toEqual([])
-  })
-
-  test("invariant: with sources, a document that holds a word leaves what it finds by sound as it was", () => {
-    const found = () => {
-      const query = { text: "smithe friday", sources: ["gmail"] }
-      const hits = search(db, query).map((hit) => hit.sourceRef)
-      expect(countMatches(db, query)).toBe(hits.length)
-      return hits
-    }
-    expect(found()).toEqual(["ref-smith"])
-    ingest([doc("kept", { body: "smithe is off on Friday" })])
-    // Whoever it is kept from still finds the other by its sound. The one with both words is first.
-    expect(found()).toEqual(["ref-kept", "ref-smith"])
+    expect(
+      search(db, { text: "Smyth", after: bound("2030-01-01T00:00:00Z") })
+    ).toHaveLength(0)
   })
 
   test("accented names are keyed", () => {
@@ -1054,28 +1102,73 @@ describe("date filters", () => {
       doc("d1", { body: "memo", occurredAt: "2026-03-01T00:00:00Z" }),
       doc("d2", { body: "memo", occurredAt: "2026-04-01T00:00:00Z" }),
       doc("undated", { body: "memo" }),
+      doc("blank", { body: "memo", occurredAt: "" }),
     ])
   })
-  const refs = (q: { after?: string; before?: string }) =>
-    search(db, { text: "memo", ...q })
+  const refs = (q: Period) => {
+    const found = search(db, { text: "memo", ...q })
       .map((h) => h.sourceRef)
       .sort()
+    const all = db
+      .prepare(
+        `SELECT d.source_ref AS ref, ${OCCURRED_AT} AS at
+         FROM documents d JOIN document_text t ON t.sha256 = d.sha256`
+      )
+      .all()
+    const inCode = all
+      .filter(({ at }) => inPeriod(typeof at === "string" ? at : undefined, q))
+      .map(({ ref }) => String(ref))
+      .sort()
+    // A question from outside picks in code what a search picks in SQL.
+    expect(inCode).toEqual(found)
+    return found
+  }
 
   test("after is inclusive, before is exclusive, undated excluded", () => {
-    expect(refs({})).toEqual(["ref-d1", "ref-d2", "ref-undated"])
-    expect(refs({ after: "2026-03-01T00:00:00Z" })).toEqual([
+    expect(refs({})).toEqual(["ref-blank", "ref-d1", "ref-d2", "ref-undated"])
+    expect(refs({ after: bound("2026-03-01T00:00:00Z") })).toEqual([
       "ref-d1",
       "ref-d2",
     ])
-    expect(refs({ after: "2026-03-01T00:00:01Z" })).toEqual(["ref-d2"])
-    expect(refs({ before: "2026-04-01T00:00:00Z" })).toEqual(["ref-d1"])
-    expect(refs({ before: "2026-04-01T00:00:01Z" })).toEqual([
+    expect(refs({ after: bound("2026-03-01T00:00:01Z") })).toEqual(["ref-d2"])
+    expect(refs({ before: bound("2026-04-01T00:00:00Z") })).toEqual(["ref-d1"])
+    expect(refs({ before: bound("2026-04-01T00:00:01Z") })).toEqual([
       "ref-d1",
       "ref-d2",
     ])
     expect(
-      refs({ after: "2026-03-01T00:00:00Z", before: "2026-04-01T00:00:00Z" })
+      refs({
+        after: bound("2026-03-01T00:00:00Z"),
+        before: bound("2026-04-01T00:00:00Z"),
+      })
     ).toEqual(["ref-d1"])
+  })
+
+  test("a document with a day and no time is held to the day, and one with a time to the moment", () => {
+    // The owner's December 24 in New York.
+    const day = {
+      after: { at: "2026-12-24T05:00:00", day: "2026-12-24" },
+      before: { at: "2026-12-25T05:00:00", day: "2026-12-25" },
+    }
+    ingest([
+      doc("evening", { body: "memo", occurredAt: "2026-12-25T01:00:00.000Z" }),
+      doc("night-before", { body: "memo", occurredAt: "2026-12-24T04:59:59Z" }),
+      doc("todo", { body: "memo", occurredAt: "2026-12-24" }),
+      doc("todo-after", { body: "memo", occurredAt: "2026-12-25" }),
+      // All-day events, written by a Mac in Honolulu and in Tokyo.
+      doc("eve", { body: "memo", occurredAt: "2026-12-24T00:00:00-10:00" }),
+      doc("noel", { body: "memo", occurredAt: "2026-12-25T00:00:00+09:00" }),
+    ])
+    for (const [id, start, end] of [
+      ["eve", "2026-12-24T00:00:00-10:00", "2026-12-25T00:00:00-10:00"],
+      ["noel", "2026-12-25T00:00:00+09:00", "2026-12-26T00:00:00+09:00"],
+    ] as const)
+      db.prepare(
+        `INSERT INTO calendar_event_facts
+           (sha256, source, calendar_id, event_id, start_at, end_at, all_day)
+         VALUES (?, 'apple-eventkit', 'cal', ?, ?, ?, 1)`
+      ).run(sha(id), id, start, end)
+    expect(refs(day)).toEqual(["ref-eve", "ref-evening", "ref-todo"])
   })
 })
 
@@ -1159,8 +1252,8 @@ describe("malformed queries and counts", () => {
     ingest(many)
     const q = {
       text: "shared",
-      after: "2026-01-05T00:00:00Z",
-      before: "2026-01-25T00:00:00Z",
+      after: bound("2026-01-05T00:00:00Z"),
+      before: bound("2026-01-25T00:00:00Z"),
       source: "gmail",
     }
     expect(countMatches(db, q)).toBe(20)

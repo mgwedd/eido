@@ -7,6 +7,7 @@ import { Skeleton } from "@eido/ui/components/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@eido/ui/components/toggle-group"
 import { cn } from "@eido/ui/lib/utils"
 import { useOpenThing } from "@/components/things/context"
+import { ProblemLine } from "@/components/trace-lines"
 import type { ThingKind, ThingParams } from "@/lib/things"
 import type { FilterEntity } from "@/lib/today-due-soon"
 
@@ -34,15 +35,17 @@ export function FilterPills({
         const [chosen] = next
         if (chosen !== undefined) onChange(chosen)
       }}
-      className="flex-wrap"
+      className="max-w-full flex-wrap"
     >
       {options.map((option) => (
         <ToggleGroupItem
           key={option.value}
           value={option.value}
-          className="min-h-11 max-w-full rounded-full px-4 aria-pressed:bg-foreground aria-pressed:text-background"
+          className="h-auto min-h-11 max-w-full rounded-[1.375rem] px-4 py-1.5 whitespace-normal aria-pressed:bg-foreground aria-pressed:text-background"
         >
-          <span className="truncate">{option.label}</span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            {option.label}
+          </span>
         </ToggleGroupItem>
       ))}
     </ToggleGroup>
@@ -129,18 +132,19 @@ export function CardFoot({ children }: { children: React.ReactNode }) {
 export function LoadMore({
   more,
   hasNext,
+  label = "Load more",
   onLoadMore,
 }: {
   more: "idle" | "loading" | "error"
   hasNext: boolean
+  /** What the button says when more than its place tells what comes: "All 12 senders". */
+  label?: string
   onLoadMore: () => void
 }) {
   return (
     <>
       {more === "error" ? (
-        <p role="alert" className="text-sm text-destructive">
-          Couldn&apos;t load more.
-        </p>
+        <ProblemLine>Couldn&apos;t load more.</ProblemLine>
       ) : null}
       {hasNext ? (
         <Button
@@ -149,7 +153,7 @@ export function LoadMore({
           disabled={more === "loading"}
           onClick={onLoadMore}
         >
-          {more === "loading" ? "Loading more…" : "Load more"}
+          {more === "loading" ? "Loading more…" : label}
         </Button>
       ) : null}
     </>

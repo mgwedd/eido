@@ -73,17 +73,15 @@ enum DocumentText {
         "application/x-eido-calendar-event": "Event",
         "application/x-eido-message": "Text message",
         "application/x-eido-proton-skipped": "Email, not read",
+        "application/x-eido-mail-not-read": "Email, not read",
         "message/rfc822": "Email",
         "application/pdf": "PDF",
         "text/plain": "Text",
         "text/markdown": "Text",
     ]
 
-    private static let sources: [String: String] = [
-        "gmail": "Gmail", "proton-mail": "Proton Mail", "proton": "Proton Mail", "google-drive": "Drive",
-        "drive": "Drive", "proton-drive": "Proton Drive", "local-folder": "Files", "files": "Files",
-        "apple-eventkit": "Apple Calendar", "things": "Things", "messages": "Messages",
-    ]
+    /// The sources core has other names for than the connections they come through.
+    private static let sources = ["proton": "Proton Mail", "proton-drive": "Proton Drive", "upload": "Uploads"]
 
     static func isMail(_ mime: String) -> Bool { mime == "message/rfc822" }
     static func isMessage(_ mime: String) -> Bool { isMail(mime) || mime == "application/x-eido-message" }
@@ -95,12 +93,15 @@ enum DocumentText {
     }
 
     /// Where something came from, by the name people know it by.
-    static func place(_ source: String) -> String { sources[source] ?? source }
+    static func place(_ source: String) -> String { sources[source] ?? KnownConnector.name(source) }
 
     static func source(_ source: String, mime: String) -> String {
-        let name = place(source)
-        let isAttachment = ["gmail", "proton-mail"].contains(source) && !isMail(mime)
-        return isAttachment ? "\(name) attachment" : name
+        guard !isMail(mime), mime != "application/x-eido-mail-not-read" else { return place(source) }
+        switch source {
+        case "gmail": return "Gmail attachment"
+        case "proton": return "Proton attachment"
+        default: return place(source)
+        }
     }
 
     static func title(name: String?, source: String) -> String {

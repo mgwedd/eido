@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 
 import {
-  validateStackDoctorReport,
   validateStackError,
   validateStackJobStatus,
   validateStackModelList,
@@ -11,6 +10,10 @@ import {
 } from "@eido/schemas"
 
 import {
+  E4B,
+  E4B_SHA,
+  E4B_SIZE,
+  MODEL,
   OK,
   OSS,
   OSS_SHA,
@@ -21,6 +24,8 @@ import {
   QWEN_PASS,
   RECORD,
   SETTINGS as LLAMA_SETTINGS,
+  SHA,
+  SIZE,
   harness,
 } from "../llama/test-support.ts"
 import { main } from "./cli.ts"
@@ -56,6 +61,15 @@ function setup(
       written.push({ path, text })
       w.files.set(path, text)
       h.files[path] = text
+    },
+    updates: {
+      handle: (method, path) =>
+        Promise.resolve(
+          method === "GET" && path === "/update"
+            ? { status: 200, body: "the update view" }
+            : undefined
+        ),
+      settled: () => Promise.resolve(),
     },
     log: (line) => log.push(line),
   }
@@ -378,8 +392,13 @@ describe("models", () => {
     )
     expect(byId["gemma-4-26b-a4b"]).toMatchObject({
       disk: "present",
-      isDefault: true,
+      isDefault: false,
       origin: "lock",
+    })
+    expect(byId["gemma-4-e4b"]).toMatchObject({
+      disk: "missing",
+      isDefault: true,
+      sizeBytes: E4B_SIZE,
     })
     expect(byId["gpt-oss-20b"]).toMatchObject({
       disk: "missing",
@@ -401,13 +420,49 @@ describe("models", () => {
     expect(written).toEqual([
       {
         path: LLAMA_SETTINGS,
-        text: "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only.\nEIDO_LLAMA_MODEL=qwen3.6-35b-a3b\n",
+        text: "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only. The last line is # END.\nEIDO_LLAMA_MODEL=qwen3.6-35b-a3b\n# END\n",
       },
     ])
     // The CLI's own non-atomic writer is never used.
     expect(h.privately).toEqual([])
     const checked = validateStackModelList(reply.body)
     expect(checked.ok && checked.value.active).toBe("qwen3.6-35b-a3b")
+  })
+
+  it("keeps E4B active when the 26B-A4B is downloaded on a machine that chose nothing", async () => {
+    const { supervisor, h, written } = setup({
+      llama: { files: { [E4B]: "" } },
+    })
+    delete h.files[MODEL]
+    h.deps.probe = {
+      ...h.deps.probe,
+      size: (path) =>
+        Promise.resolve(
+          !(path in h.files)
+            ? undefined
+            : path.startsWith(MODEL)
+              ? SIZE
+              : E4B_SIZE
+        ),
+      sha256: (path) => Promise.resolve(path.startsWith(MODEL) ? SHA : E4B_SHA),
+    }
+    const active = async () => {
+      const reply = await supervisor.handle("GET", "/models", "")
+      const checked = validateStackModelList(reply.body)
+      return checked.ok ? checked.value.active : checked.errors
+    }
+    expect(await active()).toBe("gemma-4-e4b")
+    await supervisor.handle(
+      "POST",
+      "/models/fetch",
+      body({ id: "gemma-4-26b-a4b" })
+    )
+    await supervisor.settled()
+    expect(h.files[MODEL]).toBe("")
+    expect(await active()).toBe("gemma-4-e4b")
+    // The setting goes through the supervisor's atomic writer.
+    expect(written.map((w) => w.path)).toEqual([LLAMA_SETTINGS])
+    expect(h.privately).toEqual([])
   })
 
   it("answers 404 for an unknown profile", async () => {
@@ -428,6 +483,28 @@ describe("models", () => {
     )
     expect(reply.status).toBe(409)
     expect(errorOf(reply).error).toBe("failed")
+  })
+
+  it("says why a model that does not fit beside the small one is refused", async () => {
+    const { supervisor, written } = setup({
+      llama: {
+        files: {
+          [QWEN]: "",
+          [RECORD]: QWEN_PASS,
+          [LLAMA_SETTINGS]: "EIDO_LLAMA_SMALL_MODEL=gemma-4-e4b\n",
+        },
+      },
+    })
+    const reply = await supervisor.handle(
+      "POST",
+      "/models/use",
+      body({ id: "qwen3.6-35b-a3b" })
+    )
+    expect(reply.status).toBe(409)
+    expect(errorOf(reply).message).toMatch(
+      /^qwen3\.6-35b-a3b \(22\.1 GB file\) and gemma-4-e4b \(5\.2 GB file\) do not fit in memory together/
+    )
+    expect(written).toEqual([])
   })
 
   it("downloads a model as a task with its progress, one at a time", async () => {
@@ -552,7 +629,7 @@ describe("settings", () => {
       })
     )
     const next =
-      "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only.\nEIDO_WEB_PORT=9443\n"
+      "# Written by the Eido stack (pnpm stack:setup). Non-secret settings only. The last line is # END.\nEIDO_WEB_PORT=9443\n# END\n"
     expect(written).toEqual([{ path: SETTINGS, text: next }])
     expect(reply).toEqual({
       status: 200,
@@ -743,31 +820,44 @@ describe("start at login (#664)", () => {
   })
 })
 
-describe("GET /doctor", () => {
-  it("returns the quick checks in the report shape", async () => {
-    const { supervisor } = setup()
-    const reply = await supervisor.handle("GET", "/doctor", "")
-    expect(reply.status).toBe(200)
-    const checked = validateStackDoctorReport(reply.body)
-    if (!checked.ok) throw new Error(checked.errors.join("; "))
-    const ids = checked.value.checks.map((c) => c.id)
-    expect(ids).toContain("node")
-    expect(ids).toContain("keychain")
-    expect(ids).toContain("update")
-  })
-})
-
 describe("source", () => {
   it("never touches the vault, the control plane or the keychain", () => {
     for (const file of [
       "supervisor.ts",
       "supervisor-server.ts",
       "supervisor-main.ts",
+      "setup-routes.ts",
     ]) {
       const text = readFileSync(new URL(`./${file}`, import.meta.url), "utf8")
       expect(text).not.toMatch(
         /vault|eido-control|CONTROL_DB|gate-control|CONTROL_SOCKET|controlSocket|keychain/i
       )
     }
+  })
+})
+
+describe("the update card's routes", () => {
+  it("are answered by the update's own part, and nothing beside them", async () => {
+    const { supervisor } = setup()
+    expect(await supervisor.handle("GET", "/update", "")).toEqual({
+      status: 200,
+      body: "the update view",
+    })
+    for (const path of ["/update/install", "/update/start/", "/trial"])
+      expect((await supervisor.handle("POST", path, "{}")).status).toBe(404)
+  })
+
+  it("start, stop and restart are busy while an update runs", async () => {
+    const { supervisor, w } = setup({ stack: { updateTurn: "go" } })
+    for (const kind of ["start", "stop", "restart"]) {
+      const reply = await supervisor.handle(
+        "POST",
+        `/jobs/${kind}`,
+        JSON.stringify({ names: ["core"] })
+      )
+      expect(reply.status).toBe(409)
+      expect(errorOf(reply).error).toBe("busy")
+    }
+    expect(w.procs).toEqual([])
   })
 })

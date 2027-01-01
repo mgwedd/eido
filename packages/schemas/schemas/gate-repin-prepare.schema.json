@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GateRepinPrepare",
+  "description": "Body of POST /connector-settings/:name/repin on the phone listener: the hash of the reviewed manifest whose changes the owner was shown (update.manifestHash of GET /connector-settings). When the gate holds another one by now nothing is prepared, and the answer is GateApiError stale.",
+  "type": "object",
+  "properties": {
+    "manifestHash": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "required": ["manifestHash"],
+  "additionalProperties": false
+}

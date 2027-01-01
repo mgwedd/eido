@@ -11,6 +11,7 @@ import {
   text,
 } from "../connectors/messages/messages.test-support"
 import { attachment, sha } from "../context/context.test-support"
+import { checkStoredMail } from "../index/ingest"
 import type { IndexedDocument } from "../index/ingest"
 import type { MailSignalKind } from "../index/mail-signals"
 import { addDocs, ledgerFixture } from "../ledger/ledger.test-support"
@@ -52,10 +53,17 @@ interface Letter {
   references?: string[]
   facts?: IndexedDocument["mailFacts"] | "unknown"
   signals?: MailSignalKind[]
+  /** Whether the provider's check shows it is from its sender; `never` when it was not looked at. */
+  shown?: boolean | "never"
 }
 
 function letter(spec: Letter): IndexedDocument {
-  const { id, from = GREENHOUSE, facts = { listUnsubscribe: false } } = spec
+  const {
+    id,
+    from = GREENHOUSE,
+    facts = { listUnsubscribe: false },
+    shown = true,
+  } = spec
   const role = (
     name: "from" | "to" | "cc" | "bcc" | "reply_to",
     list: string[]
@@ -83,6 +91,7 @@ function letter(spec: Letter): IndexedDocument {
     ],
     ...(facts === "unknown" ? {} : { mailFacts: facts }),
     mailSignals: (spec.signals ?? []).map((kind) => ({ kind, detail: "fail" })),
+    ...(shown === "never" ? {} : { senderVouched: shown }),
   }
 }
 
@@ -189,6 +198,11 @@ describe("someone the owner wrote to", () => {
           inReplyTo: "<gone@example.invalid>",
         },
       ],
+    ],
+    [
+      "who made the owner answer two senders at once",
+      [{ id: "r1", from: [GREENHOUSE, EVE] }],
+      [{ id: "s1", to: [GREENHOUSE, EVE], inReplyTo: "<r1@example.invalid>" }],
     ],
     [
       "who sent a second mail under the same Message-ID to look like its sender",
@@ -326,10 +340,22 @@ describe("a mail whose sender is not certain", () => {
     ["it names none", { from: [] }],
     ["its sender is no address", { from: "undisclosed" }],
     ["it says the owner sent it", { from: OWNER }],
+    ["nothing shows it is from its sender", { shown: false }],
+    ["it was stored before that was checked", { shown: "never" }],
     ["its delivery headers were never kept", { facts: "unknown" }],
   ])("is in no kind when %s", (_, over) => {
     received({ id: "r1", ...over })
     expect(senders.ofMail(sha("r1"))).toBeUndefined()
+  })
+
+  it("is in its kind once a later check shows it, which moves the stamp", () => {
+    received({ id: "r1", shown: "never" })
+    const before = senders.stamp()
+    received({ id: "r2" })
+    expect(senders.stamp()).toBe(before)
+    checkStoredMail(db, [letter({ id: "r1" })])
+    expect(senders.ofMail(sha("r1"))).toContain("written")
+    expect(senders.stamp()).not.toBe(before)
   })
 
   it("has no kind at all when the owner did send it", () => {

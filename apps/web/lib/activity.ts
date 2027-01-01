@@ -4,6 +4,7 @@ import { thingHref } from "@/lib/things"
 import { tracedFetch } from "@/lib/traced-fetch"
 import {
   gateAuditActionLabel,
+  MODEL_PARTIES,
   validateGateAuditChainStatus,
   validateGateAuditPage,
   validateGateIntentHistory,
@@ -62,8 +63,13 @@ export function formatAction(action: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
-/** The connector a row is about, for the rows whose words do not name it already. */
+/**
+ * The connector a row is about, or the model outside eido that was asked, for the rows whose words
+ * do not name it already.
+ */
 export function entryConnector(entry: AuditEntry): string | null {
+  if (entry.action === "inference.remote")
+    return MODEL_PARTIES.find(({ id }) => id === entry.target)?.name ?? null
   return /^(?:connector\.|egress_|grant_revoked$)/.test(entry.action)
     ? displayName(entry.target)
     : null
@@ -88,11 +94,28 @@ export function entryName(
     : todos.get(entry.thingsTodoId)?.title || undefined
 }
 
-export const ACTOR_LABEL = {
+const ACTOR_LABEL = {
   you: "you",
   auto: "eido on its own",
   gate: "eido",
 } as const
+
+/**
+ * Who a row is by. An AI outside eido is asked for one thing, to answer a question the owner typed
+ * (ADR 0012), so that is never something eido did on its own, whoever the gate says wrote the row.
+ */
+export const entryActor = (
+  entry: Pick<AuditEntry, "action" | "displayActor">
+): AuditEntry["displayActor"] =>
+  entry.action === "inference.remote" ? "you" : entry.displayActor
+
+/** The same in words, for the end of a row's line. */
+export const actorWords = (
+  entry: Pick<AuditEntry, "action" | "displayActor">
+): string =>
+  entry.action === "inference.remote"
+    ? "for your question"
+    : ACTOR_LABEL[entry.displayActor]
 
 /** "Oct 18, 2026, 9:04:12 AM" in the viewer's locale and time zone. */
 export function formatTimestamp(iso: string): string {
@@ -195,10 +218,18 @@ export function mergePage(
   return [...loaded, ...page.filter((entry) => !seen.has(entry.seq))]
 }
 
+/** The owner signing in and out. A refused one is not among them: that is worth seeing. */
+const SIGN_INS: ReadonlySet<string> = new Set([
+  "session.created",
+  "session.stepped_up",
+  "session.elevation_used",
+  "session.logged_out",
+])
+
 /**
  * The latest things done by one actor, one row for each change: its approval, its run and its undo
  * are separate entries, and the one that can be undone stands for them. `except` holds the changes
- * that are shown elsewhere.
+ * that are shown elsewhere. A sign-in is only in the full record.
  */
 export function latestDeeds(
   entries: readonly AuditEntry[],
@@ -207,6 +238,7 @@ export function latestDeeds(
 ): AuditEntry[] {
   const deeds = new Map<string, AuditEntry>()
   for (const entry of entries) {
+    if (SIGN_INS.has(entry.action)) continue
     const intentId = intentIdOf(entry)
     if (intentId !== null && except.includes(intentId)) continue
     const key = intentId ?? `entry ${String(entry.seq)}`
@@ -214,7 +246,16 @@ export function latestDeeds(
     if (known === undefined || (known.undo === "none" && entry.undo !== "none"))
       deeds.set(key, entry)
   }
-  return [...deeds.values()].filter((entry) => entry.displayActor === actor)
+  return [...deeds.values()].filter((entry) => entryActor(entry) === actor)
+}
+
+/** Who asked for a change, from its own rows; undefined when they start after it was asked for. */
+export function proposedBy(
+  own: readonly AuditEntry[]
+): "Claude" | "eido" | undefined {
+  const did = (action: string) => own.some((entry) => entry.action === action)
+  if (did("intent.remote_proposed")) return "Claude"
+  return did("intent.proposed") ? "eido" : undefined
 }
 
 /** The cursor for the next page: the lowest seq loaded, or null when the gate said there is no more. */

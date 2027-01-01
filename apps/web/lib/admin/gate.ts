@@ -8,7 +8,7 @@ export const GATE_URL = "/api/gate"
  * What one Admin call to the gate came to. `unreachable`: fetch itself failed (the gate is not
  * answering on the host). `expired`: 401, the passkey session ended. `step-up`: 403
  * `step_up_required`, the route needs a fresh step-up. `refused`: any other answer the gate
- * gave with its code, and its own `message` when the body was the gate's error shape.
+ * gave with its code, and its own `message` and `reason` when the body was the gate's error shape.
  * `invalid`: the answer did not match its schema.
  */
 export type GateOutcome<T> =
@@ -16,13 +16,21 @@ export type GateOutcome<T> =
   | { kind: "unreachable" }
   | { kind: "expired" }
   | { kind: "step-up" }
-  | { kind: "refused"; status: number; code: string; message?: string }
+  | {
+      kind: "refused"
+      status: number
+      code: string
+      message?: string
+      reason?: string
+    }
   | { kind: "invalid" }
 
 type Init = {
   method?: "GET" | "POST"
   body?: unknown
   signal?: AbortSignal
+  /** How long to wait for the answer: for a POST that only reads. */
+  limitMs?: number
 }
 
 /**
@@ -37,17 +45,21 @@ export async function callGate<T>(
   const method = init.method ?? (init.body === undefined ? "GET" : "POST")
   let response: Response
   try {
-    response = await tracedFetch(`${GATE_URL}${path}`, {
-      method,
-      cache: "no-store",
-      ...(method === "POST"
-        ? {
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(init.body ?? {}),
-          }
-        : {}),
-      signal: init.signal,
-    })
+    response = await tracedFetch(
+      `${GATE_URL}${path}`,
+      {
+        method,
+        cache: "no-store",
+        ...(method === "POST"
+          ? {
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(init.body ?? {}),
+            }
+          : {}),
+        signal: init.signal,
+      },
+      init.limitMs
+    )
   } catch (error) {
     if (init.signal?.aborted) throw error
     return { kind: "unreachable" }
@@ -71,6 +83,9 @@ export async function callGate<T>(
       status: response.status,
       code,
       ...(error.ok ? { message: error.value.message } : {}),
+      ...(error.ok && "reason" in error.value
+        ? { reason: error.value.reason }
+        : {}),
     }
   }
   const parsed = validate(json)

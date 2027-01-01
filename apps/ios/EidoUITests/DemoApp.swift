@@ -29,7 +29,11 @@ struct DemoApp {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         switch look {
-        case .light, .dark: break
+        case .light: break
+        case .dark:
+            // The simulator's own dark setting did not reach the app on CI, so the app is told its own
+            // choice, the one "Look and alerts" sets.
+            app.launchArguments += ["-appearance", "dark"]
         case .large:
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
         case .largest:
@@ -77,6 +81,10 @@ struct DemoApp {
         let row = list.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
         try reach(row, "\(title), in Everything", in: list)
         row.tap()
+        // The list slides away over the card, and two pictures taken before it moves look alike.
+        guard app.searchFields["Find anything in eido"].waitForNonExistence(timeout: Self.patience) else {
+            throw Stuck("the Everything list did not go away after \(title)")
+        }
         try settle(title)
     }
 
@@ -118,10 +126,10 @@ struct DemoApp {
 
     /// Asks to close the open rule, which first shows what that does.
     func stopRule() throws {
-        let stop = app.buttons["Stop email for Claude"].firstMatch
-        try reach(stop, "Stop email for Claude", in: app.scrollViews.firstMatch)
+        let stop = app.buttons["Stop all email for Claude"].firstMatch
+        try reach(stop, "Stop all email for Claude", in: app.scrollViews.firstMatch)
         stop.tap()
-        try expect(app.buttons["Close now"], "what stopping it does")
+        try expect(app.buttons["Save"], "what stopping it does")
         try settle("what stopping it does")
     }
 
@@ -394,7 +402,10 @@ struct DemoApp {
         let bar = app.navigationBars.firstMatch
         guard !bar.exists else {
             let top = max(page.minY, bar.frame.maxY)
-            return CGRect(x: page.minX, y: top, width: page.width, height: page.maxY - top)
+            // The foot of an approval scrolls by itself, over the end of the page.
+            let foot = app.scrollViews.element(boundBy: 1)
+            let bottom = foot.exists && foot.frame.minY > top ? min(page.maxY, foot.frame.minY) : page.maxY
+            return CGRect(x: page.minX, y: top, width: page.width, height: bottom - top)
         }
         // The chat scrolls under its own bars.
         let head = app.buttons["Everything"], foot = app.scrollViews["Shortcuts"]

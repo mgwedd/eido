@@ -165,6 +165,27 @@ describe("GET /today/events", () => {
     ])
   })
 
+  test("an all-day event is on its own day while the owner is in another zone than the Mac", async () => {
+    await profile.updateProfile({
+      displayName: "Example Owner",
+      timezone: "Pacific/Honolulu",
+    })
+    // 2 PM on 1 March in Honolulu. The Mac wrote its own midnights, five hours before Honolulu's.
+    now = new Date("2030-03-02T00:00:00.000Z")
+    const day = (uid: string, start: string, end: string) =>
+      timed(uid, `${start}T00:00:00-05:00`, `${end}T00:00:00-05:00`, {
+        allDay: true,
+      })
+    index([
+      day("yesterday", "2030-02-28", "2030-03-01"),
+      day("today", "2030-03-01", "2030-03-02"),
+      day("no-length", "2030-03-01", "2030-03-01"),
+      day("tomorrow", "2030-03-02", "2030-03-03"),
+      day("trip", "2030-02-27", "2030-03-04"),
+    ])
+    expect(ids(await today()).sort()).toEqual(["no-length", "today", "trip"])
+  })
+
   test("a timed event that spans midnight is listed on both days", async () => {
     index([
       timed(
