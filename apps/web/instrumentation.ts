@@ -1,4 +1,3 @@
-import { coreRoleKeyFromEnv } from "@/lib/auth/core-role"
 import { allowListFromEnv } from "@/lib/auth/roles"
 
 /**
@@ -8,7 +7,7 @@ import { allowListFromEnv } from "@/lib/auth/roles"
  * In passkey-only mode (AUTH0_DOMAIN unset and no owner email configured), Auth0 and allow-lists
  * are optional (issue 679).
  */
-export function register(): void {
+export async function register(): Promise<void> {
   assertAuth0BuildMatchesRuntime(
     process.env["NEXT_PUBLIC_AUTH0_ENABLED"],
     process.env["AUTH0_DOMAIN"]
@@ -19,7 +18,11 @@ export function register(): void {
     allowListFromEnv()
   }
   // A set but unusable role-signing key (#720) would leave every core write refused: say so now.
-  coreRoleKeyFromEnv()
+  // Imported here because it needs node:crypto, which the edge build of this file must not hold.
+  if (process.env["NEXT_RUNTIME"] === "nodejs") {
+    const { coreRoleKeyFromEnv } = await import("@/lib/auth/core-role")
+    coreRoleKeyFromEnv()
+  }
 }
 
 /**

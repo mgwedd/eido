@@ -105,13 +105,13 @@ describe("instrumentation", () => {
     vi.unstubAllEnvs()
   })
 
-  it("refuses to start without a valid allow-list", () => {
+  it("refuses to start without a valid allow-list", async () => {
     vi.stubEnv("EIDO_OWNER_EMAIL", "")
-    expect(() => register()).toThrow(AllowListError)
+    await expect(register()).rejects.toThrow(AllowListError)
   })
 
-  it("starts with a valid allow-list", () => {
+  it("starts with a valid allow-list", async () => {
     vi.stubEnv("EIDO_OWNER_EMAIL", "owner@example.test")
-    expect(() => register()).not.toThrow()
+    await expect(register()).resolves.toBeUndefined()
   })
 })

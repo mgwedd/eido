@@ -9,6 +9,8 @@ export default defineConfig({
   // Mirror the "@/*" path alias from tsconfig.json.
   resolve: { alias: { "@": fileURLToPath(new URL(".", import.meta.url)) } },
   test: {
+    // CI runs in UTC, and tests write the times they expect in it.
+    env: { TZ: "UTC" },
     setupFiles: [
       "./test/no-real-fetch.ts",
       "./test/enrolled-credentials-stub.ts",
