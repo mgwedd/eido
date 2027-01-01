@@ -447,7 +447,9 @@ describe("a question to an AI outside eido", () => {
           "Asked OpenAI a question with 1 item, 1 detail hidden, under your rule for The bank in email",
       },
     ])
-    expect(JSON.stringify(entries)).not.toMatch(/Ada|quarterly|010-?4477|message-1/)
+    expect(JSON.stringify(entries)).not.toMatch(
+      /Ada|quarterly|010-?4477|message-1/
+    )
   })
 
   it("has its end as a row of its own only in the whole log", async () => {
