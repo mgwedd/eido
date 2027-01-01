@@ -313,7 +313,7 @@ final class PocketOutbox {
     /// Face ID over a proposal of the copy, exactly as it was checked and shown, and into the outbox with
     /// the signature. `original` is the email a forward passes on, which has to be read first.
     func approve(_ waiting: PocketWaiting, original: PocketItem? = nil, signer: OwnerSigner) async throws {
-        guard let approval = waiting.approval, approval.kind != "confirm.field",
+        guard let approval = waiting.approval, approval.kind != "confirm.field", approval.kind != "email.sort",
               let content = ApprovalContent(approval), ApprovalFacts(approval.prepared).held == nil
         else { throw Problem.unreadable }
         if approval.kind == "email.forward" {

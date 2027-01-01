@@ -23,6 +23,7 @@ struct AwayWritingView: View {
             .demoMark(away.isDemo)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
+            .solidBar()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { if hasWork { asksToDrop = true } else { dismiss() } }

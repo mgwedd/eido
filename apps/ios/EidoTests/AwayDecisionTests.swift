@@ -73,6 +73,21 @@ struct AwayDecisionTests {
         let confirm = AwayDecision(try await value.waiting("i-2"), pocket: value.pocket, pause: .zero)
         #expect(!confirm.canApprove)
         #expect(confirm.limit?.contains("on your Mac") == true)
+
+        // It reads whole, and still only the Mac can show whose mail it takes.
+        let args = #"{"count":2,"groups":[{"change":{"read":true,"to":"archive"},"count":2,"name":"News"}],"listSha256":"x"}"#
+        let sweep = try await phone(PocketMac.Proposal(
+            id: "i-3", kind: "email.sort", payload: #"{"args":\#(args),"kind":"email.sort"}"#))
+        let clear = AwayDecision(try await sweep.waiting("i-3"), pocket: sweep.pocket, pause: .zero)
+        #expect(clear.content != nil)
+        #expect(!clear.canApprove)
+        #expect(clear.canTurnDown)
+        #expect(clear.limit?.contains("whose mail") == true)
+        let item = try await sweep.waiting("i-3")
+        await #expect(throws: PocketOutbox.Problem.unreadable) {
+            try await sweep.pocket.approve(item)
+        }
+        #expect(sweep.pocket.outbox.count == 0)
     }
 
     @Test("a forward waits for the email it passes on, and without that it can't be approved")

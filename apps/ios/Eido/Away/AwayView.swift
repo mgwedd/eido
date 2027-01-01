@@ -131,6 +131,7 @@ private extension View {
             .demoMark(away.isDemo)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
+            .solidBar()
     }
 }
 

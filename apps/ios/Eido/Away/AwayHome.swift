@@ -74,7 +74,7 @@ struct AwayHome: View {
         }
         .padding(.top, 4)
         .padding(.bottom, 8)
-        .background(.bar)
+        .background(Palette.background)
         .overlay(alignment: .top) { Rectangle().fill(Palette.border).frame(height: 1).accessibilityHidden(true) }
     }
 

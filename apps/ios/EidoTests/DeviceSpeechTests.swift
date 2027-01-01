@@ -73,12 +73,19 @@ struct DeviceSpeechTests {
         ]
         // The one thing that is called "write" and is none: the demo adds to its record, which is in memory.
         let inMemory = ["DemoAccess.swift", "DemoActivity.swift"]
+        // The one deliberate exception (ADR 0016): the sealed copy for when the Mac is away. These files keep it,
+        // and may use files and nothing else. PocketKey keeps its key in the keychain, which is called "write" too.
+        let keepsTheCopy = ["PocketStore.swift", "PocketOutbox.swift", "DemoIPhone.swift"]
+        let fileUse = forbidden[2...3]
         for file in files {
             var source = try String(contentsOf: file, encoding: .utf8)
             if inMemory.contains(file.lastPathComponent) {
                 source = source.replacingOccurrences(of: "world.activity.write(", with: "")
             }
-            for pattern in forbidden {
+            if file.lastPathComponent == "PocketKey.swift" {
+                source = source.replacingOccurrences(of: "item.write(kept)", with: "")
+            }
+            for pattern in forbidden where !(keepsTheCopy.contains(file.lastPathComponent) && fileUse.contains(pattern)) {
                 if let found = source.range(of: pattern, options: .regularExpression) {
                     Issue.record("\(file.lastPathComponent) uses \(source[found])")
                 }

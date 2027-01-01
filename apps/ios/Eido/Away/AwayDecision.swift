@@ -42,10 +42,12 @@ final class AwayDecision {
     }
 
     /// Whether there is anything here to approve. Without it only a no is left.
-    var isWhole: Bool { content != nil && facts?.held == nil && !needsMissingOriginal }
+    var isWhole: Bool { content != nil && facts?.held == nil && !needsMissingOriginal && !needsSenders }
 
     private var isForward: Bool { waiting.kind == "email.forward" }
     private var needsMissingOriginal: Bool { isForward && lacksOriginal }
+    /// Whose mail a clear-out takes is read from the Mac, and has to be on screen before it can be approved.
+    private var needsSenders: Bool { waiting.kind == "email.sort" }
 
     /// What a forward passes on has to be on screen before it can go.
     var waitsForOriginal: Bool { isForward && original == nil && !lacksOriginal }
@@ -57,6 +59,7 @@ final class AwayDecision {
     var limit: String? {
         guard step == .ready, !isWhole else { return nil }
         if waiting.kind == "confirm.field" { return "This is a value to confirm, which you do on your Mac." }
+        if needsSenders { return "Only your Mac can show whose mail this clears, so approve it there." }
         if content == nil { return "eido can't show all of this here. You can turn it down, or decide it on your Mac." }
         if needsMissingOriginal { return "The email it passes on is not in the copy, so approve it on your Mac." }
         // Why the gate held it stands with its other sentences.
