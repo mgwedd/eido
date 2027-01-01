@@ -151,17 +151,15 @@ private struct BillRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             let stacks = typeSize.isAccessibilitySize || needsRoom
-            let row = stacks
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 12))
             let side = stacks
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
-            row {
+            WordsAndSide(stacks: stacks) {
                 summary
+            } side: {
                 side {
                     amount
                     actions
                 }
-                .padding(.bottom, stacks ? 8 : 0)
             }
             if let problem { ProblemNote(text: problem).padding(.bottom, 8) }
             if isOpen { details }
