@@ -189,8 +189,8 @@ struct DayLine: View {
         } content: {
             opening(row.event) {
                 TitleAndTime(
-                    title: row.event.name, time: DayWords.time(row.event, in: interval, now: now, zone: model.zone),
-                    detail: size == .full ? DayWords.range(row.event, in: interval, zone: model.zone) : nil,
+                    title: row.event.name,
+                    time: DayWords.shown(row.event, whole: size == .full, in: interval, now: now, zone: model.zone),
                     isQuiet: isPast, waits: row.event.isProposed)
             }
             .accessibilityLabel(DayWords.spoken(row, in: interval, now: now, zone: model.zone))
