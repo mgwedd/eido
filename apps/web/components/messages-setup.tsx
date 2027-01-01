@@ -243,7 +243,7 @@ export function MessagesSetup({
           aria-busy={ask === "asking"}
           onClick={handlers.onAgain}
         >
-          Try again
+          Retry
         </Button>
       </div>
     )
