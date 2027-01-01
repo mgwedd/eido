@@ -72,6 +72,31 @@ export const CASES: FixtureCase[] = [
     pattern:
       /error\s+infra-uses-public-entry-points-only:\s+\S*infra\/bad-core-internals\.ts\b/,
   },
+  {
+    label: "core importing the relay (bad-relay-import.ts)",
+    pattern:
+      /error\s+relay-is-imported-by-nothing:\s+\S*packages\/core\/src\/bad-relay-import\.ts\b/,
+  },
+  {
+    label: "an app importing the relay by name (bad-relay-specifier.ts)",
+    pattern:
+      /error\s+relay-is-imported-by-nothing:\s+\S*apps\/web\/app\/bad-relay-specifier\.ts\b/,
+  },
+  {
+    label: "the relay importing a workspace package (bad-workspace-import.ts)",
+    pattern:
+      /error\s+relay-imports-no-workspace-package:\s+\S*packages\/relay\/src\/bad-workspace-import\.ts\b/,
+  },
+  {
+    label: "the gate importing express (bad-express-import.ts)",
+    pattern:
+      /error\s+gate-has-no-relay-server-libs:\s+\S*packages\/gate\/src\/bad-express-import\.ts\b/,
+  },
+  {
+    label: "the gate importing the MCP SDK (bad-mcp-sdk-import.ts)",
+    pattern:
+      /error\s+gate-has-no-relay-server-libs:\s+\S*packages\/gate\/src\/bad-mcp-sdk-import\.ts\b/,
+  },
 ]
 
 export interface FixtureVerdict {

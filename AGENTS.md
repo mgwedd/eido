@@ -14,6 +14,7 @@ packages/core          connectors, sync, index, context assembly, inference queu
 packages/ui            shadcn/ui components (presentational)
 packages/proton-drive  reads a shared Proton Drive folder, in a process the gate starts (ADR 0022)
 packages/proton-crypto the reading half of @protontech/crypto, for the Proton Drive SDK
+packages/relay         OAuth relay for Claude's connector, in its own container (has its own AGENTS.md)
 packages/eslint-config shared ESLint config
 packages/typescript-config shared tsconfig bases
 services/              Python services for later waves: placeholder
