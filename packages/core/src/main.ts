@@ -2444,6 +2444,7 @@ export function runDataPlane(config: DataPlaneConfig, env: Env): DataPlane {
               question: job.question,
               party: job.party,
               apart: job.apart,
+              mail: job.mail,
               rules: { layers: job.layers, ...ahead.words() },
             },
             {

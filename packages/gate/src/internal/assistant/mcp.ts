@@ -8,7 +8,7 @@ import { ArgumentError, isRecord } from "./args"
 import type { Args } from "./args"
 import { GROUP_BEGIN_MS } from "./group"
 import { readRequestKey, repeatedAnswer, withRequestKey } from "./request-key"
-import { advertisedDescription, RUN_WAIT_MS } from "./tools"
+import { advertisedDescription, advertisedSchema, RUN_WAIT_MS } from "./tools"
 import type { GroupCall } from "./types"
 import type {
   AssistantContext,
@@ -131,7 +131,7 @@ function descriptor(offer: AssistantOffer) {
     description: advertisedDescription(offer),
     inputSchema:
       tool.proposes === undefined
-        ? tool.inputSchema
+        ? advertisedSchema(offer)
         : withRequestKey(tool.inputSchema),
     annotations: {
       readOnlyHint: tool.readOnly,

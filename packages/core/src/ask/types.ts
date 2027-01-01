@@ -149,6 +149,13 @@ export interface AskAccess {
   /** The document the question is about: read first, whatever the search finds. */
   about?: string
   /**
+   * The question has its items already: no model writes a search plan, and nothing it writes can
+   * widen them.
+   */
+  plan?: SearchPlan
+  /** A fact about the items, told to the model. It is the same whatever was left out. */
+  note?: string
+  /**
    * The best `enough` documents for a plan's words and period, going by what this reader is given
    * of each, its date too, and by nothing else. Says nothing of what was left out.
    */
