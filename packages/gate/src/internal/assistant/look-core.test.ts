@@ -19,6 +19,7 @@ import type {
   GateMessagesPeople,
   MessagesMessage,
 } from "@eido/schemas"
+import { fakePeople } from "../stand-ins/reader.test-support"
 import { setup, signedAccess } from "../test-fixtures"
 import type { Setup } from "../test-fixtures"
 import { look } from "./look"
@@ -187,6 +188,53 @@ async function asked(
   if (result.outcome !== "ok") throw new Error(JSON.stringify(result))
   return result.value
 }
+/** A thread from this sender that the owner owes an answer to. */
+const owedThread = (thread: string, from: string, day: number) => ({
+  thread,
+  mails: [
+    {
+      from,
+      subject: `The ${thread}`,
+      body: `Can you answer about the ${thread}?`,
+      date: `2030-01-0${String(day)}T08:00:00.000Z`,
+    },
+  ],
+})
+
+/** What needs the owner (#1460): the owed mail, summed up, under these rules. */
+async function needsOwner(
+  threads: readonly ReturnType<typeof owedThread>[]
+): Promise<Record<string, unknown>[]> {
+  await toCore({ threads })
+  current?.cleanup()
+  const s = setup()
+  current = s
+  signedAccess(s.db, {
+    groups: [person("shut", "dov.pellam@example.invalid")],
+    lines: [
+      line("area:email", 30, ["people", "contact"]),
+      line("group:shut", 0),
+    ],
+  })
+  const context = contextOf(s, {
+    people: fakePeople(),
+    work: workOf((job) =>
+      toCore({
+        poll: {
+          jobs: [{ id: randomUUID(), job }],
+          access: workAccess(
+            context.access().layers,
+            sensitiveWords(s.policy.sensitivity)
+          ),
+        },
+      })
+    ),
+  })
+  const result = await look({ area: "email", owed: true }, context)
+  if (result.outcome !== "ok") throw new Error(JSON.stringify(result))
+  return itemsOf(result.value)
+}
+
 const itemsOf = (answer: Record<string, unknown>) =>
   answer["items"] as Record<string, unknown>[]
 
@@ -305,5 +353,25 @@ describe("what the owner hides", () => {
     expect(itemsOf(await asked(rules, { about: "vane" }))).toMatchObject([
       { who: "Tobin Vane", text: "Tobin Vane: lunch was good" },
     ])
+  })
+})
+
+describe("what needs the owner", () => {
+  it("is the owed mail summed up, with a stand-in for a hidden sender and no trace of a closed one", async () => {
+    const roof = owedThread("roof", "Cleo Varn", 8)
+    const boat = owedThread("boat", "Dov Pellam", 9)
+    const without = await needsOwner([roof])
+    expect(without).toEqual([
+      expect.objectContaining({
+        who: "[Person KQR13]",
+        about: "The roof",
+        text: "A short account of it.",
+      }),
+    ])
+    const withClosed = await needsOwner([roof, boat])
+    expect(withClosed).toEqual(without)
+    expect(JSON.stringify(withClosed)).not.toMatch(
+      /cleo|varn|dov|pellam|boat/iu
+    )
   })
 })

@@ -419,7 +419,12 @@ async function run(
 ): Promise<AskResult> {
   const { db } = deps
   const { client } = job
-  const planned = routed ?? (await planStep(question, deps, client))
+  const fixed = deps.access?.plan
+  const planned =
+    routed ??
+    (fixed === undefined
+      ? await planStep(question, deps, client)
+      : { plan: fixed, truncated: false })
   if ("refused" in planned) return planned.refused
   const { plan, truncated: truncatedPlan } = planned
   await whenFresh(deps)
@@ -486,6 +491,10 @@ async function run(
   const about = hits.some((hit) => hit.sha256 === access?.about)
     ? access?.about
     : undefined
+  const accessFacts = [
+    ...(about === undefined ? [] : [ABOUT_FACT]),
+    ...(access?.note === undefined ? [] : [access.note]),
+  ]
   const contextHeaderParts: PromptPart[] = [
     `${factsText(
       plan,
@@ -493,7 +502,7 @@ async function run(
       searched,
       Number.MAX_SAFE_INTEGER,
       Number.MAX_SAFE_INTEGER,
-      zoomable ? ZOOM_FACTS_RESERVE : about === undefined ? [] : [ABOUT_FACT]
+      zoomable ? ZOOM_FACTS_RESERVE : accessFacts
     )}\n\nMessages:\n`,
     ...answerQuestion(question, deps, block),
   ]
@@ -708,7 +717,7 @@ async function run(
         })
   const extraFacts = [
     ...(zoomed === undefined || "refused" in zoomed ? [] : zoomed.facts),
-    ...(about === undefined ? [] : [ABOUT_FACT]),
+    ...accessFacts,
   ]
   const summaryParts =
     zoomed === undefined || "refused" in zoomed ? [] : zoomed.summaryParts

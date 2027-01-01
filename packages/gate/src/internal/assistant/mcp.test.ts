@@ -380,6 +380,37 @@ describe("local answers", () => {
     expect(loggedText(db)).not.toContain("paste the last mail")
   })
 
+  it("offers the mail scope only while email is open to a summary, and logs none of it", async () => {
+    const schema = async (s: ReturnType<typeof server>["server"]) => {
+      const tools = result(await s.handle(request(1, "tools/list")))["tools"]
+      if (!Array.isArray(tools)) throw new Error("no tools")
+      const tool = tools.find(
+        (one: { name: unknown }) => one.name === "ask_local"
+      ) as { inputSchema: { properties: Record<string, unknown> } }
+      return Object.keys(tool.inputSchema.properties)
+    }
+    const { server: s, db } = server(["status", "answers"], { work })
+    expect(await schema(s)).toEqual(["question", "mail"])
+    await call(s, 2, { question, mail: { about: "riverside" } })
+    expect(auditRows(db).at(-1)).toMatchObject({
+      action: "assistant.tool_call.ok",
+      target: "ask_local",
+    })
+    expect(loggedText(db)).not.toContain("riverside")
+    // Documents stay open, email only in part.
+    signedAccess(db, {
+      lines: [
+        { party: "claude", thing: "area:docs", see: 100, hide: [] },
+        { party: "claude", thing: "area:email", see: 29, hide: [] },
+      ],
+    })
+    expect(await schema(s)).toEqual(["question"])
+    expect(
+      JSON.stringify(await call(s, 3, { question, mail: { days: 3 } }))
+    ).toContain("unexpected argument mail")
+    expect(asked).toHaveLength(1)
+  })
+
   // Every reason reads the same to the remote client, so the reply tells it nothing about what
   // is on the Mac; only the local audit row says which one it was.
   it.each([
