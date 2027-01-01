@@ -21,8 +21,13 @@ within() {
   kill -KILL "$asked" 2>/dev/null || true
   return 1
 }
+# GitHub cuts a step by ending the step's shell. This script hears nothing of that and runs on, beside the
+# steps that follow, whose simulator is not its to shut down.
+step=$PPID
+cut() { ! kill -0 "$step" 2>/dev/null; }
 # Starts over with a fresh one, which the next tests need as much as these.
 restart() {
+  ! cut || return 0
   within 60 xcrun simctl shutdown all || killall -KILL com.apple.CoreSimulator.CoreSimulatorService || true
 }
 
@@ -128,6 +133,10 @@ run=$!
 set +m
 
 while kill -0 "$run" 2>/dev/null; do
+  if cut; then
+    stop
+    exit 1
+  fi
   if ((SECONDS > minutes * 60)); then
     echo "error: $name did not end within $minutes minutes"
     tell || true
