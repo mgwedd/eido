@@ -10,14 +10,27 @@ import {
   summaryCap,
   validateGateAssistantAskAnswer,
   validateGateAssistantWorkFailure,
+  widest,
 } from "@eido/schemas"
-import type { AccessHide, GateAssistantAskAnswer } from "@eido/schemas"
+import type {
+  AccessHide,
+  GateAssistantAskAnswer,
+  GateAssistantMailScope,
+} from "@eido/schemas"
 import { containsAddress, normalizeText } from "../address"
 import { isDeterministicSensitive, sensitiveWords } from "../sensitivity"
 import type { SensitivityConfig } from "../sensitivity"
 import { decideItem } from "../decisions/places"
 import { choiceInForce } from "../messages/scope"
-import { onlyKeys, requiredText } from "./args"
+import {
+  ArgumentError,
+  isRecord,
+  onlyKeys,
+  optionalBoolean,
+  optionalInteger,
+  optionalText,
+  requiredText,
+} from "./args"
 import type { Args } from "./args"
 import { ownApart } from "./own"
 import { peopleOn } from "./people"
@@ -39,8 +52,43 @@ import { WorkUnavailable } from "./work"
 // client, so the outcome tells it nothing about what is on the Mac; the reason goes only to the
 // local audit. The rate limit is the tool's `perHour`, applied in mcp.ts. Core fences the question
 // as untrusted material in every prompt.
+//
+// `mail` narrows a question to some of the mails (#1460), for an overview of many of them. It is
+// offered, and taken, only while the rules open email to a summary. The scope comes from the
+// argument alone, core answers over it and nothing else, and every check above applies as it is.
 
 export const QUESTION_MAX = 1000
+const ABOUT_MAX = 200
+const MOST_DAYS = 365
+/** How much of an email the rules must open for the mail scope: a summary. */
+const SUMMARY_FROM = 30
+export const MAIL_SCOPE_SCHEMA = {
+  type: "object",
+  description:
+    "Answer over these emails only, for example for an overview of many of them. Give at least one of the three.",
+  properties: {
+    about: {
+      type: "string",
+      minLength: 1,
+      maxLength: ABOUT_MAX,
+      description: "Words that each email holds, such as a subject or a name",
+    },
+    days: {
+      type: "integer",
+      minimum: 1,
+      maximum: MOST_DAYS,
+      default: 30,
+      description:
+        "How far back. It makes no difference where the owner hides dates from you",
+    },
+    owed: {
+      type: "boolean",
+      description: "Only emails someone still waits for the owner's reply to",
+    },
+  },
+  minProperties: 1,
+  additionalProperties: false,
+}
 /**
  * UTF-8 bytes of answer text the gate passes on. An answer to a question is a few sentences;
  * one longer than this is more likely copied material than an answer.
@@ -162,13 +210,46 @@ export function cutToWords(text: string, most: number | undefined): string {
     : text.slice(0, most).replace(/[\uD800-\uDBFF]$/u, "")
 }
 
+/** The mail scope of a call, each of its keys read and bounded; undefined without one. */
+function mailScope(
+  args: Args,
+  { access, party }: AssistantContext
+): GateAssistantMailScope | undefined {
+  const value = args["mail"]
+  // While it is not offered, it is an argument there is none of.
+  if (
+    value === undefined ||
+    widest(access().layers, "email", party).see < SUMMARY_FROM
+  ) {
+    onlyKeys(args, ["question"])
+    return undefined
+  }
+  onlyKeys(args, ["question", "mail"])
+  if (!isRecord(value) || Object.keys(value).length === 0)
+    throw new ArgumentError("mail must hold about, days or owed")
+  onlyKeys(value, ["about", "days", "owed"])
+  const about = optionalText(value, "about", {
+    min: 1,
+    max: ABOUT_MAX,
+    pattern: /\S/,
+    hint: "a few words",
+  })
+  const days = optionalInteger(value, "days", 1, MOST_DAYS)
+  const owed = optionalBoolean(value, "owed")
+  return {
+    ...(about === undefined ? {} : { about }),
+    ...(days === undefined ? {} : { days }),
+    ...(owed === undefined ? {} : { owed }),
+  }
+}
+
 export async function askLocal(
   args: Args,
   context: AssistantContext
 ): Promise<AskLocalResult> {
   const { party, work } = context
   const { sensitivity } = context.policy
-  onlyKeys(args, ["question"])
+  const mail = mailScope(args, context)
   const question = requiredText(args, "question", {
     min: 1,
     max: QUESTION_MAX,
@@ -190,6 +271,7 @@ export async function askLocal(
         party,
         layers,
         ...(apart === undefined ? {} : { apart }),
+        ...(mail === undefined ? {} : { mail }),
       },
       { timeoutMs: ASK_TIMEOUT_MS }
     )
@@ -217,7 +299,9 @@ export async function askLocal(
   const closed =
     used.some(({ area }) => area === "texts") &&
     (chosen === undefined || choiceInForce(context.db) !== chosen)
-  const sources = closed ? "not_open" : sourcesProblem(context, used)
+  // A question over mails is answered from mails.
+  const beyond = mail !== undefined && used.some(({ area }) => area !== "email")
+  const sources = closed || beyond ? "not_open" : sourcesProblem(context, used)
   if (typeof sources === "string")
     return { outcome: "withheld", reason: sources }
   const { cap, hide } = sources
