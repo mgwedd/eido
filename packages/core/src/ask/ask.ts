@@ -100,6 +100,7 @@ import {
 } from "./memories"
 import { smallTalkTopic } from "./small-talk"
 import { proposeTurn } from "./propose"
+import { asksForRoutine, routineResult } from "./routine"
 import { queueWith } from "./queue"
 import { readArea, readTurn } from "./read"
 import { createProvisionalStream } from "./stream"
@@ -340,16 +341,13 @@ function withoutMemory(deps: AskDeps): AskDeps {
 /**
  * The turn's memories, or undefined when the reader may not have them: a remote assistant, a
  * reader the access rules open documents to, or the assistant role. A spoken turn of the owner's
- * that is read-only runs as the assistant role, and is still theirs.
+ * that is read-only runs as the assistant role, and is still theirs. So is a routine's question.
  */
 function memoryOf(deps: AskDeps): AskMemory | undefined {
   const { memory } = deps
-  if (
-    memory === undefined ||
-    deps.fenceQuestion === true ||
-    deps.access !== undefined
-  )
-    return undefined
+  if (memory === undefined || deps.fenceQuestion === true) return undefined
+  if (memory.routine === true) return memory
+  if (deps.access !== undefined) return undefined
   return memory.spoken === true || deps.settings?.role === "owner"
     ? memory
     : undefined
@@ -409,6 +407,9 @@ async function planStep(
 function whenFresh(deps: AskDeps): Promise<void> {
   return untilAborted(deps.freshened?.() ?? Promise.resolve(), deps.signal)
 }
+
+/** What tells the model which document a question is about. */
+const ABOUT_FACT = "The question is about the message tagged [M1]."
 
 async function run(
   question: string,
@@ -482,6 +483,9 @@ async function run(
     collectionId !== undefined ||
     access !== undefined
   const zoomable = !focused && deps.digest !== undefined
+  const about = hits.some((hit) => hit.sha256 === access?.about)
+    ? access?.about
+    : undefined
   const contextHeaderParts: PromptPart[] = [
     `${factsText(
       plan,
@@ -489,7 +493,7 @@ async function run(
       searched,
       Number.MAX_SAFE_INTEGER,
       Number.MAX_SAFE_INTEGER,
-      zoomable ? ZOOM_FACTS_RESERVE : []
+      zoomable ? ZOOM_FACTS_RESERVE : about === undefined ? [] : [ABOUT_FACT]
     )}\n\nMessages:\n`,
     ...answerQuestion(question, deps, block),
   ]
@@ -696,12 +700,16 @@ async function run(
                   terms,
                   searchScores: new Map(hits.map((h) => [h.sha256, h.score])),
                   ...(opened === undefined ? {} : { views: opened.views }),
+                  ...(about === undefined ? {} : { about }),
                 },
               }
             : {}),
+          ...(deps.store === undefined ? {} : { store: deps.store }),
         })
-  const zoomFacts =
-    zoomed === undefined || "refused" in zoomed ? [] : zoomed.facts
+  const extraFacts = [
+    ...(zoomed === undefined || "refused" in zoomed ? [] : zoomed.facts),
+    ...(about === undefined ? [] : [ABOUT_FACT]),
+  ]
   const summaryParts =
     zoomed === undefined || "refused" in zoomed ? [] : zoomed.summaryParts
   if ("refused" in pack)
@@ -721,7 +729,7 @@ async function run(
     searched,
     readInFull,
     readPartially,
-    zoomFacts
+    extraFacts
   )
 
   const outside = await openOutside?.(sourcesOf(db, pack.members), terms)
@@ -933,7 +941,7 @@ async function capture(
   deps: AskDeps,
   memory: AskMemory
 ): Promise<Captured | "forget" | undefined> {
-  if (memory.spoken === true) return undefined
+  if (memory.spoken === true || memory.routine === true) return undefined
   if (asksToForget(question, memory.known())) return "forget"
   if (memory.remember === undefined) return askedUntyped(question, memoryText)
   // A request to set a password or a key is answered by code and never reaches the model.
@@ -949,14 +957,28 @@ async function capture(
   return captured
 }
 
-function answerTurn(question: string, deps: AskDeps): Promise<AskResult> {
+async function answerTurn(question: string, deps: AskDeps): Promise<AskResult> {
   // A remote assistant's question is always a search: no notes lookup, settings or routing. It
   // waits behind the owner's foreground work, not beside it.
   if (deps.fenceQuestion === true)
     return withJob(deps.queue, "assistant", (job) => run(question, deps, job))
+  const routine = deps.routing?.routine
+  // Before the checks below, since the words of a routine can be about anything. A sentence that
+  // names a secret may hold it, and a routine keeps its words for good, so it is none.
+  if (
+    routine !== undefined &&
+    deps.settings?.role === "owner" &&
+    asksForRoutine(question) &&
+    secretTurn(question) === null
+  ) {
+    const draft = await routine(question, deps.signal)
+    if (draft.routine !== undefined) return routineResult(draft)
+  }
   const { memory } = deps
   if (
     memory !== undefined &&
+    // A question about one document is answered from it.
+    deps.access?.about === undefined &&
     asksAboutMemories(question) &&
     memory.known().memories.length > 0
   )
@@ -969,7 +991,7 @@ function answerTurn(question: string, deps: AskDeps): Promise<AskResult> {
   if (settings !== undefined && isSettingsQuestion(question)) {
     // Answered by code, so it neither waits for the model nor stops a job that uses it.
     const secret = secretTurn(question)
-    if (secret !== null) return Promise.resolve(secret)
+    if (secret !== null) return secret
     return deps.queue.run("foreground", (client) =>
       askSettings(question, settings, client)
     )

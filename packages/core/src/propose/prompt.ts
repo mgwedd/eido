@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { INTENT_PROMPT_TEXT, INTENT_RESULT_JSON_SCHEMA } from "@eido/schemas"
 import type { Intent, JsonSchema } from "@eido/schemas"
-import { localDateTime } from "../brief/local-time"
+import { localDateTime } from "@eido/schemas"
 import { COMPACTION_LEGEND } from "../context/compact"
 import {
   APPLE_EVENT_CREATE_KIND,
@@ -15,12 +15,15 @@ import type { ContextPack } from "../context/pack-store"
 import { MATERIAL_RULES } from "../inference/fence"
 import type { PromptPart } from "../inference/fence"
 import type { InferenceRequest } from "../inference/types"
+import { connectorMessageId } from "../connectors/mail/source-ref"
 
 /** A pack member the model may name in an intent: the connector's message id and the raw message hash. */
 export interface ReferableMessage {
   tag: string
   messageId: string
   messageSha256: string
+  /** Another mail had this id first, so the id alone does not name this one. */
+  shared?: true
 }
 
 /** One reason a reply was refused: a code and a field path, never a value. */
@@ -119,11 +122,14 @@ export function referableMessages(
   return pack.members.flatMap((member) => {
     const found = row.get(member.sha256)
     if (found === undefined || found["attachment_of"] !== null) return []
+    const sourceRef = String(found["source_ref"])
+    const messageId = connectorMessageId(sourceRef, member.sha256)
     return [
       {
         tag: member.tag,
-        messageId: String(found["source_ref"]),
+        messageId,
         messageSha256: member.sha256,
+        ...(messageId === sourceRef ? {} : { shared: true as const }),
       },
     ]
   })

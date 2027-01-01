@@ -19,6 +19,7 @@ export const THING_CODE: Readonly<
   chats: () => import("@/components/things/chats"),
   inbox: () => import("@/components/things/inbox"),
   access: () => import("@/components/things/access"),
+  routines: () => import("@/components/things/routines"),
   clean: () => import("@/components/clean/clean-card"),
   names: () => import("@/components/names/names-card"),
   connections: () => import("@/components/things/connections"),

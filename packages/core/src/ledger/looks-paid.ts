@@ -150,11 +150,11 @@ const day = (value: unknown): string | null => {
 }
 
 /**
- * Every bill with an amount: an obligation that is no reply to send or wait for, and is not
+ * Every bill with an amount, or those of `ids`: an obligation that is no reply to send or wait for, and is not
  * dismissed. A document can hold several, each with an extraction of its own, so a bill's amount is
  * that of the newest extraction with the bill's own action, party and place in the text.
  */
-function readBills(db: DatabaseSync): Bill[] {
+function readBills(db: DatabaseSync, ids?: readonly number[]): Bill[] {
   const rows = db
     .prepare(
       `SELECT o.id, o.entity_id, o.status, o.party, o.due_at, t.occurred_at, d.ingested_at,
@@ -168,12 +168,13 @@ function readBills(db: DatabaseSync): Bill[] {
        JOIN documents d ON d.sha256 = o.doc_id
        LEFT JOIN document_text t ON t.sha256 = o.doc_id
        WHERE o.status <> 'dismissed' AND o.direction IS NULL
+         ${ids === undefined ? "" : "AND o.id IN (SELECT value FROM json_each(?))"}
          AND json_extract(e.fields_json, '$.amount.status') = 'parsed'
          AND json_type(e.fields_json, '$.amount.value.amount_minor') = 'integer'
          AND json_type(e.fields_json, '$.amount.value.currency') = 'text'
        ORDER BY o.id, own DESC, e.id DESC`
     )
-    .all()
+    .all(...(ids === undefined ? [] : [JSON.stringify(ids)]))
   const bills = new Map<number, Bill>()
   for (const row of rows) {
     const id = Number(row["id"])
@@ -211,10 +212,9 @@ export function billAmounts(
   db: DatabaseSync,
   ids: readonly number[]
 ): Map<number, Bill["amounts"][number]> {
-  const asked = new Set(ids)
   return new Map(
-    readBills(db).flatMap(({ id, exact, amounts: [amount] }) =>
-      exact && amount !== undefined && amount.minor > 0 && asked.has(id)
+    readBills(db, ids).flatMap(({ id, exact, amounts: [amount] }) =>
+      exact && amount !== undefined && amount.minor > 0
         ? [[id, amount] as const]
         : []
     )

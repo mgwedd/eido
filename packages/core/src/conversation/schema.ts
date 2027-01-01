@@ -134,7 +134,7 @@ CREATE TABLE ask_leanings_reset (
 `
 
 // Turns that said a memory the owner has since deleted or changed, or were written with it (ADR
-// 0026). The transcript keeps them, since it is the owner's own record; no prompt, digest or chat
+// 0027). The transcript keeps them, since it is the owner's own record; no prompt, digest or chat
 // search uses one again. There is no foreign key: a memory can go while the answer written with it
 // is still on its way to the transcript, and that answer must be left out from its first moment.
 export const CONVERSATION_LEFT_OUT_SQL = `

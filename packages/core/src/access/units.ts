@@ -1369,15 +1369,22 @@ export function createUnitReader(
     },
     says,
     passwordsOf(unit) {
-      if (unit.ref.kind === "transaction") return []
-      if (unit.ref.kind === "texts")
-        return passwordsAround(unit.ref.chat, unit.ref.day)
-      if (unit.ref.kind === "memory") {
-        const text = string(memoryRow(unit.ref.memory)?.["text"])
-        return text === undefined ? [] : secretsOf([{ text }])
-      }
-      const row = liveDocument(unit.ref.sha256)
-      return row === undefined ? [] : passwordsWith(row)
+      const { ref } = unit
+      return (
+        at<readonly string[]>(ref, {
+          document: passwordsWith,
+          // One text is read with its days too: the one before it often says that it is a password.
+          texts: (chat, day) => [
+            ...(ref.kind === "document" ? passwordsIn(ref.sha256) : []),
+            ...passwordsAround(chat, day),
+          ],
+          transaction: () => [],
+          memory: (row) => {
+            const text = string(row["text"])
+            return text === undefined ? [] : secretsOf([{ text }])
+          },
+        }) ?? []
+      )
     },
   }
 }

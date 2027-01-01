@@ -26,6 +26,7 @@ export {
   createMessagesClient,
   createAppleClient,
   createSettingsClient,
+  createRoutineClient,
 } from "./internal/client"
 export type {
   AuditClient,
@@ -40,6 +41,7 @@ export type {
   MessagesClient,
   AppleClient,
   SettingsClient,
+  RoutineClient,
 } from "./internal/client"
 export { createAssistantWorkClient } from "./internal/work-client"
 export type {

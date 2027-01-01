@@ -1,4 +1,4 @@
-import { localParts } from "./local-time"
+import { localParts } from "@eido/schemas"
 import type { ReplyDirection } from "../index/counterparty"
 import type { BriefMoreKind } from "./types"
 

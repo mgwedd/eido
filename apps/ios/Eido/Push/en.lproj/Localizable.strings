@@ -3,4 +3,6 @@
 "recovery_started" = "A recovery started on your Eido";
 "execution_not_run" = "An action did not run";
 "connector_stopped" = "A connector stopped and needs you";
+"routine_result" = "A routine has something to show you";
+"routine_not_run" = "A routine did not do everything it should";
 "many_changes" = "Many changes were made in the last few minutes";

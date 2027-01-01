@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { INTENT_KINDS, KIND_LIFETIME, isLapseReason, lapseOf } from "./index"
+import {
+  INTENT_KINDS,
+  KIND_LIFETIME,
+  LAPSE_REASONS,
+  isFinalLapse,
+  isLapseReason,
+  lapseOf,
+} from "./index"
 import type { Intent } from "./index"
 
 const DAY = 86_400_000
@@ -97,4 +104,12 @@ describe("isLapseReason", () => {
     for (const other of ["toString", "closed", null, undefined])
       expect(isLapseReason(other)).toBe(false)
   })
+})
+
+it("only what still has a use can be put up again", () => {
+  expect(
+    Object.keys(LAPSE_REASONS).filter(
+      (reason) => isLapseReason(reason) && isFinalLapse(reason)
+    )
+  ).toEqual(["lapsed_event_began", "lapsed_replaced", "lapsed_routine_changed"])
 })

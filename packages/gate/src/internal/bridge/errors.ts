@@ -7,6 +7,7 @@ export type BridgeErrorCode =
   | "handshake_failed"
   | "auth_failed"
   | "not_found"
+  | "id_shared"
   | "unsupported"
   | "bridge_error"
   | "busy"

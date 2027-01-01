@@ -130,6 +130,20 @@ describe("pendingLabel", () => {
     )
   })
 
+  test("names the routine it is from, also where the gate wrote the second line", () => {
+    const routine = { id: "plants", name: "Water the plants" }
+    expect(pendingLabel({ ...complete, routine }, now, new Map()).detail).toBe(
+      "From your routine Water the plants · Waiting 2 h"
+    )
+    expect(
+      pendingLabel(
+        { ...complete, routine, title: "Ferns", subtitle: "71% sure" },
+        now,
+        new Map()
+      ).detail
+    ).toBe("71% sure · From your routine Water the plants")
+  })
+
   test("a text says who it goes to, as the gate wrote it", () => {
     const subtitle = "\u2068דנה\u2069 (+15555550101)"
     expect(

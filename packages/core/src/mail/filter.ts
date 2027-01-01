@@ -1,6 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite"
 import { MESSAGES_CONNECTOR } from "../connectors/messages/sync"
-import { addDays, localParts } from "../brief/local-time"
+import { addDays, localParts } from "@eido/schemas"
 import { normalize, tokenize } from "../index/text"
 import { firstInstantOf } from "../triage/day"
 

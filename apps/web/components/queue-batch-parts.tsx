@@ -12,6 +12,7 @@ import { Button } from "@eido/ui/components/button"
 import { Checkbox } from "@eido/ui/components/checkbox"
 import { AskedBy, WhyItWaits } from "@/components/approval-parts"
 import { Exact, ExactTitle } from "@/components/exact"
+import { FromRoutine } from "@/components/from-routine"
 import { ApprovalBody } from "@/components/queue-bodies"
 import { useOpenThing } from "@/components/things/context"
 import { Dot, ThingRow, ThingRows } from "@/components/things/marks"
@@ -168,6 +169,9 @@ export function ReviewedItem({
         {changed ? (
           <OutcomeLine>Changed. This is how it is now.</OutcomeLine>
         ) : null}
+        {prepared.routine === undefined ? null : (
+          <FromRoutine routine={prepared.routine} now={now} />
+        )}
         {settled ? <p className="text-sm">{settled}</p> : null}
         <ApprovalBody intent={prepared} />
         <WhyItWaits of={prepared} />

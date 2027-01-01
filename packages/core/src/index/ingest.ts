@@ -35,6 +35,8 @@ export interface IndexedDocument {
     listUnsubscribe: boolean
     autoSubmitted?: string
     precedence?: string
+    /** SHA-256 of what the mail says and brings, to know it again when other headers are on it. */
+    contentHash?: string
     /** Whether the mail held characters that hide text, which its stored text does not. */
     hiddenText?: boolean
   }
@@ -91,12 +93,13 @@ function storeMailMetadata(db: DatabaseSync, doc: IndexedDocument): void {
   }
   if (doc.mailFacts !== undefined) {
     db.prepare(
-      "INSERT OR IGNORE INTO mail_message_facts (sha256, list_unsubscribe, auto_submitted, precedence, hidden_text) VALUES (?, ?, ?, ?, ?)"
+      "INSERT OR IGNORE INTO mail_message_facts (sha256, list_unsubscribe, auto_submitted, precedence, content_hash, hidden_text) VALUES (?, ?, ?, ?, ?, ?)"
     ).run(
       doc.sha256,
       doc.mailFacts.listUnsubscribe ? 1 : 0,
       doc.mailFacts.autoSubmitted ?? null,
       doc.mailFacts.precedence ?? null,
+      doc.mailFacts.contentHash ?? null,
       doc.mailFacts.hiddenText === undefined
         ? null
         : Number(doc.mailFacts.hiddenText)

@@ -282,6 +282,26 @@ describe("APNs fan-out of the push events", () => {
     }
   })
 
+  it("sends a routine's alert as a category of its own", async () => {
+    const s = setup()
+    registerApnsToken(s.db, device(s.db, "dev-a"), newToken())
+    const apns = scripted(() => answered(200))
+    const notifier = notifierFor(s, apns.sender, { time: 5_000 })
+    try {
+      await notifier.notifyRoutine("not_run")
+      expect(parsed(apns.calls[0]?.payload ?? "")).toMatchObject({
+        aps: { alert: { "loc-key": "routine_not_run" } },
+        category: "routine_not_run",
+      })
+      expect(auditRows(s.db).at(-1)?.action).toBe(
+        "push.apns_routine_not_run_sent.200"
+      )
+    } finally {
+      notifier.close()
+      s.cleanup()
+    }
+  })
+
   it("sends many changes as their own category, with the id of the run and no more", async () => {
     const s = setup()
     registerApnsToken(s.db, device(s.db, "dev-a"), newToken())

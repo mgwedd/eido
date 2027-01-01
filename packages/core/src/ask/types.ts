@@ -5,6 +5,7 @@ import type {
   AskFound,
   AskReader,
   CoreApiAskResponse,
+  CoreApiRoutineDraft,
 } from "@eido/schemas"
 import type { Period, SearchHit } from "../index/search"
 import type { InferenceQueue } from "../inference/queue"
@@ -65,6 +66,12 @@ export interface AskMemory extends ChatMemories {
    * role and still reads them, and none saves one.
    */
   spoken?: true
+  /**
+   * Set by a routine's question alone. It is the owner's own sentence, so it reads them, though
+   * what it may draw on is handed to it, and it saves and forgets none: only what the owner types
+   * in the chat counts.
+   */
+  routine?: true
   /** The owner's message without what it only asks to be kept (`Captured`). */
   rest?: string
 }
@@ -116,6 +123,12 @@ export interface AskRoutingDeps {
    */
   propose?: AskProposer
   /**
+   * The routine that the owner's sentence comes to (ADR 0028), for the card in the chat; nothing is
+   * saved. Asked only for an owner's sentence that may ask for one (`asksForRoutine`), before the
+   * routing. Unset, or when the sentence says none, the turn is routed as any other.
+   */
+  routine?: (text: string, signal?: AbortSignal) => Promise<CoreApiRoutineDraft>
+  /**
    * The conversation so far, for the router only (#1293): recent raw turns and the stored digest.
    * It goes into the local `ask.route` call and nowhere else. Read when the prompt is built, since
    * the owner may have a turn left out meanwhile.
@@ -126,10 +139,15 @@ export interface AskRoutingDeps {
 /** One open document as the model may read it for a reader outside the Mac (ADR 0023). */
 export type SourceView = EntryView
 
-/** What a question from outside the Mac may draw on (ADR 0023). */
+/**
+ * What a question may draw on when it is not the whole index as it is: one from outside the Mac
+ * (ADR 0023), or one of the owner's routines, which reads no password (ADR 0028).
+ */
 export interface AskAccess {
   /** The document sources open to this reader at all. */
   sources: readonly string[]
+  /** The document the question is about: read first, whatever the search finds. */
+  about?: string
   /**
    * The best `enough` documents for a plan's words and period, going by what this reader is given
    * of each, its date too, and by nothing else. Says nothing of what was left out.
@@ -339,11 +357,13 @@ export interface AskDeps {
    */
   onMaterial?: (text: string, documents: readonly string[]) => void
   /**
-   * Set for a question from outside the Mac: only documents this opens are searched, read, counted
-   * or cited. The pack is then always focused, since the broad one pulls in documents around a
-   * hit, and no digest is read, since a digest mixes a whole thread.
+   * Set for a question from outside the Mac or from a routine: only documents this opens are
+   * searched, read, counted or cited. The pack is then always focused, since the broad one pulls
+   * in documents around a hit, and no digest is read, since a digest mixes a whole thread.
    */
   access?: AskAccess
+  /** False for a try with `access`: no record of what was read is kept. */
+  store?: boolean
   /**
    * The collection this conversation is bound to (#1303). Set, the search, its counts and the
    * citations cover only the collection's live members, and the direct notes lookup is skipped.

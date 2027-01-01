@@ -169,6 +169,11 @@ import {
   sortUndo,
 } from "./mail-sort/routes"
 import type { PhoneState } from "./phone/types"
+import {
+  declineRoutineRoute,
+  getRoutines,
+  saveRoutinesRoute,
+} from "./routines/routes"
 
 // The phone listener (#85): what the PWA calls, through `tailscale serve`, to sign in with its
 // passkey and to list, prepare, edit and decide approvals. It answers only the Host headers it
@@ -307,6 +312,10 @@ export const PHONE_ROUTES = [
   // Ending what an assistant hears only takes access away.
   { method: "POST", path: "/assistant/listening/stop", tier: "session" },
   { method: "POST", path: "/control/narrow", tier: "session" },
+  // A routine opens nothing, so "/routines/save" takes the session alone (ADR 0028).
+  { method: "GET", path: "/routines", tier: "session" },
+  { method: "POST", path: "/routines/save", tier: "session" },
+  { method: "POST", path: "/routines/suggestions/decline", tier: "session" },
   { method: "POST", path: "/stand-ins/find", tier: "session" },
   { method: "POST", path: "/stand-ins/reset", tier: "session" },
   { method: "GET", path: "/pass", tier: "session" },
@@ -633,6 +642,12 @@ function route(
       return stopListeningRoute(request, state, now)
     case "/control/narrow":
       return narrowRoute(request, state)
+    case "/routines":
+      return getRoutines(state)
+    case "/routines/save":
+      return saveRoutinesRoute(request, state)
+    case "/routines/suggestions/decline":
+      return declineRoutineRoute(request, state)
     // Who is hidden behind each stand-in (ADR 0025), and starting over.
     case "/stand-ins/find":
       return findStandInsRoute(request, state)

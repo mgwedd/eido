@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
+import type { AssistantSurface } from "@eido/schemas"
 import type { KnownPerson } from "@eido/schemas"
 import type { AccessState } from "../access/layers"
 import type { StepRules } from "../decisions/places"
@@ -42,6 +43,8 @@ export type AssistantContext = {
   execute?: (id: string) => Promise<unknown>
   /** The accounts an email can be sent from now; absent, none can. */
   mailSenders?: () => Promise<readonly MailSender[]>
+  /** The Mac-local ceiling (EIDO_ASSISTANT_SURFACES); absent, nothing is held back by it. */
+  surfaces?: readonly AssistantSurface[]
   /**
    * The people hidden from this party and what stands for them (ADR 0025). Absent while the table
    * cannot be read: hidden people are then only hidden, and no stand-in is accepted.

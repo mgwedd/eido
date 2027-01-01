@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import { daysBetween, localParts } from "../brief/local-time"
+import { daysBetween, localParts } from "@eido/schemas"
 import { writeQueueFor } from "../db/write-queue"
 import { validateTriageConfig } from "./config"
 import type { TriageConfig } from "./config"

@@ -44,6 +44,7 @@ import {
   owner,
 } from "./fixtures/profile"
 import { batchPrepared, batchQueue } from "./fixtures/queue-batch"
+import { routineRuns, routinesView } from "./fixtures/routines"
 import {
   activePasskey,
   backupFresh,
@@ -212,6 +213,8 @@ const ANSWERS: Answers = {
     }))
   ),
   "/api/core/access/try": tryAnswer(),
+  "/api/gate/routines": routinesView(),
+  "/api/core/routines": routineRuns,
   "/api/core/profile": { profile: owner },
   "/api/core/entity-assignments": {
     assignments: [gmailToPersonal, calendarToRental],
@@ -301,6 +304,7 @@ const SHOWS: Readonly<
   chats: { shows: "Main chat" },
   inbox: { shows: "4,812 to clear", full: "People" },
   access: { shows: "Main dial" },
+  routines: { shows: "Note to the landlord" },
   clean: { shows: "Find the details" },
   names: { shows: "[Person KQR0]" },
   connections: { shows: "of 10 connected" },

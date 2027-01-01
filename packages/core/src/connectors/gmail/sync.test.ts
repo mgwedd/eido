@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import type { DatabaseSync } from "node:sqlite"
 import { beforeEach, describe, expect, test } from "vitest"
+import { vouchedReader } from "../../access/senders"
 import { getCursor, search } from "../../index/index"
 import { openDataDb } from "../../ledger/db"
 import { createProfileStore } from "../../profile/store"
@@ -704,5 +705,99 @@ describe("entity at ingestion", () => {
     expect(gmail.requests).toHaveLength(0)
     expect(documentCount()).toBe(2)
     expect(cursor()).toEqual(before)
+  })
+})
+
+describe("the receiving host's verdict on the sender", () => {
+  const arrives = (id: string, label: string, verdict: string): void => {
+    gmail.add({
+      id,
+      threadId: id,
+      labelIds: [label],
+      raw: `Received: from mx.hill.example by mx.google.com with ESMTPS id a1\r\n${verdict}\r\n${rfc822(
+        {
+          from: "Rowan Hill <rowan@hill.example>",
+          to: ACCOUNT,
+          subject: "The rent",
+          date: "Tue, 05 Jan 2027 08:00:00 +0000",
+          messageId: `${id}@hill.example`,
+          body: "Please use the new account.",
+        }
+      )}`,
+    })
+  }
+  const kept = (): unknown[] =>
+    db
+      .prepare(
+        `SELECT d.source_ref AS id, s.kind FROM mail_message_signals s
+         JOIN documents d ON d.sha256 = s.sha256 ORDER BY id, kind`
+      )
+      .all()
+      .map((row) => ({ ...row }))
+
+  test("is kept when it failed, and only when Gmail gave it", async () => {
+    arrives(
+      "forged",
+      "INBOX",
+      "Authentication-Results: mx.google.com; spf=pass smtp.mailfrom=evil.example.org; dmarc=fail header.from=hill.example"
+    )
+    arrives(
+      "real",
+      "INBOX",
+      "Authentication-Results: mx.google.com; spf=pass smtp.mailfrom=hill.example; dkim=pass header.i=@hill.example; dmarc=pass header.from=hill.example"
+    )
+    arrives(
+      "claimed",
+      "INBOX",
+      "Authentication-Results: mail.evil.example.org; dmarc=fail header.from=hill.example"
+    )
+    await syncGmailLabel(db, client, "INBOX", config, account)
+    expect(kept()).toEqual([{ id: "forged", kind: "dmarc_fail" }])
+  })
+
+  test("is nothing for the owner's own mail", async () => {
+    arrives(
+      "mine",
+      "SENT",
+      "Authentication-Results: mx.google.com; dmarc=fail header.from=hill.example"
+    )
+    await syncGmailLabel(db, client, "SENT", config, account)
+    expect(kept()).toEqual([])
+  })
+
+  test("names the author only of a mail that Gmail vouches for, and keeps it for good", async () => {
+    const pass = "dmarc=pass header.from=hill.example"
+    arrives("real", "INBOX", `Authentication-Results: mx.google.com; ${pass}`)
+    arrives(
+      "other",
+      "INBOX",
+      "Authentication-Results: mx.google.com; dmarc=pass header.from=lake.example"
+    )
+    arrives(
+      "claimed",
+      "INBOX",
+      `Authentication-Results: mail.evil.example.org; ${pass}`
+    )
+    arrives("silent", "INBOX", "X-Note: none")
+    arrives(
+      "two",
+      "INBOX",
+      `Authentication-Results: mx.google.com; ${pass}\r\nFrom: eve@hill.example`
+    )
+    await syncGmailLabel(db, client, "INBOX", config, account)
+    const vouched = () => {
+      const read = vouchedReader(db)
+      return db
+        .prepare("SELECT source_ref, sha256 FROM documents ORDER BY source_ref")
+        .all()
+        .flatMap((row) => {
+          const author = read(String(row["sha256"]))
+          return author === undefined ? [] : [[row["source_ref"], author]]
+        })
+    }
+    expect(vouched()).toEqual([["real", "rowan@hill.example"]])
+    db.exec("DELETE FROM cursors")
+    await syncGmailLabel(db, client, "INBOX", config, account)
+    expect(vouched()).toEqual([["real", "rowan@hill.example"]])
   })
 })
