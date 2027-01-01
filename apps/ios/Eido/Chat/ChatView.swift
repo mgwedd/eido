@@ -273,6 +273,7 @@ struct MyMessage: View {
 
 private struct Composer: View {
     let session: Session
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         @Bindable var ask = session.ask
@@ -283,7 +284,8 @@ private struct Composer: View {
                     .foregroundStyle(Palette.stopped)
             }
             HStack(alignment: .bottom, spacing: 0) {
-                TextField("Ask, or say what to do", text: $ask.draft, axis: .vertical)
+                // In the largest sizes the longer words are cut off beside the two buttons.
+                TextField(typeSize.isAccessibilitySize ? "Ask eido" : "Ask, or say what to do", text: $ask.draft, axis: .vertical)
                     .lineLimit(1...5)
                     .padding(.vertical, 11)
                     .padding(.leading, 16)

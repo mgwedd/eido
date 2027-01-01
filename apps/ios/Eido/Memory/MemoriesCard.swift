@@ -6,6 +6,7 @@ struct MemoriesCard: View {
     let size: ThingSize
     @State private var model: MemoriesModel
     @State private var added = ""
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var editing: Memory.ID?
     @State private var edited = ""
 
@@ -34,7 +35,7 @@ struct MemoriesCard: View {
 
     private var add: some View {
         RowOrStack(spacing: 8, stackSpacing: 8, spreads: true) {
-            TextField("Add something eido should know", text: $added, axis: .vertical)
+            TextField(typeSize.isAccessibilitySize ? "Add something" : "Add something eido should know", text: $added, axis: .vertical)
                 .lineLimit(1...4)
                 .frame(minHeight: 44)
                 .accessibilityLabel("Add something eido should know")
