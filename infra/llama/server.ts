@@ -7,10 +7,17 @@ import type { ModelProfile } from "./lock.ts"
 export const LOOPBACK = "127.0.0.1"
 
 /**
+ * How long llama-server waits after its last job before it unloads the model. It then holds neither
+ * the weights nor any prompt, and the next job loads the model again. Short, because mail that
+ * arrives all day is a job too; long enough that two questions in a row meet a loaded model.
+ */
+export const IDLE_SECONDS = 120
+
+/**
  * The flags measured on the host in #69, with the bind address fixed, `--swa-full` (measured in
  * #732: without it a sliding-window model such as Gemma 4 reuses no prompt prefix under about
  * 1,200 tokens), `--cache-ram` (#1461: old prompt states kept in memory, in MiB; the default is
- * 8,192), then the profile's chat template kwargs and its own flags. `--jinja` applies the model's own chat template from the GGUF;
+ * 8,192), `--sleep-idle-seconds` (`IDLE_SECONDS`), then the profile's chat template kwargs and its own flags. `--jinja` applies the model's own chat template from the GGUF;
  * `--chat-template-kwargs` makes the profile's kwargs the default for every templated request, so
  * core and the template check render with them. The lock refuses profile flags that would change
  * the model, the bind or the template.
@@ -47,6 +54,8 @@ export function serverArgs(
     "--swa-full",
     "--cache-ram",
     "1024",
+    "--sleep-idle-seconds",
+    String(IDLE_SECONDS),
     ...(profile.chatTemplateKwargs === undefined
       ? []
       : ["--chat-template-kwargs", JSON.stringify(profile.chatTemplateKwargs)]),

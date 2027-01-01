@@ -1,8 +1,12 @@
 // Model work done before anyone asks for it, so the next question does not wait for it. It is
 // never waited for, and whatever the owner asks for cuts it off at once.
 
-/** How long what was read when the app opened counts as read. */
-export const READ_AGAIN_MS = 5 * 60_000
+/**
+ * How long what was read when the app opened counts as read. Less than the two idle minutes after
+ * which llama-server unloads the model and what it read (`IDLE_SECONDS`, infra/llama/server.ts), so
+ * an app opened after that loads it before the question.
+ */
+export const READ_AGAIN_MS = 60_000
 
 export interface EarlyWork {
   /** `work` as the owner asks for it: it cuts off what runs early, and none is begun by an opened app until it ends. */

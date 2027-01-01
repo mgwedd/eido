@@ -1,5 +1,6 @@
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
+import { setTimeout as sleep } from "node:timers/promises"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { fence, toMaterial } from "./fence"
 import { SMALL_MODEL_KINDS, createSmallModelClient, pairModels } from "./small"
@@ -114,6 +115,29 @@ describe("the small model's client", () => {
       kind: "aborted",
     })
   }, 30_000)
+
+  it("waits for a server that is there while it loads its model again", async () => {
+    const server = await start({ replies: [{ deltas: ["Awake"] }] })
+    // A server that unloaded its model answers /props at once and loads for the first job.
+    const real = fetch
+    vi.stubGlobal("fetch", (async (input, init) => {
+      if (input === `${server.url}/apply-template`) {
+        await sleep(200)
+        init?.signal?.throwIfAborted()
+      }
+      return real(input, init)
+    }) satisfies typeof fetch)
+    try {
+      const client = createSmallModelClient({
+        baseUrl: server.url,
+        maxReplyTokens: 64,
+        connectTimeoutMs: 100,
+      })
+      expect((await client.complete(request())).text).toBe("Awake")
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 
   it("stops connecting when the caller gives up", async () => {
     const server = await start({ replies: [{ deltas: ["Hi"] }] })
