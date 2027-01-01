@@ -4,6 +4,8 @@ import SwiftUI
 struct LibrarySearchField: View {
     let prompt: String
     @Binding var text: String
+    /// What VoiceOver calls the field, where the prompt is too short to say it.
+    var label: String?
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -22,6 +24,7 @@ struct LibrarySearchField: View {
                 .textInputAutocapitalization(.never)
                 .submitLabel(.search)
                 .frame(minHeight: 44)
+                .accessibilityLabel(label ?? prompt)
             if !text.isEmpty {
                 Button { text = "" } label: {
                     Image(systemName: "xmark.circle.fill")
