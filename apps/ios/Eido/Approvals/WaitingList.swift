@@ -48,6 +48,8 @@ final class WaitingList {
     private(set) var againProblem: String?
     /// The one that `againProblem` is about.
     private(set) var againFailed: String?
+    /// What the events and reminders that were read are called, by proposal id.
+    private(set) var readNames: [String: String] = [:]
 
     /// How many wait in all: more than are listed when the gate cut the list.
     var count: Int { max(total, items.count) }
@@ -86,10 +88,17 @@ final class WaitingList {
                 items = []
                 total = 0
                 lapsed = []
+                readNames = [:]
                 hasLoaded = false
                 await sessionRefused()
             }
         }
+    }
+
+    /// Keeps the name of one that was read, so the list can say it too. The gate's list names no
+    /// invitation, and preparing each row to learn its name would replace the nonce of an open one.
+    func remember(_ approval: CheckedApproval) {
+        if let name = WaitingQueue.readName(approval) { readNames[approval.intentId] = name }
     }
 
     /// Asks the gate to put a lapsed proposal up again. The new one waits like any other, and its id is

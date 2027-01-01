@@ -52,10 +52,24 @@ enum WaitingQueue {
         }
     }
 
+    /// What an event or a reminder is called, where the list itself does not say: an invitation's own
+    /// title, and what eido has for an id. Only an approval that was read knows it.
+    static func readName(_ approval: CheckedApproval) -> String? {
+        let about = approval.prepared.about
+        let found: String? = switch approval.kind {
+        case "calendar.create": approval.args["title"]?.string
+        case "calendar.edit", "calendar.delete": about?.event?.now?.title
+        case "apple.reminder_complete": about?.reminder?.title
+        default: nil
+        }
+        guard let found, !found.isEmpty else { return nil }
+        return ApprovalText.line(found)
+    }
+
     /// One line that says what waits: the gate's title, else the name Things has for the to-do, else
-    /// what it does.
-    static func name(_ item: WaitingItem, todo: ApprovalTodo?) -> String {
-        for name in [item.title, todo?.title] {
+    /// the name it had when it was read, else what it does.
+    static func name(_ item: WaitingItem, todo: ApprovalTodo?, read: String? = nil) -> String {
+        for name in [item.title, todo?.title, read] {
             if let name, !name.isEmpty { return ApprovalText.line(name) }
         }
         return ApprovalWords.describe(item.kind)
@@ -68,12 +82,12 @@ enum WaitingQueue {
     }
 
     /// The line under it. A subtitle the gate wrote stands in place of the wait.
-    static func detail(_ item: WaitingItem, todo: ApprovalTodo?, now: Date) -> String {
+    static func detail(_ item: WaitingItem, todo: ApprovalTodo?, read: String? = nil, now: Date) -> String {
         let does = ApprovalWords.describe(item.kind)
         var parts: [String] = []
         if let subtitle = item.subtitle {
             parts.append(ApprovalText.line(subtitle))
-        } else if !saysAction(item), name(item, todo: todo) != does {
+        } else if !saysAction(item), name(item, todo: todo, read: read) != does {
             parts.append(does)
         }
         if let settled = todo?.settled { parts.append(settled) }
