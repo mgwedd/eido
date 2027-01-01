@@ -1,0 +1,5 @@
+{
+  "title": "Your Mac's memory back when eido is idle",
+  "text": "The AI model leaves your Mac's memory after two minutes without work. It loads again by itself when you open eido or something new arrives, so the first answer can take a few seconds longer.",
+  "kind": "better"
+}

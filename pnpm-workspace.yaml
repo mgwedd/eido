@@ -44,7 +44,7 @@ overrides:
   cross-spawn: 7.1.2
   ws: 8.23.1
   vite: 8.3.7
-  hono: 4.13.26
+  hono: 4.13.28
   "@hono/node-server": 2.1.11
   minimatch: 11.0.10
   systeminformation: 5.33.32

@@ -149,6 +149,10 @@ Setup, doctor, settings and `stack:gate` run on Windows and Linux too. The stack
 
 The WebAuthn origin is `https://<host>:8443`. The gate accepts an origin with a port once #375 lands; until then set `EIDO_WEBAUTHN_ORIGIN=https://<host>` to start it.
 
+## The relay for Claude (ADR 0018)
+
+The relay is `packages/relay`: a program of its own, in its own VM, installed and updated from this checkout and left alone by updates in the app. `infra/assistant-relay/` adds eido to it ([README](assistant-relay/README.md)); `pnpm relay:update` updates it.
+
 ## `tailscale serve` routes (ADR 0004)
 
 Eido is served on its own HTTPS port, 8443, at `https://<host>.ts.net:8443`: `/` to Next on `127.0.0.1:3000`, `/api/core` to core on `127.0.0.1:8789` (core's default; 8787 belongs to another app on the host), `/api/gate` to the gate's phone listener on `127.0.0.1:8791`. Routes on other ports belong to other apps and are never read for problems or changed.

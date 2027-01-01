@@ -1,0 +1,15 @@
+node_modules/
+dist/
+coverage/
+*.log
+.DS_Store
+.env
+.env.*
+!.env.example
+
+# IDE
+.vscode/
+.idea/
+
+# Each relay's settings on this Mac, written by deploy/macos/install.sh
+deploy/macos/instances/

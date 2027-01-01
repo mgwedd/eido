@@ -17,7 +17,10 @@ export const SMALL_MODEL_KINDS: ReadonlySet<InferenceTaskKind> = new Set([
   "extraction.document_type",
 ])
 
-/** How long connecting to the small server may take before the request goes to the next step. */
+/**
+ * How long the small server may take to say that it is there. Loading the model is not in this: a
+ * server that unloaded it while idle loads it for the first request, which waits for that.
+ */
 export const DEFAULT_CONNECT_TIMEOUT_MS = 5_000
 
 export type SmallModelConfig = Omit<ModelServerConfig, "contextTokens"> & {
@@ -38,12 +41,11 @@ export function createSmallModelClient(config: SmallModelConfig): ModelClient {
 
   async function connect(signal: AbortSignal | undefined) {
     const timeout = AbortSignal.timeout(connectTimeoutMs)
-    const deps = {
+    const contextTokens = await readContextTokens(server.baseUrl, {
       signal:
         signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
-    }
-    const contextTokens = await readContextTokens(server.baseUrl, deps)
-    return connectModelClient({ ...server, contextTokens }, deps)
+    })
+    return connectModelClient({ ...server, contextTokens }, { signal })
   }
 
   return {

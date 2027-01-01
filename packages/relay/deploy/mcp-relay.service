@@ -1,0 +1,56 @@
+# systemd unit for the relay on a Linux host (mcp-relay).
+# Install: copy to /etc/systemd/system/, adjust the paths and environment,
+# then `systemctl daemon-reload && systemctl enable --now mcp-relay`.
+#
+# The two credential files hold hashes, not secrets:
+#   /etc/mcp-relay/owner-passphrase-hash   from `mcp-relay hash-passphrase`
+#   /etc/mcp-relay/agent-token-hash        the SHA-256 of the agent's token, from the agent's setup
+# Keep them root-owned, mode 0600; systemd hands them to the service privately.
+
+[Unit]
+Description=MCP relay (OAuth front door for Claude; the agent on the Mac dials out to it)
+Wants=network-online.target tailscaled.service
+After=network-online.target tailscaled.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/node /opt/eido/packages/relay/dist/mcp-relay.mjs serve
+Environment=NODE_ENV=production
+Environment=MCP_RELAY_PUBLIC_URL=https://relay.example.com
+Environment=MCP_RELAY_LISTEN=127.0.0.1:8787
+# The relay's own tailnet address (tailscale ip -4). Never 0.0.0.0.
+Environment=MCP_RELAY_AGENT_LISTEN=100.64.0.10:8788
+LoadCredential=owner-passphrase-hash:/etc/mcp-relay/owner-passphrase-hash
+LoadCredential=agent-token-hash:/etc/mcp-relay/agent-token-hash
+StateDirectory=mcp-relay
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=5
+
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=no
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target
