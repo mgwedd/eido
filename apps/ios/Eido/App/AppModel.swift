@@ -502,7 +502,7 @@ final class AppModel {
     ) async throws -> Answer? {
         let store = dependencies.store
         if let previous = store.origin, previous != origin {
-            _ = dependencies.forgetSession(previous)
+            leave(previous, carrying: dependencies.forgetSession(previous))
             // Another Mac: what was agreed to for the one before says nothing about it.
             store.outside = [:]
         }
@@ -519,6 +519,18 @@ final class AppModel {
             dependencies.signer.deleteKey()
             store.unsettled = earlier
             throw error
+        }
+    }
+
+    /// Tells the Mac this iPhone moves away from to stop its alerts and end its session, with the
+    /// cookies that left this iPhone. Nothing waits for it: a Mac out of reach ends the session by itself.
+    private func leave(_ previous: ServerOrigin, carrying cookies: [String: String]) {
+        guard !cookies.isEmpty else { return }
+        let gate = GateClient(api: APIClient(origin: previous, transport: dependencies.transport))
+        Task {
+            // The alerts first: ending the session takes away what removes them.
+            try? await gate.removeApns(carrying: cookies)
+            try? await gate.logOut(carrying: cookies)
         }
     }
 

@@ -1,9 +1,18 @@
 import Foundation
+import Security
 import Testing
 
 @testable import Eido
 
 struct SecureEnclaveSignerTests {
+    @Test("only a key that is not found is no key: any other answer of the Keychain keeps it")
+    func keyStands() {
+        #expect(!SecureEnclaveSigner.mayHaveKey(errSecItemNotFound))
+        for status in [errSecSuccess, errSecInteractionNotAllowed, errSecAuthFailed, errSecNotAvailable, errSecIO] {
+            #expect(SecureEnclaveSigner.mayHaveKey(status))
+        }
+    }
+
     #if targetEnvironment(simulator)
     @Test("the simulator has no Secure Enclave: creating a key says so and stores nothing")
     func simulatorHasNone() async {

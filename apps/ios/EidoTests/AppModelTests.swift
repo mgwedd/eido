@@ -76,6 +76,24 @@ struct AppModelTests {
         }
     }
 
+    @Test("moving to another Mac ends the session and the alerts on the one before, without waiting for it")
+    func movesToAnotherMac() async throws {
+        let t = try Self(); let model = t.appModel()
+        let before = try #require(ServerOrigin(parsing: "https://before.example.invalid:8443"))
+        t.store.origin = before
+        let slow = AsyncGate()
+        t.server.hold("/api/gate/push/apns/remove", until: slow)
+        await model.enrol(server: Self.address, code: Self.code)
+        #expect(model.phase == .recoveryKey("RK-TEST-0001"))
+        let left = { t.server.transport.requests.filter { $0.url?.host == before.host } }
+        // Still unanswered, so enrolment did not wait for it.
+        #expect(await waitUntil { left().map { $0.url?.path } == ["/api/gate/push/apns/remove"] })
+        slow.open()
+        #expect(await waitUntil { left().count == 2 })
+        #expect(left().map { $0.url?.path } == ["/api/gate/push/apns/remove", "/api/gate/auth/logout"])
+        #expect(left().allSatisfy { $0.value(forHTTPHeaderField: "Cookie") == "eido_gate_session=1" })
+    }
+
     @Test("a rejected code leaves the device unenrolled and its key removed")
     func codeRejected() async throws {
         let t = try Self(); let model = t.appModel()
