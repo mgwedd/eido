@@ -2,7 +2,15 @@
 import * as React from "react"
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest"
 import type { CoreApiCatchUp, GateMailSortStatus } from "@eido/schemas"
 import InboxCard from "../components/things/inbox"
 import { useWorkChanged } from "../hooks/use-work-changed"
@@ -470,6 +478,12 @@ describe("inbox card", { timeout: WAITING_TEST_TIMEOUT_MS }, () => {
 
   describe("the senders of a group", () => {
     test("a guess is called one, and a message opens", async () => {
+      // A date of another year is written with its year.
+      vi.useFakeTimers({
+        toFake: ["Date"],
+        now: new Date("2026-10-20T10:00:00.000Z"),
+      })
+      onTestFinished(() => void vi.useRealTimers())
       await open()
       await openGroup("Newsletters")
       expect(text()).toContain("41 are eido's guess")
