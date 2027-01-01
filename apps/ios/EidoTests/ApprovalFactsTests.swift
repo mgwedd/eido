@@ -73,8 +73,8 @@ struct ApprovalFactsTests {
             ("calendar.delete", "{}", nil),
             ("email.trash", "{}", reminder),
         ]
-        let read = try cases.map { kind, args, about in
-            WaitingQueue.readName(try CheckedApproval(try Self.prepared(kind, args: args, about: about)))
+        let read = try cases.map { one in
+            WaitingQueue.readName(try CheckedApproval(try Self.prepared(one.0, args: one.1, about: one.2)))
         }
         #expect(read == ["Walk[U+202E]", "[personal] Walk", "[personal] Walk", "Ask about the pump", nil, nil])
         let item = WaitingQueueTests.item("a", minutesAgo: 16, kind: "calendar.delete")

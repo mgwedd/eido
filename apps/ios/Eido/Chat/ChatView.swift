@@ -289,7 +289,9 @@ private struct Composer: View {
             }
             HStack(alignment: .bottom, spacing: 0) {
                 // In the largest sizes the longer words are cut off beside the two buttons.
-                TextField(typeSize.isAccessibilitySize ? "Ask eido" : "Ask, or say what to do", text: $ask.draft, axis: .vertical)
+                TextField(
+                    typeSize.isAccessibilitySize ? "Ask eido" : "Ask, or say what to do", text: $ask.draft,
+                    axis: .vertical)
                     .lineLimit(1...5)
                     .padding(.vertical, 11)
                     .padding(.leading, 16)

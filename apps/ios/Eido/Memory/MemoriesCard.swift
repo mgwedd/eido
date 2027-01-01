@@ -35,7 +35,9 @@ struct MemoriesCard: View {
 
     private var add: some View {
         RowOrStack(spacing: 8, stackSpacing: 8, spreads: true) {
-            TextField(typeSize.isAccessibilitySize ? "Add something" : "Add something eido should know", text: $added, axis: .vertical)
+            TextField(
+                typeSize.isAccessibilitySize ? "Add something" : "Add something eido should know", text: $added,
+                axis: .vertical)
                 .lineLimit(1...4)
                 .frame(minHeight: 44)
                 .accessibilityLabel("Add something eido should know")
