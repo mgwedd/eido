@@ -119,7 +119,12 @@ exit 0`,
 case "$*" in *agent/poll*) printf 401 ;; *) printf 200 ;; esac`,
   launchctl: `printf 'launchctl %s\\n' "$*" >>"$STATE/calls"; [[ "$1" == "print" ]] && exit 1; exit 0`,
   tailscale: `case "$1" in
-  status) printf '{\\n  "Self": {\\n    "DNSName": "macbook.tail1234.ts.net.",\\n    "HostName": "macbook"\\n  }\\n}\\n' ;;
+  # Line by line, as the real CLI writes it: a reader that leaves at the name
+  # it wants makes the next write fail.
+  status)
+    for l in '{' '  "Self": {' '    "DNSName": "macbook.tail1234.ts.net.",' '    "HostName": "macbook"' '  }' '}'; do
+      printf '%s\\n' "$l"; sleep 0.05
+    done ;;
   funnel)
     # Like the real CLI, which is written in Go and writes each line as it
     # goes: one write per line, so a reader that stops early (grep -q) makes
