@@ -183,7 +183,7 @@ struct NamesCard: View {
             ForEach(book.shownNames, id: \.id) { group in
                 RowOrStack(spacing: 12, stackSpacing: 6, spreads: true) {
                     VStack(alignment: .leading, spacing: 2) {
-                        AddressText(ApprovalText.line(group.name)).foregroundStyle(Palette.ink)
+                        AddressText(ApprovalText.line(group.name), keepsParts: true).foregroundStyle(Palette.ink)
                         AccessEntries(entries: AccessHolding.entries(group))
                     }
                     if size == .full {
@@ -242,7 +242,7 @@ struct NamesCard: View {
     private func row(_ person: StandIn) -> some View {
         RowOrStack(spacing: 12, stackSpacing: 6, spreads: true) {
             VStack(alignment: .leading, spacing: 2) {
-                AddressText(person.title).foregroundStyle(Palette.ink)
+                AddressText(person.title, keepsParts: true).foregroundStyle(Palette.ink)
                 Text(verbatim: "\(person.standIn) for \(AccessParty.name(person.party))")
                     .font(.subheadline)
                     .foregroundStyle(Palette.muted)

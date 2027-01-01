@@ -24,6 +24,14 @@ struct AddressTextTests {
         #expect(breaks("To a@b.co", anywhere: true) == "To a|@|b|.|c|o|")
     }
 
+    @Test("what has to fit on a line for an address to break only after its parts")
+    func widest() {
+        #expect(AddressBreaks.parts(of: "Email to office@harbormarina.example.com")
+            == ["office@", "harbormarina.", "example.", "com"])
+        #expect(AddressBreaks.parts(of: "Waiting for Ada\na@b.co") == ["a@", "b.", "co"])
+        #expect(AddressBreaks.parts(of: "The rent is late. Pay $412.80.") == [])
+    }
+
     @Test("nothing but the places to break is added", arguments: [true, false])
     func nothingElse(anywhere: Bool) {
         let text = "Reply to kai+boat@example.invalid, about 412.80 now"
