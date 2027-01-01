@@ -41,6 +41,7 @@ export const CHECK_SOURCE = {
   "claude.last-call": "gate",
   "claude.link": "gate",
   "claude.relay": "mac",
+  "claude.relay-build": "mac",
   "claude.tools": "gate",
   "clean.saved": "gate",
   "stand-ins.list": "gate",

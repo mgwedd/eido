@@ -158,6 +158,39 @@ const config: IConfiguration = {
       },
     },
     {
+      name: "relay-is-imported-by-nothing",
+      comment:
+        "packages/relay is the internet-facing relay and runs in its own container. No package or app imports it: it is reached over HTTP only.",
+      severity: "error",
+      from: { pathNot: "(^|/)packages/relay/" },
+      to: { path: ["(^|/)packages/relay/", "^@eido/relay(/|$)"] },
+    },
+    {
+      name: "relay-imports-no-workspace-package",
+      comment:
+        "packages/relay shares no code with eido: it imports no other workspace package, so nothing that holds the owner's data or keys is built into it.",
+      severity: "error",
+      from: { path: "(^|/)packages/relay/" },
+      to: {
+        path: ["(^|/)(packages|apps)/", "^@eido/"],
+        pathNot: "(^|/)packages/relay/",
+      },
+    },
+    {
+      name: "gate-has-no-relay-server-libs",
+      comment:
+        "packages/gate serves its own narrow API on node:http: it imports neither express nor the MCP SDK, which are the relay's, by package name or through node_modules.",
+      severity: "error",
+      from: { path: "(^|/)packages/gate/" },
+      to: {
+        path: [
+          "^(express|@modelcontextprotocol/sdk)(/|$)",
+          "(^|/)node_modules/(express|@modelcontextprotocol/sdk)/",
+          "(^|/)node_modules/\\.pnpm/(express|@modelcontextprotocol\\+sdk)@",
+        ],
+      },
+    },
+    {
       name: "no-circular",
       comment: "No circular dependencies.",
       severity: "error",

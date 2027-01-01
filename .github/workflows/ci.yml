@@ -31,6 +31,7 @@ jobs:
     outputs:
       docs_only: ${{ steps.filter.outputs.docs_only }}
       os_matrix: ${{ steps.filter.outputs.os_matrix }}
+      relay: ${{ steps.filter.outputs.relay }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request'
@@ -43,6 +44,7 @@ jobs:
         run: |
           docs_only=false
           os_matrix=true
+          relay=true
           if [ "$EVENT" = pull_request ]; then
             files=$(git diff --name-only HEAD^1 HEAD)
             if ! printf '%s\n' "$files" | grep -qvE '\.(md|png|jpe?g|gif|webp)$|^$'; then
@@ -54,12 +56,19 @@ jobs:
             if ! printf '%s\n' "$files" | grep -qvE "$skip" && ! printf '%s\n' "$files" | grep -qE "$keep"; then
               os_matrix=false
             fi
+            # The relay's image is one bundle of the package and its locked libraries.
+            deps='^(packages/relay/|packages/typescript-config/|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|package\.json$|\.node-version$|\.github/workflows/ci\.yml$)'
+            if ! printf '%s\n' "$files" | grep -E "$deps" | grep -qvE '\.md$'; then
+              relay=false
+            fi
             printf 'Changed files:\n%s\n' "$files"
           fi
           echo "docs_only=$docs_only"
           echo "os_matrix=$os_matrix"
+          echo "relay=$relay"
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
           echo "os_matrix=$os_matrix" >> "$GITHUB_OUTPUT"
+          echo "relay=$relay" >> "$GITHUB_OUTPUT"
 
   check:
     needs: changes
@@ -146,6 +155,14 @@ jobs:
           language: TypeScript
           label: code-coverage/vitest-schemas
           fail-on-error: false
+      - name: Upload coverage (relay)
+        if: ${{ hashFiles('packages/relay/coverage/cobertura-coverage.xml') != '' }}
+        uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
+        with:
+          file: packages/relay/coverage/cobertura-coverage.xml
+          language: TypeScript
+          label: code-coverage/vitest-relay
+          fail-on-error: false
       - name: Upload coverage (infra)
         if: ${{ hashFiles('infra/coverage/cobertura-coverage.xml') != '' }}
         uses: actions/upload-code-coverage@2b21a77928be8d5168c2b9581a67f2adbebacc52 # v1.4.4
@@ -210,6 +227,31 @@ jobs:
       - name: Infra tests (windows-latest)
         if: matrix.os == 'windows-latest'
         run: pnpm turbo run test --filter=@eido/infra
+
+  # The relay's container (packages/relay): built from the bundle and started with the compose file the
+  # owner's Mac uses, with made-up credentials.
+  relay-image:
+    name: relay image
+    needs: changes
+    # Runs unless `changes` said no: a failed `changes` job leaves the output empty and the job runs.
+    if: ${{ !cancelled() && needs.changes.outputs.relay != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Enable pnpm (version pinned by packageManager)
+        run: corepack enable
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build the bundle
+        run: pnpm --filter @eido/relay build
+      - name: Build and start the container
+        run: packages/relay/deploy/container-check.sh
 
   # The gate's confined file helper (packages/gate/native/file-helper, ADR 0006). Rust, no crates; the
   # toolchain comes from the runner's preinstalled rustup, pinned by rust-toolchain.toml.

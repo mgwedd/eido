@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  LaunchAgent that keeps the relay and its Colima VM running (DECISIONS.md D-018).
+  One per relay. It runs relay-watchdog.sh at login and every 60 seconds;
+  launchd also runs a missed interval when the Mac wakes. The script starts
+  this relay's VM when it has stopped, restarts the container or the VM when
+  the relay in it has stopped answering, and logs when and why. It does
+  nothing while the relay answers. It never touches Colima's default VM or any
+  other relay's.
+
+  An earlier version ran colima start with its foreground flag, and KeepAlive only on
+  a failed exit. The installer had already started the VM, so that start
+  found it running, exited 0, and nothing watched the VM afterwards; when it
+  stopped, it stayed stopped.
+
+  AbandonProcessGroup lets the VM's own processes outlive the short script
+  run that started them.
+
+  install.sh fills in @LABEL@, @WATCHDOG@, @PROFILE@, @PATH@, @HOME@ and
+  @LOG@, and installs this as ~/Library/LaunchAgents/<label>.plist, where the
+  label is com.mac-mcp-relay.<name>.colima.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>@LABEL@</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/bash</string>
+		<string>@WATCHDOG@</string>
+		<string>@PROFILE@</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>@PATH@</string>
+		<key>HOME</key>
+		<string>@HOME@</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StartInterval</key>
+	<integer>60</integer>
+	<key>AbandonProcessGroup</key>
+	<true/>
+	<key>StandardOutPath</key>
+	<string>@LOG@</string>
+	<key>StandardErrorPath</key>
+	<string>@LOG@</string>
+</dict>
+</plist>

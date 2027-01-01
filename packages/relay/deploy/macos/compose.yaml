@@ -1,0 +1,64 @@
+# One relay on this Mac, in a hardened container (DECISIONS.md D-016).
+# install.sh runs this for each relay; you should not need to by hand. It
+# sets these values and passes the project name with -p:
+#
+#   MCP_RELAY_INSTANCE      the relay's name, e.g. things; the project is <name>-relay
+#   MCP_RELAY_PUBLIC_PORT   127.0.0.1 port Tailscale Funnel forwards to
+#   MCP_RELAY_AGENT_PORT    127.0.0.1 port the agent dials
+#   MCP_RELAY_INSTANCES_DIR where each relay's settings live (deploy/macos/instances)
+#
+# The container's own settings come from instances/<name>/relay.env, which
+# install.sh writes. Every name below derives from the relay's name, so two
+# relays never share a volume, a network or a port.
+
+services:
+  relay:
+    build:
+      context: ../..
+      dockerfile: deploy/macos/Dockerfile
+    image: mcp-relay:local
+    env_file: ${MCP_RELAY_INSTANCES_DIR:?run deploy/macos/install.sh}/${MCP_RELAY_INSTANCE:?run deploy/macos/install.sh}/relay.env
+    user: node
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m,mode=1777,noexec,nosuid,nodev
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # Reachable from this Mac only. Tailscale Funnel forwards to the public port; the agent
+    # dials the agent port. Nothing else on your network can connect.
+    ports:
+      - "127.0.0.1:${MCP_RELAY_PUBLIC_PORT:?run deploy/macos/install.sh}:8787"
+      - "127.0.0.1:${MCP_RELAY_AGENT_PORT:?run deploy/macos/install.sh}:8788"
+    # No host folders: only the relay's own state and its two credential
+    # hashes, each on a named volume. The relay mounts the hashes read-only.
+    volumes:
+      - state:/var/lib/mcp-relay/state
+      - credentials:/var/lib/mcp-relay/credentials:ro
+    networks: [relay]
+    restart: unless-stopped
+    init: true
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "3"
+
+volumes:
+  # Both volumes are created by install.sh, which fills them through one-shot
+  # containers before compose starts the relay, so compose treats them as
+  # external: it never warns that it did not create them, and `down -v` never
+  # deletes them. uninstall.sh --purge removes them itself.
+  state:
+    name: ${MCP_RELAY_INSTANCE}-relay-state
+    external: true
+  credentials:
+    name: ${MCP_RELAY_INSTANCE}-relay-credentials
+    external: true
+
+networks:
+  relay:
+    name: ${MCP_RELAY_INSTANCE}-relay
