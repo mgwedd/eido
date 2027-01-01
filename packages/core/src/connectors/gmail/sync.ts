@@ -19,6 +19,7 @@ import {
   recordSentSenders,
 } from "../mail/sent"
 import { refreshInboxState } from "../mail/inbox-state"
+import { answerOf, noteParser, unreadTurn } from "../mail/unread"
 import type { Parser } from "../../parsers/index"
 import { extractAddresses } from "../reply-target"
 import type { GmailClient, RawMessage } from "./client"
@@ -288,6 +289,33 @@ async function checkSenders(
   }
 }
 
+/** Reads mail again that an earlier parser could not read (`mail/unread.ts`). */
+async function readUnread(
+  db: DatabaseSync,
+  client: GmailClient,
+  accountRef: string,
+  { parser, onIngested, onBatchCommitted }: SyncOptions
+): Promise<void> {
+  const turn = await unreadTurn(db, { source: GMAIL_SOURCE, accountRef })
+  if (turn === undefined) return
+  const knownDomains = correspondentDomains(db, GMAIL_SOURCE)
+  let stored = false
+  for (const mail of turn.wanted()) {
+    const answer = await answerOf(() => readable(client, mail.sourceRef))
+    if (answer === undefined) break
+    const message = answer.value
+    // They get the entity that the mail is stored with.
+    const documents =
+      message === undefined
+        ? []
+        : await toDocuments(message, "", parser, accountRef, knownDomains)
+    if (!(await turn.settle(mail, documents))) continue
+    stored = true
+    onIngested?.(documents)
+  }
+  if (stored) onBatchCommitted?.()
+}
+
 /**
  * Fetches and parses messages not yet in the index, then commits them with `nextCursor` in one
  * transaction. Indexed messages are skipped unless a PDF attachment lacks stored parser pages;
@@ -501,8 +529,8 @@ export async function syncGmailLabel(
  * (`grant_revoked`) or an unreachable gate is not retried per label or in a loop. Health (#24)
  * decides when to try again.
  *
- * Afterwards it checks who sent the mail that was stored before senders were checked. Last it reads
- * which mail is unread and still in the inbox (#1424); that read failing does not fail the sync.
+ * Afterwards it checks who sent the mail that was stored before senders were checked, and reads
+ * mail again that an earlier parser could not read. Last it reads which mail is unread and still in the inbox (#1424); that read failing does not fail the sync.
  */
 export async function syncGmail(
   db: DatabaseSync,
@@ -511,6 +539,10 @@ export async function syncGmail(
   account: IngestAccount,
   options: SyncOptions = {}
 ): Promise<LabelSyncResult[]> {
+  await noteParser(db, {
+    source: GMAIL_SOURCE,
+    accountRef: account.accountRef,
+  })
   const results: LabelSyncResult[] = []
   for (const label of config.labels) {
     results.push(
@@ -527,6 +559,7 @@ export async function syncGmail(
     account.accountRef,
     options.onBatchCommitted
   )
+  await readUnread(db, client, account.accountRef, options)
   await refreshInboxState(db, GMAIL_SOURCE, account.accountRef, (now) =>
     readGmailInboxState(client, now)
   )

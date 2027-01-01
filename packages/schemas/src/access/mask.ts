@@ -158,13 +158,32 @@ export function sensitiveText(text: string, words: SensitiveWords): boolean {
 const NUMBERS: readonly RegExp[] = [
   /\b(?:account|acct|card|policy|case|booking|order|invoice|reference|ref|confirmation|member|membership|routing|iban|passport|licen[cs]e|vin|tracking|ending(?: in)?)\b(?:\s+(?:number|no\.?|id|code|ending(?: in)?|#))?\s*(?:[:#]\s*)?[A-Z0-9-]{0,20}\d[A-Z0-9-]{0,30}(?:[ ][A-Z0-9-]{0,20}\d[A-Z0-9-]{0,30}){0,8}/giu,
   /\b[A-Z]{2}\d{2}[ ]?(?:[A-Z0-9]{4}[ ]?){2,7}[A-Z0-9]{0,4}\b/g,
-  /(?<![\d$\u20AC\u00A3\u00A5.,])\d(?:[ .-]?\d){7,}(?![\d,])/g,
   /(?<![\d$\u20AC\u00A3\u00A5.,])\d{5,}(?![\d,])/g,
   /\b(?=[A-Z0-9-]{0,40}\d)(?=[A-Z0-9-]{0,40}[A-Z])[A-Z0-9][A-Z0-9-]{4,40}\b/g,
   // The end of a card or account number, as a bank shows it: VISA *4471, ...4471, xx-4471.
   /(?:[*\u2022\u00B7]{1,20}|(?<!\.)\.{2,20}|(?<![\p{L}\p{N}])x{1,20})[ -]?\d{4,6}(?![\d*])/giu,
   /\b(?:visa|mastercard|amex|maestro)\s{1,3}\d{4}\b/giu,
 ]
+
+/** A run of digits as long as an account number. A date with its year is one as well. */
+const LONG_RUN = /(?<![\d$\u20AC\u00A3\u00A5.,])\d(?:[ .-]?\d){7,}(?![\d,])/g
+
+/** 2026-12-30, where it is no part of a longer number, code or word. */
+const ISO_DATE =
+  /(?<![\p{L}\p{N}_+#*$\u20AC\u00A3\u00A5]|[\p{N}\p{Lu}][-./,:])((?:19|20)\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?![\p{L}\p{N}_*]|[-./,:+][\p{N}\p{Lu}])/gu
+
+/** The text with a sign for each character of such a date, where it is a day that exists. */
+const withoutDates = (text: string): string =>
+  text.replace(ISO_DATE, (match, year: string, month: string, day: string) =>
+    // Day 0 of the next month is the last of this one.
+    Number(day) <=
+    new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate()
+      ? "<".repeat(match.length)
+      : match
+  )
+
+/** The most digits beside dates in one run that still reads as dates: "2026-12-30 09:15". */
+const BESIDE_DATES = 2
 
 /** A name someone goes by online. Not a place or a time after an "at" sign: "@home". */
 const HANDLE =
@@ -416,6 +435,14 @@ function guessesIn(text: string, options: MaskOptions): Mark[] {
         )
       : []
   const about = sensitiveIn(options)
+  // A date is a kind of its own: with dates shown, the digits of one are not a number.
+  const undated = hidden.has("when") ? text : withoutDates(text)
+  const isDates = ({ start, end }: Span): boolean => {
+    const beside = undated.slice(start, end)
+    return (
+      beside.includes("<") && beside.replace(/\D/g, "").length <= BESIDE_DATES
+    )
+  }
   return [
     hidden.has("sensitive")
       ? sentences(text)
@@ -428,6 +455,7 @@ function guessesIn(text: string, options: MaskOptions): Mark[] {
       : [],
     all("contact", CONTACT),
     all("numbers", NUMBERS),
+    all("numbers", [LONG_RUN]).filter((run) => !isDates(run)),
     all("amounts", [...AMOUNTS, ...PAYMENTS]),
     all("when", WHEN),
     all("people", PEOPLE),

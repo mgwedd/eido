@@ -47,6 +47,9 @@ export const INTERNAL_ERROR = -32603
  */
 export const UNFINISHED_CALL =
   "eido could not finish that call. If it asked for a change, the change may have been made or may wait in eido, so check before you ask again: proposal_status when you have a proposalId, approvals_waiting for what waits, or ask the owner."
+/** What goes after it for a tool that takes a request_key, as the instructions say. */
+const SAME_KEY =
+  "When you do ask again, send the same call with the same request_key, and it answers with the proposal it made."
 
 /**
  * Calls per window across all tools; a remote client cannot drive the Mac's connectors hard. The
@@ -475,8 +478,17 @@ export function createAssistantServer(
       return failure(id, INVALID_PARAMS, unknownTool(name))
     if (!isRecord(rawArgs))
       return failure(id, INVALID_PARAMS, "arguments must be an object")
-    const { reply } = await dispatch(tool, rawArgs, options.context())
-    return success(id, reply)
+    try {
+      const { reply } = await dispatch(tool, rawArgs, options.context())
+      return success(id, reply)
+    } catch {
+      const keyed = tool.proposes !== undefined || tool.groups === true
+      return failure(
+        id,
+        INTERNAL_ERROR,
+        keyed ? `${UNFINISHED_CALL} ${SAME_KEY}` : UNFINISHED_CALL
+      )
+    }
   }
 
   const handle = async (
