@@ -510,7 +510,8 @@ describe("what a rule lets through", () => {
       )
     )
     const body = sent[0]?.body ?? ""
-    for (const secret of ["Dana", "Reyes", "4477", "BDG1234"])
+    // The whole tail of the number: four of its digits can turn up in an item's random id.
+    for (const secret of ["Dana", "Reyes", "010-4477", "BDG1234"])
       expect(body).not.toContain(secret)
     const label = reply.standIns.find(({ value }) =>
       value.includes("4477")

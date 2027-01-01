@@ -747,13 +747,18 @@ describe("invariant: what is hidden from a party changes no answer it gets", () 
         })
       ),
     }
-    const monday = Date.parse("2026-12-14T00:00:00.000Z")
-    const first = await answers(s, rules, world, { now: monday })
+    // Calendar weeks turn at UTC midnight and to-do weeks at the Mac's, so take
+    // the week that both are in.
+    const utc = Date.parse("2026-12-14T00:00:00.000Z")
+    const local = new Date(2026, 11, 14).getTime()
+    const from = Math.max(utc, local)
+    const last = Math.min(utc, local) + 7 * DAY - 1
+    const first = await answers(s, rules, world, { now: from })
     expect(first.join()).toContain("Visit 13")
-    for (let hour = 31; hour < 7 * 24; hour += 31)
-      expect(
-        await answers(s, rules, world, { now: monday + hour * 3_600_000 })
-      ).toEqual(first)
+    const hour = 3_600_000
+    const later = [31, 62, 93, 124].map((hours) => from + hours * hour)
+    for (const now of [...later, last])
+      expect(await answers(s, rules, world, { now })).toEqual(first)
   })
 })
 

@@ -1,4 +1,5 @@
 import { PassThrough } from "node:stream"
+import { text } from "node:stream/consumers"
 import { describe, expect, it } from "vitest"
 import { fakeDrive, LINK } from "./fake-drive.test-support.ts"
 import { serve } from "./serve.ts"
@@ -12,7 +13,8 @@ async function talk(lines: unknown[], fetching: typeof fetch) {
     input.write(`${typeof line === "string" ? line : JSON.stringify(line)}\n`)
   input.end()
   await done
-  return String(output.read() ?? "")
+  output.end()
+  return (await text(output))
     .split("\n")
     .filter((line) => line !== "")
     .map((line): unknown => JSON.parse(line))

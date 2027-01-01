@@ -16,7 +16,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs"
-import { createServer, request } from "node:http"
+import { createServer, request, globalAgent } from "node:http"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -1004,6 +1004,11 @@ describe.skipIf(process.platform === "win32")("the work channel", () => {
         )?.[0]
       )
       await gate.close()
+      // The next gate listens on the same path: a request sent before the client
+      // sees this one hang up would go down its dead connection.
+      await vi.waitFor(() => {
+        expect(Object.keys(globalAgent.freeSockets)).toEqual([])
+      })
     }
     relay.closeAllConnections()
     await new Promise((resolve) => relay.close(resolve))
