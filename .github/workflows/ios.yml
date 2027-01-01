@@ -62,12 +62,13 @@ jobs:
       # The script ends its tests by itself some minutes before the step does, and keeps what they made.
       - name: Test
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 30
-        run: ./scripts/ci-test.sh unit 'iPhone 17' 25 EidoTests
-      # Each part by itself, so one that is stuck costs only its own time and pictures.
+        timeout-minutes: 25
+        run: ./scripts/ci-test.sh unit 'iPhone 17' 20 EidoTests
+      # Each part by itself, so one that is stuck costs only its own time and pictures. The limits of the steps
+      # add up to less than the job's, with room to build and to keep the pictures.
       - name: Walk through the copy on this iPhone
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 60
+        timeout-minutes: 70
         run: |
           ended=0
           for look in Light Dark Large; do
@@ -78,7 +79,7 @@ jobs:
           exit $ended
       - name: Walk through the demo, light
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 60
+        timeout-minutes: 50
         run: |
           ended=0
           for part in Start Waiting Cards Settings Kept Full; do
@@ -87,7 +88,7 @@ jobs:
           exit $ended
       - name: Walk through the demo, dark
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 60
+        timeout-minutes: 40
         run: |
           ended=0
           for part in Start Waiting Cards Settings Kept Full; do
@@ -96,7 +97,7 @@ jobs:
           exit $ended
       - name: Walk through the demo with large text
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 60
+        timeout-minutes: 45
         run: |
           ended=0
           for part in Start Waiting Cards Settings Kept Full; do
@@ -105,7 +106,7 @@ jobs:
           exit $ended
       - name: Audit for VoiceOver, contrast and large text
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 120
+        timeout-minutes: 90
         run: |
           ended=0
           for part in FirstOpen ChatAndCards SetupCards NamesCard KeptCards SettingsCards RuleAndRun Approvals OutsideQuestion LargestText Copy CopyMail; do
@@ -117,8 +118,8 @@ jobs:
         if: >-
           ${{ !cancelled() && steps.build.outcome == 'success' &&
           (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'store pictures')) }}
-        timeout-minutes: 30
-        run: ./scripts/ci-test.sh store 'iPhone 17 Pro Max' 25 EidoUITests/StorePictureTests
+        timeout-minutes: 25
+        run: ./scripts/ci-test.sh store 'iPhone 17 Pro Max' 20 EidoUITests/StorePictureTests
       - name: Gather the pictures
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: ./scripts/ci-pictures.sh

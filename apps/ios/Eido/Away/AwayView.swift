@@ -148,6 +148,8 @@ struct AwayLine: View {
                     .font(.footnote)
                     .foregroundStyle(Palette.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    // The card in the chat under the copy says an age too, so the tests ask for this line by name.
+                    .accessibilityIdentifier("copy-age")
             }
             if away.reason == .macIsAway, away.mac != .away { back }
         }

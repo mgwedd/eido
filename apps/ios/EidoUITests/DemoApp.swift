@@ -229,7 +229,8 @@ struct DemoApp {
     }
 
     /// "As of 7:31 this morning", on every page of the copy.
-    var age: XCUIElement { app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'As of '")).firstMatch }
+    /// It is how a page of the copy is told from the chat, whose card of the copy says an age of its own.
+    var age: XCUIElement { app.staticTexts.matching(identifier: "copy-age").firstMatch }
 
     /// What scrolls on top. The chat under the copy scrolls too, and can't be tapped.
     var copyPage: XCUIElement {
