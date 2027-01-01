@@ -98,6 +98,12 @@ final class ApprovalModel {
 
     var isConfirm: Bool { approval?.kind == "confirm.field" }
 
+    /// A `confirm.field` with no card of its own to answer on, so the foot offers to turn it down.
+    var isUnreadableField: Bool {
+        guard isConfirm, let approval else { return false }
+        return ConfirmField(approval) == nil
+    }
+
     var canEdit: Bool {
         step == .ready && content != nil && !isConfirm && work == nil && !isSpent && hasKey
     }

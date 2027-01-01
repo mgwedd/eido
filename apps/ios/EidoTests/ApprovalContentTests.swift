@@ -185,6 +185,14 @@ struct ApprovalContentTests {
         #expect(try ApprovalFixture.content(kind, args: args) == nil)
     }
 
+    @Test("a mail count beyond what a whole number holds is turned away, not a crash", arguments: [
+        #"{"count":1e30,"groups":[],"listSha256":"x"}"#,
+        #"{"count":1e30,"groups":[{"change":{"read":true,"to":"archive"},"count":1e30,"name":"News"}],"listSha256":"x"}"#,
+    ])
+    func hugeMailCount(args: String) throws {
+        #expect(try ApprovalFixture.content("email.sort", args: args) == nil)
+    }
+
     @Test("a number too large to write out exactly can't be approved")
     func hugeNumber() throws {
         #expect(try ApprovalFixture.content("kite.fly", args: #"{"height":9007199254740993}"#) == nil)

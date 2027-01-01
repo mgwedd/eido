@@ -143,6 +143,18 @@ struct ApprovalModelTests {
         #expect(t.model.content?.message?.people.first?.address == "a@example.com")
     }
 
+    @Test("a field card that can't be read is still turned down from the foot")
+    func unreadableField() async throws {
+        let t = try Self()
+        t.gate.put(ApprovalScriptGate.Prepared(
+            kind: "confirm.field", payload: #"{"args":{"field":"party"},"kind":"confirm.field"}"#))
+        await t.model.open()
+        #expect(t.model.step == .ready)
+        #expect(t.model.isUnreadableField)
+        #expect(t.model.canTurnDown)
+        #expect(t.model.isPressable)
+    }
+
     @Test("approving signs once and says how it ended")
     func approves() async throws {
         let t = try Self()

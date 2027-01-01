@@ -269,7 +269,7 @@ struct ApprovalContent: Equatable, Sendable {
     }
 
     private static func emails(_ count: JSONValue?) -> String {
-        let count = Int(count?.number ?? 0)
+        let count = Int(exactly: count?.number ?? 0) ?? 0
         return count == 1 ? "1 email" : "\(count.formatted()) emails"
     }
 
@@ -493,15 +493,16 @@ struct ApprovalContent: Equatable, Sendable {
         }
 
         /// What clearing an inbox does, group by group. The list's hash is left out, like a message's:
-        /// the gate checks it. Nil when a group can't be read or the groups don't add up.
+        /// the gate checks it. Nil when a group can't be read, a count can't be written out or the groups
+        /// don't add up.
         private mutating func takeGroups() -> [ApprovalField]? {
             guard let groups = args["groups"]?.items, !groups.isEmpty, args["listSha256"]?.string != nil,
-                  let count = args["count"]?.number else { return nil }
+                  let count = args["count"]?.number, Int(exactly: count) != nil else { return nil }
             var fields: [ApprovalField] = []
             var sum = 0.0
             for (index, group) in groups.enumerated() {
                 guard let members = group.members, members.count == 3, let name = members["name"]?.string,
-                      let size = members["count"]?.number, let change = members["change"].flatMap(Self.change) else { return nil }
+                      let size = members["count"]?.number, Int(exactly: size) != nil, let change = members["change"].flatMap(Self.change) else { return nil }
                 sum += size
                 fields.append(ApprovalField(
                     id: "group.\(index)", label: ApprovalText.line(name),

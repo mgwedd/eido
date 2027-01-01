@@ -22,7 +22,12 @@ struct ApprovalBar: View {
             }
             switch model.step {
             case .loading: EmptyView()
-            case .ready: if !model.isConfirm { ready }
+            case .ready:
+                if model.isUnreadableField {
+                    turnDownButton
+                } else if !model.isConfirm {
+                    ready
+                }
             case .blocked(let problem): blocked(problem)
             case .decided(let outcome): after { decided(outcome) }
             case .gone(let problem): after { gone(problem) }
@@ -40,7 +45,7 @@ struct ApprovalBar: View {
 
     private var isEmpty: Bool {
         guard model.notice == nil else { return false }
-        return model.step == .loading || (model.step == .ready && model.isConfirm)
+        return model.step == .loading || (model.step == .ready && model.isConfirm && !model.isUnreadableField)
     }
 
     private func note(_ text: String, state: FlowState, isProblem: Bool) -> some View {
