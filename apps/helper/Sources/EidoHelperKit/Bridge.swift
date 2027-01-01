@@ -562,8 +562,13 @@ func within<Answer: Sendable>(
     }
     Task.detached {
       let answer = await work()
-      timer.cancel()
-      if settled.first() { continuation.resume(returning: answer) } else { afterLimit(answer) }
+      // Claim first: cancelling ends the timer's sleep at once, and it could then take the claim.
+      if settled.first() {
+        timer.cancel()
+        continuation.resume(returning: answer)
+      } else {
+        afterLimit(answer)
+      }
     }
   }
 }
