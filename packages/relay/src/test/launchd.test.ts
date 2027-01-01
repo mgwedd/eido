@@ -68,7 +68,8 @@ function setup(opts: { loaded?: boolean; broken?: boolean }): string {
 
 function reload(dir: string, linger: number): Run {
   const script = `source "$1"; reload_launch_agent gui/501 com.example.agent /tmp/com.example.agent.plist`
-  const res = spawnSync("bash", ["-c", script, "bash", HELPER], {
+  const res = spawnSync("bash", ["-s", "--", HELPER], {
+    input: script,
     encoding: "utf8",
     env: {
       PATH: process.env.PATH ?? "/usr/bin:/bin",

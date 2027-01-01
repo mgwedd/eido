@@ -95,11 +95,10 @@ describe("relay state file, saving", () => {
       format: "esm",
       logLevel: "warning",
     })
-    const child = spawnSync(
-      "bash",
-      ["-c", 'ulimit -f 16; exec "$@"', "sh", process.execPath, built],
-      { encoding: "utf8" }
-    )
+    const child = spawnSync("bash", ["-s", "--", process.execPath, built], {
+      input: 'ulimit -f 16; exec "$@"',
+      encoding: "utf8",
+    })
     assert.equal(child.stdout.trim(), "EFBIG", child.stderr)
     assert.equal(readFileSync(file, "utf8"), good)
     assert.deepEqual(
