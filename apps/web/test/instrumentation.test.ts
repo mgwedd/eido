@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { assertAuth0BuildMatchesRuntime, register } from "@/instrumentation"
 
@@ -26,9 +26,13 @@ describe("assertAuth0BuildMatchesRuntime", () => {
 })
 
 describe("register", () => {
-  it("refuses to start with an unusable role-signing key", () => {
-    vi.stubEnv("EIDO_WEB_ROLE_PRIVATE_KEY", "nonsense")
-    expect(() => register()).toThrow(/EIDO_WEB_ROLE_PRIVATE_KEY/)
+  afterEach(() => {
     vi.unstubAllEnvs()
+  })
+
+  it("refuses to start the Node server with an unusable role-signing key", async () => {
+    vi.stubEnv("NEXT_RUNTIME", "nodejs")
+    vi.stubEnv("EIDO_WEB_ROLE_PRIVATE_KEY", "nonsense")
+    await expect(register()).rejects.toThrow(/EIDO_WEB_ROLE_PRIVATE_KEY/)
   })
 })
