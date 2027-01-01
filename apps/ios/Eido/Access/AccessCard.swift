@@ -63,7 +63,7 @@ struct AccessCard: View {
 
     @ViewBuilder
     private func rules(_ sheet: AccessSheet) -> some View {
-        if size == .full, !isPutOff, !sheet.offers.isEmpty {
+        if size == .full, !isPutOff, asksReview ? !sheet.offers.isEmpty : sheet.asksForAnswer {
             AccessDefaults(sheet: sheet, model: model, showPlan: { isPlanShown = true }, skip: { isPutOff = true })
         } else {
             VStack(alignment: .leading, spacing: 22) {
