@@ -104,7 +104,7 @@ private struct OutboxEntryView: View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 StateDot(state: words.state, isOpen: words.isOpen)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: entry.title).foregroundStyle(Palette.ink)
+                    AddressText(entry.title, keepsParts: true).foregroundStyle(Palette.ink)
                     Text(verbatim: words.line)
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(words.state == .done ? Palette.secondary : words.state.color)

@@ -30,8 +30,8 @@ struct VoiceTurnClient: Sendable {
 
 /// What Siri says for one question: the answer, or why there is none.
 enum VoiceReply {
-    static let notSetUp = "Open Eido on this iPhone to set it up first."
-    static let signIn = "Open Eido to sign in, then ask again."
+    static let notSetUp = "Open eido on this iPhone to set it up first."
+    static let signIn = "Open eido to sign in, then ask again."
     static let unreachable = "I can't reach eido right now."
     static let failed = "eido couldn't answer that right now."
     static let empty = "What do you want to ask eido?"
@@ -69,10 +69,10 @@ enum VoiceReply {
     }
 }
 
-/// "Ask Eido" in Siri and Shortcuts: speaks Eido's answer to one question. Read-only; a request
+/// "Ask eido" in Siri and Shortcuts: speaks eido's answer to one question. Read-only; a request
 /// to change anything is answered in words and never acted on.
 struct AskEidoIntent: AppIntent {
-    static let title: LocalizedStringResource = "Ask Eido"
+    static let title: LocalizedStringResource = "Ask eido"
     static let description = IntentDescription("Ask eido a question and hear the answer.")
     static let openAppWhenRun = false
     /// The answer can quote mail, so the iPhone itself must be unlocked. An unlocked Apple Watch does
@@ -95,7 +95,7 @@ struct EidoShortcuts: AppShortcutsProvider {
         AppShortcut(
             intent: AskEidoIntent(),
             phrases: ["Ask \(.applicationName)", "Ask \(.applicationName) a question"],
-            shortTitle: "Ask Eido",
+            shortTitle: "Ask eido",
             systemImageName: "bubble.left.and.text.bubble.right"
         )
         AppShortcut(

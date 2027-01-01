@@ -5,6 +5,7 @@ import SwiftUI
 struct AwayHome: View {
     @Bindable var away: AwayModel
     let library: PocketLibrary
+    @FocusState private var isTyping: Bool
 
     private var isSearching: Bool { !away.search.trimmingCharacters(in: .whitespaces).isEmpty }
 
@@ -69,13 +70,17 @@ struct AwayHome: View {
 
     private var dock: some View {
         VStack(spacing: 4) {
-            if !isSearching { chips }
-            LibrarySearchField(prompt: "Search the copy", text: $away.search).padding(.horizontal, 16)
+            // The keyboard leaves little room, and what is being typed is no shortcut.
+            if !isSearching, !isTyping { chips.transition(.opacity) }
+            LibrarySearchField(prompt: "Search the copy", text: $away.search)
+                .focused($isTyping)
+                .padding(.horizontal, 16)
         }
-        .padding(.top, 4)
+        .padding(.top, isTyping ? 8 : 4)
         .padding(.bottom, 8)
         .background(Palette.background)
         .overlay(alignment: .top) { Rectangle().fill(Palette.border).frame(height: 1).accessibilityHidden(true) }
+        .settles(on: isTyping)
     }
 
     private var chips: some View {

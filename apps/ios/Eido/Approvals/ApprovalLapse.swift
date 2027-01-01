@@ -61,12 +61,14 @@ struct LapsedFold: View {
     @State private var isOpen = false
 
     var body: some View {
-        DisclosureGroup("\(waiting.lapsed.count) lapsed", isExpanded: $isOpen) {
+        DisclosureGroup(isExpanded: $isOpen) {
             VStack(alignment: .leading, spacing: 14) {
                 ForEach(waiting.lapsed) { item in row(item) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 8)
+        } label: {
+            Text("\(waiting.lapsed.count) lapsed").leadingLines()
         }
         .font(.subheadline)
         .tint(Palette.muted)

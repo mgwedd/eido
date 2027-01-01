@@ -99,6 +99,7 @@ private struct ApprovalPane: View {
         .thingTitle(title)
         .task { await model.open() }
         .task(id: model.version) {
+            if let approval = model.approval { session.waiting.remember(approval) }
             guard let content = model.content else { return }
             names = await ApprovalReads.names(
                 for: [content], documentIds: model.approval?.prepared.documentIds ?? [], core: session.core)

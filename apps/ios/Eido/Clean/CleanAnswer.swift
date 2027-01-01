@@ -61,7 +61,11 @@ private struct CleanRestoredView: View {
             rows(CleanAnswerText.notes(on: restored))
             let left = CleanAnswerText.left(in: restored)
             if !left.isEmpty {
-                DisclosureGroup(left.count == 1 ? "1 left as it came" : "\(left.count) left as they came") { rows(left) }
+                DisclosureGroup {
+                    rows(left)
+                } label: {
+                    Text(left.count == 1 ? "1 left as it came" : "\(left.count) left as they came").leadingLines()
+                }
                     .foregroundStyle(Palette.ink)
                     .tint(Palette.muted)
                     .frame(minHeight: 44)
@@ -224,6 +228,7 @@ struct CleanSaved: View {
             } label: {
                 Text(verbatim: shares.count == 1 ? "1 saved text" : "\(shares.count) saved texts")
                     .foregroundStyle(Palette.ink)
+                    .leadingLines()
                     .frame(minHeight: 44)
             }
             .tint(Palette.muted)

@@ -105,7 +105,7 @@ struct Folded<Content: View>: View {
         DisclosureGroup {
             content.frame(maxWidth: .infinity, alignment: .leading)
         } label: {
-            Text(verbatim: title).foregroundStyle(Palette.muted).frame(minHeight: 44)
+            Text(verbatim: title).foregroundStyle(Palette.muted).leadingLines().frame(minHeight: 44)
         }
         .tint(Palette.muted)
         .multilineTextAlignment(.leading)

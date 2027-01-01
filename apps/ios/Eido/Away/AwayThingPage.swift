@@ -160,7 +160,7 @@ private struct AwayLetter: View {
             Button(action: toggle) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: sender).font(.body.weight(.medium)).foregroundStyle(Palette.ink)
+                        AddressText(sender, keepsParts: true).font(.body.weight(.medium)).foregroundStyle(Palette.ink)
                         if let date = row.date {
                             Text(verbatim: PocketWords.sentence(date)).font(.subheadline).foregroundStyle(Palette.muted)
                         }

@@ -108,6 +108,18 @@ final class IdempotencyTests: XCTestCase {
     XCTAssertEqual(store.writes, 1, "the retry never ran the write again")
   }
 
+  func testWorkThatFinishesInTimeIsNeverReportedAsPastTheLimit() async {
+    let late = LogBox()
+    // The loss is a race between two tasks, so one call would rarely show it.
+    for call in 0..<2_000 {
+      let answer = await within(30, work: { call }, afterLimit: { late.add("\($0)") })
+      guard answer == call else {
+        return XCTFail("call \(call) answered \(String(describing: answer))")
+      }
+    }
+    XCTAssertEqual(late.lines, [])
+  }
+
   // MARK: Duplicate drop
 
   @MainActor func testASecondRequestWithTheSameKeyReplaysTheFirstAndDoesNotWrite() async throws {

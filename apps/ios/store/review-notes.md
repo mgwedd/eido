@@ -21,7 +21,7 @@ Paste these into Notes for Review (4,000 bytes at most).
 > - Setup: the Mac's address and a one-time code from it. The iPhone makes a key in the Secure Enclave, and each use of it asks for Face ID or Touch ID. A video of an iPhone being set up with a Mac is attached.
 > - Recovery with a recovery key, for a lost iPhone. The form is on the first screen. In the demo its card can only cancel one.
 > - Lock screen alerts. They say that something waits, never what.
-> - "Ask Eido" in Siri and Shortcuts. It speaks the answer to one question and changes nothing. "Search my eido copy" opens the app at a search through the copy, and gives nothing back.
+> - "Ask eido" in Siri and Shortcuts. It speaks the answer to one question and changes nothing. "Search my eido copy" opens the app at a search through the copy, and gives nothing back.
 > - Signing in to a mail or calendar account, which opens that company's page in the browser. The demo skips the page and says so.
 >
 > PERMISSIONS

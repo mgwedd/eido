@@ -30,7 +30,8 @@ struct EidoButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.body.weight(.medium))
-            .multilineTextAlignment(.center)
+            // A quiet one has no shape to centre its words in: they start where the words above do.
+            .multilineTextAlignment(weight == .quiet && !wide ? .leading : .center)
             .foregroundStyle(weight.words(isOn: isEnabled))
             .padding(.horizontal, weight == .quiet ? 10 : 16)
             .padding(.vertical, 10)
@@ -67,6 +68,12 @@ extension View {
         toolbarBackground(ground, for: .navigationBar)
             .toolbarBackgroundVisibility(.visible, for: .navigationBar)
     }
+}
+
+extension View {
+    /// For the label of a fold. The system centres a label that wraps, whatever is set around the fold,
+    /// so the label says this itself (BarTests).
+    func leadingLines() -> some View { multilineTextAlignment(.leading) }
 }
 
 extension ButtonStyle where Self == PressStyle {
@@ -168,9 +175,9 @@ struct ThingRow<Leading: View, Trailing: View>: View {
         HStack(spacing: 12) {
             leading
             VStack(alignment: .leading, spacing: 2) {
-                AddressText(title).font(.body).foregroundStyle(Palette.ink)
+                AddressText(title, keepsParts: true).font(.body).foregroundStyle(Palette.ink)
                 if let detail, !detail.isEmpty {
-                    AddressText(detail).font(.subheadline).foregroundStyle(detailColor)
+                    AddressText(detail, keepsParts: true).font(.subheadline).foregroundStyle(detailColor)
                 }
             }
             .multilineTextAlignment(.leading)

@@ -29,6 +29,15 @@ enum DayWords {
         return "until \(ending(event, in: day, zone: zone, locale: locale))"
     }
 
+    /// The one time an event's row says: all of it at full size, and what is next of it in the chat.
+    static func shown(
+        _ event: DayEvent, whole: Bool, in day: DateInterval, now: Date, zone: TimeZone, locale: Locale = .current
+    ) -> String {
+        whole
+            ? range(event, in: day, zone: zone, locale: locale)
+            : time(event, in: day, now: now, zone: zone, locale: locale)
+    }
+
     /// When an event ends: the time, or the day when it is a later one.
     private static func ending(
         _ event: DayEvent, in day: DateInterval, zone: TimeZone, locale: Locale

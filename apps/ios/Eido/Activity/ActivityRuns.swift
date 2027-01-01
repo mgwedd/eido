@@ -137,6 +137,12 @@ enum ActivityRunWords {
         return first == last ? first : "\(first) to \(last)"
     }
 
+    /// Whether each row of it says its own time. Within an hour, the run's own span above them says when.
+    static func timesRows(_ run: ActivityRun) -> Bool {
+        guard let from = ISODate.parse(run.from), let to = ISODate.parse(run.to) else { return true }
+        return to.timeIntervalSince(from) >= 3600
+    }
+
     /// What stays, by name where eido knows it: "Buy soil, Water the plot and 4 more".
     static func kept(_ run: ActivityRun) -> String {
         run.cannotUndo.map { kept in

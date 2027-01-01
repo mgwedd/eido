@@ -9,6 +9,7 @@ struct ChatView: View {
     @Namespace private var zoom
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    @FocusState private var isTyping: Bool
 
     /// The last card and the last question. Whichever is new is what the chat moves to.
     private struct Newest: Equatable {
@@ -186,14 +187,16 @@ struct ChatView: View {
     private var dock: some View {
         VStack(spacing: 4) {
             PocketStrip(session: session)
-            shortcuts
+            // The keyboard leaves little room, and what is being typed is no shortcut.
+            if !isTyping { shortcuts.transition(.opacity) }
             VoiceStatus(voice: session.voice)
-            Composer(session: session)
+            Composer(session: session, isTyping: $isTyping)
         }
-        .padding(.top, 4)
+        .padding(.top, isTyping ? 8 : 4)
         .padding(.bottom, 8)
         .background(ground)
         .overlay(alignment: .top) { edge }
+        .settles(on: isTyping)
         .accessibilityElement(children: .contain)
         .accessibilitySortPriority(-1)
     }
@@ -274,6 +277,8 @@ struct MyMessage: View {
 
 private struct Composer: View {
     let session: Session
+    let isTyping: FocusState<Bool>.Binding
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         @Bindable var ask = session.ask
@@ -284,24 +289,33 @@ private struct Composer: View {
                     .foregroundStyle(Palette.stopped)
             }
             HStack(alignment: .bottom, spacing: 0) {
-                TextField("Ask, or say what to do", text: $ask.draft, axis: .vertical)
+                // In the largest sizes the longer words are cut off beside the two buttons.
+                TextField(
+                    typeSize.isAccessibilitySize ? "Ask eido" : "Ask, or say what to do", text: $ask.draft,
+                    axis: .vertical)
                     .lineLimit(1...5)
                     .padding(.vertical, 11)
                     .padding(.leading, 16)
                     .submitLabel(.send)
-                    .onSubmit(session.chat.send)
+                    .onSubmit(send)
+                    .focused(isTyping)
                     .accessibilityLabel("Message eido")
                 VoiceButton(voice: session.voice)
                 if ask.isPending {
                     button("Stop", symbol: "stop.fill", action: ask.cancel)
                 } else {
-                    button("Send", symbol: "arrow.up", action: session.chat.send).disabled(!ask.canSend)
+                    button("Send", symbol: "arrow.up", action: send).disabled(!ask.canSend)
                 }
             }
             .background(Palette.control, in: RoundedRectangle(cornerRadius: 24))
             .overlay { RoundedRectangle(cornerRadius: 24).strokeBorder(Palette.controlBorder) }
         }
         .padding(.horizontal, 16)
+    }
+
+    /// The keyboard goes away with the question, and the answer has the screen.
+    private func send() {
+        if session.chat.sendTyped() { isTyping.wrappedValue = false }
     }
 
     private func button(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {

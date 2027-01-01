@@ -119,9 +119,10 @@ struct BatchScreen: View {
         let todo = item.thingsTodoId.flatMap { names.todos[$0] }
         let isChosen = model.chosen.contains(item.id)
         let isEligible = item.batchEligible == true
-        let detail = WaitingQueue.detail(item, todo: todo, now: Date())
+        let read = session.waiting.readNames[item.id]
+        let detail = WaitingQueue.detail(item, todo: todo, read: read, now: Date())
         return ThingRow(
-            title: WaitingQueue.name(item, todo: todo),
+            title: WaitingQueue.name(item, todo: todo, read: read),
             detail: isEligible ? detail : BatchRules.alone(item),
             spokenState: isEligible ? (isChosen ? "Chosen" : "Not chosen") : nil,
             action: isEligible ? { model.toggle(item, in: items) } : nil,
@@ -271,6 +272,7 @@ struct BatchScreen: View {
 
     private func findNames() async {
         if case .reading(let reads) = model.phase {
+            for item in reads { session.waiting.remember(item.approval) }
             var found = await ApprovalReads.names(
                 for: reads.map(\.content), documentIds: reads.flatMap(\.approval.prepared.documentIds), core: session.core)
             found.todos.merge(names.todos) { fresh, _ in fresh }

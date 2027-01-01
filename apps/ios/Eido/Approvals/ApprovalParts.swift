@@ -234,7 +234,7 @@ struct ApprovalOrigin: View {
             .multilineTextAlignment(.leading)
             .padding(.top, 8)
         } label: {
-            Text("Where this came from").foregroundStyle(Palette.ink).frame(minHeight: 44)
+            Text("Where this came from").foregroundStyle(Palette.ink).leadingLines().frame(minHeight: 44)
         }
         .tint(Palette.muted)
         .multilineTextAlignment(.leading)

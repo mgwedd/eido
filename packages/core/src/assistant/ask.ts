@@ -4,6 +4,7 @@ import type {
   AccessArea,
   GateAssistantApart,
   GateAssistantAskAnswer,
+  GateAssistantMailScope,
 } from "@eido/schemas"
 import { createAskSources } from "../access/sources"
 import type { AccessModel } from "../access/model"
@@ -33,6 +34,8 @@ export type AssistantQuestion = {
   rules: AccessRules
   /** What that party wrote by stand-in (ADR 0025), which is left out. */
   apart?: GateAssistantApart | undefined
+  /** The mails the question is answered over, and nothing else. */
+  mail?: GateAssistantMailScope | undefined
 }
 
 export type AssistantAskDeps = Pick<
@@ -43,7 +46,7 @@ export type AssistantAskDeps = Pick<
   /** Whether the texts that are stored are those of the conversations the owner has open now. */
   textsCurrent: () => boolean
   model: Pick<AccessModel, "modelId">
-} & Pick<Parameters<typeof createAskSources>[0], "wanted" | "stepMs">
+} & Pick<Parameters<typeof createAskSources>[0], "wanted" | "stepMs" | "now">
 
 export type AssistantAskOptions = {
   /** Aborted when core stops; the ask stops with it. */
@@ -53,7 +56,7 @@ export type AssistantAskOptions = {
 }
 
 export async function assistantAsk(
-  { question, party, rules, apart }: AssistantQuestion,
+  { question, party, rules, apart, mail }: AssistantQuestion,
   deps: AssistantAskDeps,
   options: AssistantAskOptions = {}
 ): Promise<GateAssistantAskAnswer> {
@@ -68,6 +71,7 @@ export async function assistantAsk(
   let documents: readonly string[] = []
   const { db, queue, budgetTokens, timezone, reader, model, wanted, stepMs } =
     deps
+  const { now } = deps
   const openNow = <Unit extends { area: AccessArea }>(
     unit: Unit | undefined
   ): Unit | undefined =>
@@ -86,6 +90,8 @@ export async function assistantAsk(
     signal: controller.signal,
     ...(wanted === undefined ? {} : { wanted }),
     ...(stepMs === undefined ? {} : { stepMs }),
+    ...(now === undefined ? {} : { now }),
+    ...(mail === undefined ? {} : { scope: mail }),
   })
   const nothing = (
     status: "refused" | "no_match" | "withheld"

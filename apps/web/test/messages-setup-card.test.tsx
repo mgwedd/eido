@@ -298,7 +298,7 @@ describe("using the card", () => {
       [READ]: [() => Response.json({}, { status: 502 }), say({})],
     })
     expect(container.querySelector('[role="alert"]')).not.toBeNull()
-    await press("Try again")
+    await press("Retry")
     expect(line()).toBe("3 chats open · sends over iMessage and SMS")
   })
 

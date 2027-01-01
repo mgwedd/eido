@@ -116,10 +116,10 @@ private struct AwayHitRow: View {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 AwaySymbol(name: PocketWords.symbol(hit.row.area))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: words.title).foregroundStyle(Palette.ink)
+                    AddressText(words.title, keepsParts: true).foregroundStyle(Palette.ink)
                     Text(PocketText.excerpt(hit.excerpt)).font(.subheadline).foregroundStyle(Palette.secondary).lineLimit(3)
                     if let detail = words.detail, hit.row.area != .texts {
-                        Text(verbatim: detail).font(.subheadline).foregroundStyle(Palette.muted)
+                        AddressText(detail, keepsParts: true).font(.subheadline).foregroundStyle(Palette.muted)
                     } else if let day = AwayRowWords.day(hit.row) {
                         Text(verbatim: day).font(.subheadline).foregroundStyle(Palette.muted)
                     }

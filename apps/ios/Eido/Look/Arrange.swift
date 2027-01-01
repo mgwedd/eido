@@ -85,6 +85,25 @@ struct RowOrStack: Layout {
     }
 }
 
+/// Words with what belongs to them: beside them while the words still fit on their lines, else under
+/// them at the far end, so the words have the whole width.
+struct WordsAndSide<Words: View, Side: View>: View {
+    /// Under them whatever the width.
+    var stacks = false
+    @ViewBuilder let words: Words
+    @ViewBuilder let side: Side
+
+    var body: some View {
+        let layout = stacks
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(RowOrStack(spacing: 12, stackSpacing: 0, stackAlignment: .trailing))
+        layout {
+            words
+            side.padding(.vertical, 4)
+        }
+    }
+}
+
 /// A page that scrolls, above a foot that stays in reach. The foot takes at most half the height and
 /// then scrolls by itself, so at the largest text sizes the page stays readable and no button is cut off.
 struct ReadingPage<Page: View, Foot: View>: View {
